@@ -1,0 +1,361 @@
+# Polymarket Trading Bot CLI — User Guide
+
+AI-powered prediction market terminal for [Polymarket](https://polymarket.com). Ask natural language questions, research markets, and trade — all from your terminal.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Python ≥ 3.11** — required. The bot uses the official `polymarket-client` SDK ([Polymarket/py-sdk](https://github.com/Polymarket/py-sdk)), which needs 3.11+.
+  ```bash
+  python3 --version
+  ```
+- At least one **LLM provider**: Claude (default) via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI, Google, xAI, OpenRouter, or a local Ollama
+- Optional: a **Polymarket** wallet private key for live trading (use a dedicated wallet with limited funds)
+- Optional: a **Tavily** key for web research with non-Claude models
+
+Searching, market data, research and paper trading need **no wallet**.
+
+### Setup
+
+```bash
+git clone https://github.com/Sinhhh/polymarket-cli-trader.git
+cd polymarket-cli-trader
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/pmbot
+```
+
+The setup wizard runs automatically on first launch and writes your API keys to `~/.polymarket-bot/.env` (mode 0600). Run it again any time with `pmbot init` (or `setup` inside the REPL).
+
+Other ways to run it:
+
+```bash
+pipx install .     # from the clone; then just `pmbot` (or `polymarket-bot`)
+```
+
+For development:
+
+```bash
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest
+```
+
+### Where things live
+
+- **Config, research cache, SQLite DB, REPL history:** `~/.polymarket-bot/` (`config.json`, `polymarket-bot.db`, `history`). Override the directory with `PM_BOT_HOME`.
+- **API keys (`.env`):** `~/.polymarket-bot/.env`. A `.env` in the current directory takes precedence (dev override).
+
+### Environment Variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | One of these | Anthropic (Claude) API key — or sign in with `ant auth login` instead |
+| `OPENAI_API_KEY` | One of these | OpenAI API key |
+| `GOOGLE_API_KEY` | One of these | Google (Gemini) API key |
+| `XAI_API_KEY` | One of these | xAI (Grok) API key |
+| `OPENROUTER_API_KEY` | One of these | OpenRouter API key |
+| `OLLAMA_BASE_URL` | No | Ollama endpoint (default `http://127.0.0.1:11434`) |
+| `DEFAULT_MODEL` | No | Model id; its prefix picks the provider (default `claude-opus-5-5`) |
+| `POLYMARKET_PRIVATE_KEY` | For live trading | Signer private key, `0x` + 64 hex characters |
+| `POLYMARKET_WALLET` | No | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
+| `POLYMARKET_API_KEY` / `_SECRET` / `_PASSPHRASE` | No | Reuse existing CLOB API credentials instead of deriving them |
+| `PM_BOT_PAPER` | No | `true` routes all orders to the local paper ledger (no real money) |
+| `PM_BOT_HOME` | No | Data directory (default `~/.polymarket-bot`) |
+| `TAVILY_API_KEY` | No | Web search for non-Claude research and the agent |
+
+*With a valid `POLYMARKET_PRIVATE_KEY` and `PM_BOT_PAPER` unset, orders are **live**. A placeholder or malformed key disables live trading and prints a warning.*
+
+---
+
+## How It Works
+
+The bot runs an **AI agent loop** (up to 12 iterations per question) that can reason, call tools, inspect results, and call more tools before delivering a final answer. With Claude it also searches and reads the web server-side. You interact via two modes:
+
+1. **Natural language** — type any question and the agent researches it using its tools
+2. **Commands** — type a command (with or without a leading `/`) to run it directly (see below)
+
+Research behind `analyze` and `scan` never sees the market price: the model forms an independent probability, and the bot compares it with the order book afterwards.
+
+### Switching Models
+
+Pick the model with `pmbot config model <id>` (persists across sessions), `DEFAULT_MODEL` in `.env`, or `--model <id>` for one run. The prefix selects the provider: `claude-` Anthropic, `gemini-` Google, `grok-` xAI, `openrouter/` OpenRouter, `ollama:` local Ollama, anything else OpenAI. The REPL banner shows the active model.
+
+---
+
+## Commands
+
+Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, your LLM) directly. In the REPL type them bare or with `/`; from the shell, prefix with `pmbot`.
+
+| Command | Description | Example |
+|---|---|---|
+| `help [command]` | Show all commands, or one command's usage | `/help analyze` |
+| `search [query]` | Find open events by keyword, most-traded first; no query lists top markets | `/search crypto` |
+| `search <event-slug>` | List one event's markets | `/search bitcoin-above-on-december-18-2026` |
+| `events [event-slug]` | Top events (`--tag`), or one event's outcome ladder | `/events --tag esports --limit 10` |
+| `market <ref>` | Market detail card | `/market cfb-uconn-flatl-2026-12-18-total-67pt5` |
+| `book <ref>` | Order book depth (best first) | `/book <slug> --side no --limit 5` |
+| `history <ref> [interval]` | YES price sparkline (`1h 6h 1d 1w 1m max`) | `/history <slug> 1w` |
+| `analyze <ref>` | Research → edge → half-Kelly → 6 risk gates; offers the trade if all pass | `/analyze <slug> --refresh` |
+| `scan` | Research the most active markets and rank by edge | `/scan --limit 15 --min-edge 5` |
+| `edges` | Stored edges, no research | `/edges --min-edge 5` |
+| `watch <ref>` | Live order-book ticker (Ctrl+C stops) | `/watch <slug> --interval 5` |
+| `watch --scan` | Recurring edge scan | `/watch --scan --interval 30` |
+| `alerts` | Edges raised by scans | `/alerts` |
+| `buy <ref> <shares> [price] [yes\|no]` | Buy shares (limit with a price, marketable without) | `/buy <slug> 10 42 yes` |
+| `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold | `/sell <slug> 10 45 yes` |
+| `cancel <order_id>` | Cancel a resting order | `/cancel 0xabc…` |
+| `orders` | Resting (open) orders on the exchange | `/orders` |
+| `portfolio` | Balance, positions, P&L, drawdown, circuit breaker | `/portfolio --paper` |
+| `trades` | Local trade ledger | `/trades --paper --limit 20` |
+| `settle` | Settle resolved positions, label edge history | `/settle` |
+| `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
+| `backtest` | Score the bot's own recorded edges | `/backtest --days 30` |
+| `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
+| `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
+| `init` / `setup` | Setup wizard | `/setup` |
+
+Aliases: `status` and `positions` → `portfolio`, `show` → `market`, `orderbook` → `book`, `ask` → `chat`.
+
+**Trade confirmation:** `buy` and `sell` always show the order and ask `Place this order? [y/N]` before executing. `--yes` skips the prompt (required for orders in `--json` mode).
+
+**Price format:** `0.42` or `42` both mean 42¢ = $0.42 = 42% implied probability. Without a price, the order is marketable and capped at the touch ± `--slippage` (default 2¢).
+
+---
+
+## Discovery & Research
+
+Discovery commands read Polymarket's public APIs through `polymarket-client` and need no keys. `analyze` and `scan` add LLM research: each report is cached in SQLite with a TTL that shrinks as the market nears its end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`), and runs are capped per UTC day by `research.daily_limit`.
+
+### `/search`
+
+With a query, results are open **events** matching keywords, most-traded first, read across as many result pages as `--limit` needs. Pass an event slug or URL to list that event's markets. Without a query, it lists top **markets** by 24h volume.
+
+```bash
+# Events, then one event's markets
+pmbot search crypto
+pmbot search esports --limit 40
+pmbot search what-price-will-bitcoin-hit-in-december-2026
+
+# Top markets, ending within a week, with a liquidity floor
+pmbot search --closing-within 7 --min-liquidity 10000 --limit 20
+
+# Filter events by category/tag text
+pmbot search election --category Politics
+```
+
+Slug columns are never truncated, so you can copy them. A slug copied with a trailing `…`, or a prefix of at least 8 characters, resolves when it matches exactly one slug; otherwise the bot lists the candidates.
+
+Flags: `--limit <n>`, `--category <text>`, `--min-liquidity <usd>` and `--closing-within <days>` (the last two for the no-query market list).
+
+### `/events` — outcome ladders
+
+A Polymarket **event** groups one or more yes/no markets (e.g. "Bitcoin above ___ on December 18?" with one market per strike). `events <slug>` shows the ladder sorted by YES probability and the sum of YES prices — far from 100% means the outcomes are not exclusive or the books are thin.
+
+```bash
+pmbot events                                   # top events by 24h volume
+pmbot events --tag esports --limit 10          # by tag slug
+pmbot events bitcoin-above-on-december-18-2026 # outcome ladder
+```
+
+### `/market`, `/book`, `/history`
+
+```bash
+pmbot market <ref> --verbose          # adds the resolution text
+pmbot book <ref> --side no --limit 5  # NO book, 5 levels
+pmbot history <ref> 1d                # sparkline with low/high
+```
+
+The market card shows the YES probability (midpoint, or last trade when the spread is above 10¢), bid/ask/spread, 24h change, volume, liquidity grade, tick size, minimum order size, neg-risk flag and protocol version.
+
+### `/analyze`
+
+```bash
+pmbot analyze <ref> --paper
+pmbot analyze https://polymarket.com/event/<event-slug>/<market-slug> --refresh
+```
+
+The report shows the model probability (with confidence and evidence grade A–D), the market price, the edge in percentage points, a summary, base rate, top drivers, catalysts, resolution notes and sources. Then it sizes the trade with half-Kelly on the executable ask (NO ask = 1 − YES bid) and runs six risk gates:
+
+1. **kelly** — the size is positive and within `risk.max_position_pct` of the bankroll
+2. **liquidity** — spread and 24h volume
+3. **correlation** — positions per category, one leg per neg-risk event
+4. **concentration** — total open positions
+5. **drawdown** — latest snapshot below `risk.max_drawdown`
+6. **sanity** — the market is not near-certain (3–97%), and the model's gap to the market is not above `risk.max_edge` (30pp), which is usually a model error
+
+Warnings appear when the evidence grade is D (the estimate is mostly a prior), when the sanity gate fails, or when the probability contradicts the report's own drivers. In the REPL, `analyze` offers to place the recommended trade only when every gate passes.
+
+### `/scan`, `/edges`, `/alerts`
+
+```bash
+pmbot scan --limit 15 --min-edge 5 --category Sports
+pmbot scan --dry-run          # re-rank cached research only (free)
+pmbot edges --min-edge 5      # latest stored edge per market
+pmbot alerts                  # edges above alerts.min_edge from scans
+```
+
+`scan` skips near-certain markets (outside 3–97%), researches the rest in parallel, and falls back to cached reports once the daily budget is used. Edges above `risk.max_edge` are marked `!` and never raise an alert.
+
+### `/watch`
+
+```bash
+pmbot watch <ref> --interval 5           # live YES book every 5 s
+pmbot watch --scan --interval 30         # edge scan every 30 min
+pmbot watch <ref> --json                 # NDJSON, one object per tick
+```
+
+### Learning loop
+
+```bash
+pmbot settle                  # settle resolved positions and label edge history
+pmbot calibration --paper     # Brier (model vs market), skill, reliability buckets
+pmbot backtest --days 30 --min-edge 5 --export results.csv
+```
+
+The backtest uses the **first** edge recorded per market in the window (what the bot knew then): resolved markets score against the outcome, unresolved ones mark to the current price.
+
+---
+
+## Natural Language Queries
+
+Anything that is not a command goes to the AI agent, which chains the tools below automatically.
+
+### Example Queries
+
+**Market research:**
+- "What are the most traded esports markets today?"
+- "Show me all open Bitcoin markets ending this week"
+- "What's the implied probability of a Fed rate cut in January?"
+- "Find markets about the Champions League winner"
+
+**Price and data:**
+- "What's the current price of cfb-uconn-flatl-2026-12-18-total-67pt5?"
+- "Show me the NO order book for that market"
+- "Is Real Madrid mispriced in the Champions League winner market?"
+
+**Portfolio:**
+- "What's my balance?"
+- "Show me my open positions and P&L"
+- "What's my current risk state and mandate?"
+- "Which edges did earlier scans find?"
+
+**Trading (requires approval):**
+- "Buy 10 YES shares of <slug> at 42 cents"
+- "Sell my NO position in <slug>"
+- "Place the size analyze recommended"
+
+**Web research:**
+- "What's the latest news on the UConn vs Florida Atlantic game?"
+- "Search for recent Bitcoin ETF developments"
+
+---
+
+## Tool Reference
+
+The agent has access to the following tools (`src/pmbot/agent/tools.py`). You never call these directly — the agent selects them based on your query. Every tool input is validated before it runs.
+
+### search_markets
+
+With a query, events matching keywords (each with up to 8 open markets); without a query, the most-traded open markets.
+
+| Parameter | Description |
+|---|---|
+| `query` | Keywords; empty for top markets |
+| `limit` | Max results (1–50) |
+
+### get_market
+
+Details for one market (prices, spread, volume, liquidity, end date, resolution text, tick and minimum size), or with `include_event`, every open market in the parent event.
+
+| Parameter | Description |
+|---|---|
+| `market` | Slug, polymarket.com URL, condition ID or numeric market ID |
+| `include_event` | Return the whole outcome ladder |
+
+### get_order_book
+
+Top of the book (8 levels each side) for the YES or NO outcome.
+
+| Parameter | Description |
+|---|---|
+| `market` | Market reference |
+| `side` | `yes` or `no` |
+
+### analyze_market
+
+The same pipeline as `analyze`: research, edge, Kelly size and the six risk gates. Uses one research run from the daily budget unless cached. Never places an order.
+
+| Parameter | Description |
+|---|---|
+| `market` | Market reference |
+| `refresh` | Force fresh research instead of the cache |
+
+### recent_edges
+
+Edges already computed by earlier `analyze`/`scan` runs, plus recent alerts. Free — no research.
+
+### portfolio
+
+Balance, open positions, circuit breaker and mandate — the paper account in paper mode, otherwise the live wallet.
+
+### place_order
+
+Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
+
+| Parameter | Description |
+|---|---|
+| `market` | Market reference |
+| `side` | `yes` or `no` |
+| `action` | `buy` or `sell` |
+| `shares` | Number of shares |
+| `limit_price` | 0.01–0.99, or `null` for a marketable order with a 2¢ slippage cap |
+
+### web_search
+
+With Claude: Anthropic's server-side web search (up to 5 searches per turn, no extra key). With other providers: Tavily search, available only if `TAVILY_API_KEY` is set.
+
+### web_fetch
+
+With Claude: Anthropic's server-side web fetch. With other providers: a local fetch that returns a page's readable text.
+
+---
+
+## Market References
+
+Polymarket identifies markets by slug rather than by ticker. Anywhere a command takes `<ref>`, you can use:
+
+| Form | Example | Description |
+|---|---|---|
+| Market slug | `cfb-uconn-flatl-2026-12-18-total-67pt5` | One yes/no market |
+| Event slug | `bitcoin-above-on-december-18-2026` | A group of markets; resolves to its most liquid open market |
+| URL | `https://polymarket.com/event/<event-slug>/<market-slug>` | Copied from the website (with or without `https://`) |
+| Condition ID | `0x` + 64 hex characters | The on-chain market identifier |
+| Market ID | `501234` | Numeric Gamma market ID |
+
+**Price interpretation:** prices are probabilities between $0.01 and $0.99 (the CLI also accepts cents: `42` = $0.42 = 42%). Each market has a YES and a NO outcome; YES + NO prices sum to about $1. There is no shorting: betting against an outcome means buying NO. **Neg-risk** events are mutually exclusive outcomes (only one can resolve YES), so the risk gate allows one leg per event. Collateral is pUSD.
+
+---
+
+## Keyboard Shortcuts
+
+| Key | Action |
+|---|---|
+| `Enter` | Submit message or command |
+| `Ctrl+C` | Clear the current line; while a command or agent turn is running, interrupt it (stops `watch`) |
+| `Ctrl+D` | Exit the app (or type `exit` / `quit`) |
+| Up/Down arrows | Navigate input history (saved to `~/.polymarket-bot/history`) |
+
+---
+
+## Tips
+
+- **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills use the live order book
+- **Check the gates, not just the edge**: a huge edge on a near-certain market is almost always a model error; the sanity gate blocks it, and evidence grade D means the estimate is mostly a prior
+- **Watch for anchoring**: if a report's summary quotes Kalshi, Polymarket or bookmaker odds, the model leaned on the market price — treat that edge as weak
+- **Live games move fast**: the model cannot see in-play scores, so research on a match already in progress is unreliable
+- **Be specific**: "BTC markets ending this week" works better than "crypto"; copy slugs from the tables (they are never truncated)
+- **Trade safely**: every order requires explicit confirmation, and the mandate caps (500 shares, $100 per order, $50 daily loss by default) apply to manual and agent orders alike
+- **Save research budget**: `scan --dry-run`, `edges` and `alerts` reuse stored results for free

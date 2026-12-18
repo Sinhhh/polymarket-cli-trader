@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import sqlite3
+import textwrap
+from dataclasses import dataclass
+
+from ..cli.parse_args import ArgError, ParsedArgs
+from ..polymarket.input import market_url
+from ..polymarket.normalize import market_probability
+from ..polymarket.public import resolve_market
+from ..polymarket.types import PmMarket
+from ..research import get_research
+from ..research.edge import EdgeSnapshot, compute_edge, driver_conflict, record_edge
+from ..research.types import ResearchReport
+from ..risk.gate import RiskGateResult, risk_gate
+from ..risk.kelly import KellyResult, kelly_for_market, liquidity_grade
+from ..trading.bankroll import Bankroll, get_bankroll
+from ..utils.fmt import box_header, c, fmt_edge, fmt_pct, fmt_price, format_age, kv
+from .types import CommandResult
+
+
+@dataclass
+class AnalyzeData:
+    market: PmMarket
+    url: str | None
+    report: ResearchReport
+    edge: EdgeSnapshot | None
+    kelly: KellyResult | None
+    risk_gate: RiskGateResult | None
+    bankroll: Bankroll
+    liquidity_grade: str
+
+
+def analyze_market(
+    db: sqlite3.Connection, market: PmMarket, *, refresh: bool = False, paper: bool
+) -> AnalyzeData:
+    report = get_research(
+        db, market, refresh=refresh, market_prob=market_probability(market)
+    )
+    if not report:
+        raise RuntimeError("No research available for this market")
+    edge = compute_edge(market, report.probability_yes, report.evidence_grade)
+    # Record every evaluation — a cached report re-marked to today's price is a new data point.
+    if edge:
+        record_edge(db, market, edge, report.id)
+    bankroll = get_bankroll(db, paper)
+    kelly = (
+        kelly_for_market(market, report.probability_yes, bankroll.available)
+        if edge
+        else None
+    )
+    gate = (
+        risk_gate(
+            market=market,
+            kelly=kelly,
+            db=db,
+            paper=paper,
+            model_prob=report.probability_yes,
+        )
+        if kelly
+        else None
+    )
+    return AnalyzeData(
+        market,
+        market_url(market.slug, market.event_slug),
+        report,
+        edge,
+        kelly,
+        gate,
+        bankroll,
+        liquidity_grade(market),
+    )
+
+
+def _warnings(d: AnalyzeData) -> list[str]:
+    out = []
+    sanity = (
+        next((ch for ch in d.risk_gate.checks if ch.name == "sanity"), None)
+        if d.risk_gate
+        else None
+    )
+    if sanity and not sanity.passed:
+        out.append(
+            f"Sanity check failed: {sanity.reason}. Do not trade on this report."
+        )
+    conflict = driver_conflict(d.report.probability_yes, d.report.drivers)
+    if conflict:
+        out.append(conflict)
+    return out
+
+
+def render_analyze(d: AnalyzeData) -> str:
+    m, r, edge, kelly, gate = d.market, d.report, d.edge, d.kelly, d.risk_gate
+    lines: list[str | None] = [
+        box_header(f"Research Report — {m.question}"),
+        kv("Market", m.slug or m.id),
+        kv("URL", c.dim(d.url)) if d.url else None,
+        kv(
+            "Model probability",
+            f"{fmt_pct(r.probability_yes, 1)}  {c.dim(f'({r.provider}/{r.model}, {r.confidence} confidence, evidence {r.evidence_grade})')}",
+        ),
+        kv(
+            "Market price",
+            fmt_pct(edge.market_prob, 1) if edge else c.dim("-- (no tradeable price)"),
+        ),
+        kv(
+            "Edge",
+            (
+                f"{fmt_edge(edge.edge)}  ({edge.confidence.replace('_', ' ')} · {edge.signal.replace('_', ' ')})"
+                if edge
+                else "--"
+            ),
+        ),
+        (
+            f"  {c.yellow('⚠ Evidence grade D: the estimate is mostly a prior — treat this edge as weak.')}"
+            if edge and edge.low_evidence
+            else None
+        ),
+        *(f"  {c.yellow('⚠ ' + w)}" for w in _warnings(d)),
+        kv(
+            "Report",
+            f"{f'cached, {format_age(r.created_at)}' if r.from_cache else 'fresh'} · liquidity {d.liquidity_grade}",
+        ),
+        "",
+        f"  {c.bold('Summary')}",
+        *(f"  {line}" for line in textwrap.wrap(r.summary, 88)),
+    ]
+    if r.base_rate:
+        lines += ["", f"  {c.bold('Base rate')}  {r.base_rate}"]
+    if r.drivers:
+        lines += ["", f"  {c.bold('Top drivers')}"]
+        lines += [
+            f"  {i}. {dr.claim}  {c.dim(f'→ {dr.direction.upper()}, impact: {dr.impact}')}"
+            for i, dr in enumerate(r.drivers[:6], 1)
+        ]
+    if r.catalysts:
+        lines += ["", f"  {c.bold('Catalysts')}"]
+        lines += [
+            f"  • {ct.date}  {ct.event}  {c.dim(f'({ct.impact})')}"
+            for ct in r.catalysts[:5]
+        ]
+    if r.resolution_notes:
+        lines += ["", f"  {c.bold('Resolution')}  {c.dim(r.resolution_notes[:400])}"]
+    if r.sources:
+        lines += ["", f"  {c.bold('Sources')}"]
+        lines += [f"  - {s.title} {c.dim(s.url)}" for s in r.sources[:6]]
+    if kelly:
+        lines += [
+            "",
+            f"  {c.bold('Kelly sizing')}  {c.dim(f'(bankroll ${d.bankroll.available:.2f} · {d.bankroll.source})')}",
+        ]
+        if kelly.shares > 0:
+            detail = f"(f*={kelly.fraction * 100:.1f}%, adj {kelly.adjusted_fraction * 100:.1f}%{', liquidity haircut' if kelly.liquidity_adjusted else ''})"
+            lines.append(
+                f"  {'Blocked by risk gates (size would be)' if gate and not gate.passed else 'Recommended'}: {kelly.shares:g} {kelly.side.upper()} shares at {fmt_price(kelly.entry_price)} = ${kelly.dollars:.2f}  {c.dim(detail)}"
+            )
+        else:
+            lines.append(f"  No trade: {kelly.skipped_reason or 'size is zero'}")
+    if gate:
+        lines.append(
+            "  Risk gates: "
+            + "  ".join(
+                f"{c.green('✓') if ch.passed else c.red('✗')} {ch.name}"
+                for ch in gate.checks
+            )
+        )
+        lines += [
+            f"    {c.red('✗')} {ch.name}: {ch.reason}"
+            for ch in gate.checks
+            if not ch.passed
+        ]
+    return "\n".join(line for line in lines if line is not None)
+
+
+def handle_analyze(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
+    ref = " ".join(a.positionals).strip()
+    if not ref:
+        raise ArgError("Usage: analyze <slug|url|condition-id> [--refresh]")
+    data = analyze_market(db, resolve_market(ref), refresh=a.refresh, paper=paper)
+    return CommandResult(data, render_analyze(data))

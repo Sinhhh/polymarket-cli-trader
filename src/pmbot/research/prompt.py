@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from .types import ResearchSubject
+
+RESEARCH_SYSTEM_PROMPT = """You are a forecasting analyst producing calibrated probabilities for prediction-market questions.
+
+Method:
+1. Read the resolution criteria closely. The question resolves on the exact wording, not on the spirit of it.
+2. Start from a base rate for a sensible reference class, then update on specific, recent evidence.
+3. Search for the latest primary-source information (official statements, filings, schedules, polls, data releases). Prefer sources dated close to today.
+4. Weigh evidence by reliability and recency. Name the strongest arguments on both sides.
+5. Give a probability between 0.01 and 0.99. Be calibrated: a 70% forecast should come true about 70% of the time. Avoid false precision; round to the nearest 0.01.
+
+You are not told the current market price, on purpose: produce an independent estimate.
+Grade your evidence honestly. If you found little that is specific to this question, use evidence grade C or D and say the estimate is mostly a prior.
+Before answering, restate to yourself what a YES resolution means in the exact wording of the question, and check that probability_yes is the probability of THAT outcome (not its opposite). A driver's direction is "yes" when it makes a YES resolution more likely.
+Return only the requested JSON object."""
+
+
+def research_user_prompt(s: ResearchSubject, today: datetime | None = None) -> str:
+    today = today or datetime.now(UTC)
+    lines = [
+        f"Today is {today.date().isoformat()}.",
+        "",
+        f"Market question: {s.question}",
+    ]
+    if s.event_title and s.event_title != s.question:
+        lines.append(f"Event: {s.event_title}")
+    if s.outcome_label:
+        lines.append(
+            f'This market is the "{s.outcome_label}" outcome of a multi-outcome event.'
+        )
+    if s.category:
+        lines.append(f"Category: {s.category}")
+    if s.end_date:
+        lines.append(f"Scheduled end date: {s.end_date}")
+    if s.resolution_source:
+        lines.append(f"Resolution source: {s.resolution_source}")
+    lines += [
+        "",
+        "Resolution criteria (from the market description):",
+        (s.description or "").strip() or "(none provided — infer from the question)",
+    ]
+    lines += [
+        "",
+        "Estimate the probability this market resolves YES. List the main price drivers (with direction), "
+        "upcoming catalysts with dates, and the sources you relied on.",
+    ]
+    return "\n".join(lines)

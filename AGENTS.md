@@ -1,0 +1,126 @@
+# Repository Guidelines
+
+A terminal CLI for Polymarket prediction-market research and trading: market
+discovery and edge scanning, LLM-backed analysis, risk-gated order placement,
+backtesting, and a conversational agent. Python 3.11+.
+
+## Project Structure
+
+- Entry point: `src/pmbot/cli/main.py` (`main()`, exposed as the `pmbot` and
+  `polymarket-bot` scripts in `pyproject.toml`). Flag handling lives in
+  `src/pmbot/cli/parse_args.py`; one-shot commands go through
+  `src/pmbot/cli/dispatch.py`, the interactive REPL through
+  `src/pmbot/cli/repl.py` (prompt_toolkit).
+- `src/pmbot/commands/` — one module per command group (`discovery.py`,
+  `analyze.py`, `scan.py`, `trade.py`, `portfolio.py`, `watch.py`, `misc.py`),
+  plus `types.py` (`CommandResult`). Help topics are in `src/pmbot/cli/help.py`;
+  shared table rendering is `format_table` in `src/pmbot/utils/fmt.py`.
+- `src/pmbot/agent/` — the conversational agent: `tools.py` defines the tools
+  (JSON Schema + pydantic validation), `agent.py` runs the manual tool loop
+  (Claude via the Anthropic SDK, other providers via the OpenAI SDK).
+- `src/pmbot/polymarket/` — the only access to Polymarket, through the official
+  `polymarket-client` SDK: `public.py` (read), `trading.py` (signed client),
+  `normalize.py` (SDK objects → `PmMarket`/`PmEvent`/`PmOrderBook`),
+  `input.py` (slug/URL/ID parsing), `types.py`.
+- `src/pmbot/research/` — LLM research and the edge pipeline: `__init__.py`
+  (provider choice, cache, daily budget), `anthropic_research.py`,
+  `openai_research.py`, `web_search.py` (Tavily + page fetch), `prompt.py`,
+  `parse.py`, `types.py`, `edge.py`.
+- `src/pmbot/db/` — local SQLite (stdlib `sqlite3`): `schema.py` (DDL),
+  `__init__.py` (`get_db`/`create_db`), `repo.py` (queries).
+- `src/pmbot/risk/` — Kelly sizing (`kelly.py`), the six-check gate
+  (`gate.py`), mandate caps and kill switch (`mandate.py`), circuit breaker.
+- `src/pmbot/trading/` — `orders.py` (`execute_order`, the single order
+  chokepoint) and `bankroll.py`.
+- Also: `src/pmbot/eval/` (settlement, Brier, backtest, calibration),
+  `src/pmbot/llm/providers.py` (model prefix → provider), `src/pmbot/setup/wizard.py`,
+  `src/pmbot/utils/` (paths, env, settings, formatting).
+- User data lives under `~/.polymarket-bot/` (override with `PM_BOT_HOME`; see
+  `src/pmbot/utils/paths.py`): `config.json`, `polymarket-bot.db`, `history`
+  (REPL), `.env`. Always build these paths with `app_path(...)`.
+
+## Build, Test, and Development Commands
+
+- Runtime: Python ≥ 3.11 in a venv. Install with
+  `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+- Run: `.venv/bin/pmbot` (REPL) or `.venv/bin/pmbot <command>`.
+- Lint: `.venv/bin/ruff check src tests`. Type-check: `.venv/bin/mypy src`.
+  Tests: `.venv/bin/pytest`.
+- There are no integration tests; smoke-test against the live public API by
+  hand (`pmbot search`, `pmbot market <slug>`, `pmbot book <slug>`). Read
+  commands need no keys.
+- Run `pytest`, `ruff check` and `mypy` before pushing.
+
+## Coding Style & Conventions
+
+- Python 3.11+, `from __future__ import annotations`, full type hints
+  (`mypy` with `check_untyped_defs`). Ruff rules E, F, W, I, B, UP, SIM, line
+  length 140.
+- Match the surrounding style; keep changes surgical.
+- Comment non-obvious logic — especially anything that encodes an upstream API
+  quirk — and say why, not what.
+- **Every order goes through `execute_order()` in `src/pmbot/trading/orders.py`.**
+  Never call `place_limit_order`/`place_market_order` from anywhere else — the
+  mandate, kill switch, circuit breaker, ledger and audit log live there.
+- Polymarket access only through `polymarket-client` (Polymarket/py-sdk),
+  wrapped by `public.py` and `trading.py`. `py-clob-client`, `clob-client` and
+  `clob-client-v2` are deprecated/archived — do not add them.
+- Order books are normalized best-first on both sides (the CLOB sends best
+  levels LAST).
+- Research providers must never receive the market price (avoids anchored,
+  "mechanical" edge).
+- Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
+  with 6 decimals.
+- Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read
+  them with `num_setting`/`bool_setting`/`str_setting`.
+- Agent tool inputs are validated with pydantic before running; model output is
+  never trusted.
+- Colored table cells must go through `format_table`, which measures visible
+  width; padding by raw `len()` breaks alignment on ANSI strings. Identifier
+  columns users copy (slugs) use `max_width=None` so they are never truncated.
+
+### Changing a command's flags or signature
+
+Update every one of these together, or the CLI, REPL, agent and docs drift apart:
+`src/pmbot/cli/parse_args.py`, `src/pmbot/cli/help.py`,
+`src/pmbot/cli/dispatch.py`, the handler in `src/pmbot/commands/`,
+`src/pmbot/agent/tools.py` (if the agent exposes it), `README.md`,
+`tests/test_parsing.py`.
+
+## Agent Tools
+
+Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,
+`get_market`, `get_order_book`, `analyze_market`, `recent_edges`, `portfolio`,
+`place_order` (always asks the user to approve). Claude uses Anthropic's
+server-side `web_search`/`web_fetch`; other providers get the client-side
+`web_search` (only with `TAVILY_API_KEY`) and `web_fetch` tools instead.
+
+## Environment Variables
+
+- Polymarket: `POLYMARKET_PRIVATE_KEY` (signer key, 0x + 64 hex; a malformed or
+  placeholder key disables live trading), `POLYMARKET_WALLET` (proxy/safe
+  funder address; empty = Deposit Wallet), optional `POLYMARKET_API_KEY`,
+  `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`.
+- Mode: `PM_BOT_PAPER=true` routes orders to the paper ledger; `PM_BOT_HOME`
+  moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
+- LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
+  `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`,
+  `OLLAMA_BASE_URL`. Search: `TAVILY_API_KEY`.
+- Loaded by `src/pmbot/utils/env.py` from a local `.env` (wins) or
+  `~/.polymarket-bot/.env`. Never commit `.env` files or real credentials.
+
+## Testing
+
+- pytest. Tests live in `tests/` as `test_*.py`; `tests/conftest.py` points
+  `PM_BOT_HOME` at a temp dir, forces paper mode, clears keys, and resets
+  settings before each test.
+- Use `create_db(":memory:")` for database tests — never the real DB.
+- Stub the network with `set_public_client_for_tests(...)` (a fake
+  `PublicClient`); reset it to `None` afterwards.
+
+## Version & Release
+
+- SemVer, version in `pyproject.toml` (`[project] version`). There is no
+  release script or CI yet; install from a clone with `pip install -e .` or
+  `pipx install .`.
+- Do not push, tag, or publish without explicit confirmation.

@@ -1,0 +1,193 @@
+"""Research orchestration: provider selection, SQLite cache with TTLs tiered by
+time-to-close, and a daily run budget (the analogue of the Kalshi bot's Octagon
+credit ceiling — LLM research with web search costs real money)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from datetime import datetime
+from typing import Any
+
+from ..db import now_sec, start_of_utc_day
+from ..db.repo import audit
+from ..llm.providers import assert_provider_configured, current_model
+from ..polymarket.types import PmMarket
+from ..utils.bot_config import num_setting
+from .types import ResearchOutput, ResearchProvider, ResearchReport, ResearchSubject
+
+
+def create_research_provider(model: str | None = None) -> ResearchProvider:
+    p = assert_provider_configured(model or current_model())
+    if p.id == "anthropic":
+        from .anthropic_research import AnthropicResearchProvider
+
+        return AnthropicResearchProvider(p.model)
+    from .openai_research import OpenAiCompatibleResearchProvider
+
+    return OpenAiCompatibleResearchProvider(p)
+
+
+def subject_from_market(m: PmMarket) -> ResearchSubject:
+    return ResearchSubject(
+        market_id=m.id,
+        question=m.question,
+        description=m.description,
+        event_title=m.event_title,
+        outcome_label=m.group_item_title,
+        end_date=m.end_date,
+        resolution_source=m.resolution_source,
+        category=m.category,
+    )
+
+
+def _parse_iso(s: str) -> float | None:
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def ttl_seconds_for_end_date(end_date: str | None, now: float | None = None) -> int:
+    """Closer to resolution → news moves faster → shorter cache life."""
+    max_hours = num_setting("research.max_age_hours")
+    end = _parse_iso(end_date) if end_date else None
+    if end is None:
+        return int(max_hours * 3600)
+    hours_left = (end - (time.time() if now is None else now)) / 3600
+    if hours_left <= 24:
+        return int(min(max_hours, 1) * 3600)
+    if hours_left <= 24 * 7:
+        return int(min(max_hours, 6) * 3600)
+    return int(max_hours * 3600)
+
+
+def _row_to_report(r: dict[str, Any], from_cache: bool) -> ResearchReport:
+    raw = json.loads(r["raw_json"]) if r["raw_json"] else {}
+    return ResearchReport(
+        id=r["id"],
+        market_id=r["market_id"],
+        provider=r["provider"],
+        model=r["model"],
+        created_at=r["created_at"],
+        expires_at=r["expires_at"],
+        from_cache=from_cache,
+        probability_yes=r["model_prob"],
+        confidence=r["confidence"] or "low",
+        evidence_grade=r["evidence_grade"] or "D",
+        base_rate=raw.get("base_rate", ""),
+        summary=r["summary"] or "",
+        resolution_notes=raw.get("resolution_notes", ""),
+        drivers=json.loads(r["drivers_json"]),
+        catalysts=json.loads(r["catalysts_json"]),
+        sources=json.loads(r["sources_json"]),
+    )
+
+
+def latest_report(db: sqlite3.Connection, market_id: str) -> ResearchReport | None:
+    r = db.execute(
+        "SELECT * FROM research_reports WHERE market_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        (market_id,),
+    ).fetchone()
+    return _row_to_report(dict(r), True) if r else None
+
+
+def research_runs_today(db: sqlite3.Connection) -> int:
+    return int(
+        db.execute(
+            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ?",
+            (start_of_utc_day(),),
+        ).fetchone()[0]
+    )
+
+
+class ResearchBudgetExceededError(Exception):
+    def __init__(self, limit: float) -> None:
+        super().__init__(
+            f"Daily research budget reached ({limit:g} runs). Use cached results, or raise it: `pmbot config research.daily_limit <n>`."
+        )
+
+
+def get_research(
+    db: sqlite3.Connection,
+    market: PmMarket,
+    *,
+    refresh: bool = False,
+    cache_only: bool = False,
+    provider: ResearchProvider | None = None,
+    market_prob: float | None = None,
+) -> ResearchReport | None:
+    cached = latest_report(db, market.id)
+    if not refresh and cached and cached.expires_at > now_sec():
+        return cached
+    if cache_only:
+        return cached
+
+    limit = num_setting("research.daily_limit")
+    if research_runs_today(db) >= limit:
+        if cached:
+            return cached  # stale beats nothing; the caller shows its age
+        raise ResearchBudgetExceededError(limit)
+
+    provider = provider or create_research_provider()
+    out = provider.research(subject_from_market(market))
+    return store_research(db, market, provider, out, market_prob)
+
+
+def store_research(
+    db: sqlite3.Connection,
+    market: PmMarket,
+    provider: ResearchProvider,
+    out: ResearchOutput,
+    market_prob: float | None,
+) -> ResearchReport:
+    """Persist one provider answer as a report (split out so scans can research on
+    worker threads and write to SQLite on the main thread)."""
+    created = now_sec()
+    expires = created + ttl_seconds_for_end_date(market.end_date)
+    dump = out.model_dump()
+    cur = db.execute(
+        """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
+             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            market.id,
+            market.slug,
+            market.question,
+            provider.name,
+            provider.model,
+            out.probability_yes,
+            out.confidence,
+            out.evidence_grade,
+            market_prob,
+            out.summary,
+            json.dumps(dump["drivers"]),
+            json.dumps(dump["catalysts"]),
+            json.dumps(dump["sources"]),
+            json.dumps(dump),
+            created,
+            expires,
+        ),
+    )
+    audit(
+        db,
+        "RESEARCH",
+        market.id,
+        {
+            "provider": provider.name,
+            "model": provider.model,
+            "p": out.probability_yes,
+            "grade": out.evidence_grade,
+        },
+    )
+    return ResearchReport(
+        **dump,
+        id=cur.lastrowid,
+        market_id=market.id,
+        provider=provider.name,
+        model=provider.model,
+        created_at=created,
+        expires_at=expires,
+        from_cache=False,
+    )

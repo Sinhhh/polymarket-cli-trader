@@ -1,0 +1,207 @@
+"""Boundary between py-sdk models (Decimal, datetime, nested pydantic objects) and
+the bot's plain-float domain types."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from .types import BookLevel, PmEvent, PmMarket, PmOrderBook, PmOutcome
+
+
+def num(v: Any) -> float | None:
+    """Parse Decimal / str / number fields; None when absent or not finite."""
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    try:
+        n = float(v) if isinstance(v, int | float | Decimal) else float(str(v))
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+
+def _num0(v: Any) -> float:
+    n = num(v)
+    return 0.0 if n is None else n
+
+
+def _get(obj: Any, *path: str) -> Any:
+    """Safe nested attribute (or dict key) access: _get(m, 'state', 'end_date')."""
+    cur = obj
+    for p in path:
+        if cur is None:
+            return None
+        cur = cur.get(p) if isinstance(cur, dict) else getattr(cur, p, None)
+    return cur
+
+
+def _iso(v: Any) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, datetime | date):
+        return v.isoformat()
+    return str(v)
+
+
+def _str(v: Any) -> str | None:
+    return None if v is None else str(v)
+
+
+def round_to(n: float, dp: int) -> float:
+    f = 10**dp
+    return math.floor(n * f + 0.5) / f if n >= 0 else -math.floor(-n * f + 0.5) / f
+
+
+def _outcome(o: Any, fallback_label: str) -> PmOutcome:
+    """Polymarket protocol V2 markets trade a position ID; legacy (V1) markets
+    trade the CTF token ID. A V2 market's token ID is not tradable, so prefer the
+    position ID whenever the market carries one."""
+    asset = _get(o, "position_id") or _get(o, "token_id")
+    return PmOutcome(
+        label=_get(o, "label") or fallback_label,
+        asset_id=_str(asset),
+        price=num(_get(o, "price")),
+    )
+
+
+def _labels(tags: Any) -> list[str]:
+    out: list[str] = []
+    for t in tags or ():
+        label = _get(t, "label") or _get(t, "slug")
+        if label:
+            out.append(str(label))
+    return out
+
+
+def _protocol_version(v: Any) -> int | None:
+    s = str(getattr(v, "value", v) or "").lower()
+    return 2 if s in ("v2", "2") else 1 if s in ("v1", "1") else None
+
+
+def normalize_market(m: Any) -> PmMarket:
+    events = _get(m, "events") or ()
+    ev = events[0] if events else None
+    tags = _labels(_get(m, "tags"))
+    mid = str(_get(m, "id"))
+    return PmMarket(
+        id=mid,
+        slug=_get(m, "slug"),
+        condition_id=_str(_get(m, "condition_id")),
+        question=_get(m, "question")
+        or _get(m, "group_item_title")
+        or _get(m, "slug")
+        or mid,
+        description=_get(m, "description"),
+        category=_get(m, "category") or (tags[0] if tags else None),
+        tags=tags,
+        event_id=_str(_get(ev, "id")) if ev is not None else None,
+        event_slug=_get(ev, "slug"),
+        event_title=_get(ev, "title"),
+        group_item_title=_get(m, "group_item_title"),
+        end_date=_iso(_get(m, "state", "end_date")),
+        active=bool(_get(m, "state", "active")),
+        closed=bool(_get(m, "state", "closed")),
+        accepting_orders=bool(_get(m, "state", "accepting_orders")),
+        neg_risk=bool(_get(m, "state", "neg_risk")),
+        protocol_version=_protocol_version(_get(m, "version")),
+        yes=_outcome(_get(m, "outcomes", "yes"), "Yes"),
+        no=_outcome(_get(m, "outcomes", "no"), "No"),
+        best_bid=num(_get(m, "prices", "best_bid")),
+        best_ask=num(_get(m, "prices", "best_ask")),
+        last_trade_price=num(_get(m, "prices", "last_trade_price")),
+        spread=num(_get(m, "prices", "spread")),
+        one_day_price_change=num(_get(m, "prices", "one_day_price_change")),
+        volume=_num0(_get(m, "metrics", "volume_num") or _get(m, "metrics", "volume")),
+        volume_24h=_num0(_get(m, "metrics", "volume_24hr")),
+        liquidity=_num0(
+            _get(m, "metrics", "liquidity_num") or _get(m, "metrics", "liquidity")
+        ),
+        tick_size=num(_get(m, "trading", "minimum_tick_size")),
+        min_order_size=num(_get(m, "trading", "minimum_order_size")),
+        resolution_source=_get(m, "resolution", "source"),
+    )
+
+
+def normalize_event(e: Any) -> PmEvent:
+    tags = _labels(_get(e, "tags"))
+    eid = str(_get(e, "id"))
+    return PmEvent(
+        id=eid,
+        slug=_get(e, "slug"),
+        title=_get(e, "title") or _get(e, "slug") or eid,
+        description=_get(e, "description"),
+        category=_get(e, "category") or (tags[0] if tags else None),
+        end_date=_iso(_get(e, "schedule", "end_date")),
+        active=bool(_get(e, "state", "active")),
+        closed=bool(_get(e, "state", "closed")),
+        volume=_num0(_get(e, "metrics", "volume")),
+        volume_24h=_num0(_get(e, "metrics", "volume_24hr")),
+        liquidity=_num0(_get(e, "metrics", "liquidity")),
+        markets=[normalize_market(m) for m in (_get(e, "markets") or ())],
+        tags=tags,
+    )
+
+
+def normalize_book(b: Any) -> PmOrderBook:
+    """The CLOB returns bids ascending (best bid LAST) and asks descending (best
+    ask LAST). Re-sort so index 0 is always the best level on both sides."""
+
+    def parse(levels: Any) -> list[BookLevel]:
+        out = []
+        for lv in levels or ():
+            price, size = _num0(_get(lv, "price")), _num0(_get(lv, "size"))
+            if size > 0 and 0 < price < 1:
+                out.append(BookLevel(price=price, size=size))
+        return out
+
+    bids = sorted(parse(_get(b, "bids")), key=lambda x: -x.price)
+    asks = sorted(parse(_get(b, "asks")), key=lambda x: x.price)
+    best_bid = bids[0].price if bids else None
+    best_ask = asks[0].price if asks else None
+    ts = _get(b, "timestamp")
+    return PmOrderBook(
+        asset_id=str(_get(b, "asset_id")),
+        bids=bids,
+        asks=asks,
+        best_bid=best_bid,
+        best_ask=best_ask,
+        mid=(
+            (best_bid + best_ask) / 2
+            if best_bid is not None and best_ask is not None
+            else None
+        ),
+        spread=(
+            round_to(best_ask - best_bid, 4)
+            if best_bid is not None and best_ask is not None
+            else None
+        ),
+        timestamp=ts.timestamp() if isinstance(ts, datetime) else num(ts),
+    )
+
+
+def market_probability(m: PmMarket) -> float | None:
+    """The probability we treat as "the market's price" for YES. Matches the
+    polymarket.com display rule: midpoint, unless the spread is wider than $0.10,
+    in which case the last trade is shown instead."""
+    if (
+        m.best_bid is not None
+        and m.best_ask is not None
+        and m.best_ask > 0
+        and m.best_ask - m.best_bid <= 0.1 + 1e-12
+    ):
+        return round_to((m.best_bid + m.best_ask) / 2, 4)
+    if m.last_trade_price is not None:
+        return m.last_trade_price
+    return m.yes.price
+
+
+def is_tradable(m: PmMarket) -> bool:
+    return (
+        m.active
+        and not m.closed
+        and m.accepting_orders
+        and m.yes.asset_id is not None
+        and m.no.asset_id is not None
+    )

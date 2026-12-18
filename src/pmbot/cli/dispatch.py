@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import signal
+import sqlite3
+import sys
+import threading
+from dataclasses import dataclass, field
+from types import FrameType
+
+from ..commands.analyze import AnalyzeData, handle_analyze
+from ..commands.discovery import (
+    handle_book,
+    handle_events,
+    handle_history,
+    handle_market,
+    handle_search,
+)
+from ..commands.misc import (
+    handle_alerts,
+    handle_backtest,
+    handle_calibration,
+    handle_config,
+    handle_mandate,
+    handle_settle,
+)
+from ..commands.portfolio import handle_portfolio
+from ..commands.scan import handle_edges, handle_scan
+from ..commands.trade import (
+    handle_cancel,
+    handle_orders,
+    handle_trades,
+    prepare_trade,
+    render_order,
+)
+from ..commands.types import CommandResult
+from ..commands.watch import handle_watch
+from ..db import get_db
+from ..polymarket.normalize import market_probability
+from ..trading.orders import OrderRequest, execute_order
+from ..utils.env import is_paper_mode
+from ..utils.fmt import c
+from .help import build_help
+from .json_out import error_code, to_json, wrap_error, wrap_success
+from .parse_args import ParsedArgs
+from .prompt import confirm
+
+
+@dataclass
+class RunContext:
+    db: sqlite3.Connection
+    interactive: bool  # prompts allowed (TTY and not --json)
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
+def paper_for(a: ParsedArgs) -> bool:
+    return a.paper if a.paper is not None else is_paper_mode()
+
+
+def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
+    """Run one command and return its result (watch/chat/init stream instead and return None)."""
+    db = ctx.db
+    paper = paper_for(a)
+    cmd = a.command
+    if cmd == "help":
+        text = build_help(a.positionals[0] if a.positionals else None)
+        return CommandResult({"help": text}, text)
+    if cmd == "search":
+        return handle_search(a)
+    if cmd == "events":
+        return handle_events(a)
+    if cmd == "market":
+        return handle_market(a)
+    if cmd == "book":
+        return handle_book(a)
+    if cmd == "history":
+        return handle_history(a)
+    if cmd == "analyze":
+        res = handle_analyze(a, db, paper)
+        if ctx.interactive:
+            _offer_analyze_trade(res.data, ctx, paper, res.human)
+            return CommandResult(res.data, "")
+        return res
+    if cmd == "scan":
+        return handle_scan(
+            a,
+            db,
+            (lambda m: print(c.dim(m), file=sys.stderr)) if ctx.interactive else None,
+        )
+    if cmd == "edges":
+        return handle_edges(a, db)
+    if cmd == "watch":
+        handle_watch(a, db, ctx.stop)
+        return None
+    if cmd in ("buy", "sell"):
+        preview = prepare_trade(a, db, paper)
+        if not a.yes:
+            if not ctx.interactive:
+                raise RuntimeError(
+                    "Refusing to place an order non-interactively without --yes."
+                )
+            if not confirm(f"{preview.description}\nPlace this order?"):
+                return CommandResult({"placed": False}, "Cancelled.")
+        o = preview.run()
+        return CommandResult(o, render_order(o))
+    if cmd == "cancel":
+        return handle_cancel(a)
+    if cmd == "orders":
+        return handle_orders()
+    if cmd in ("portfolio", "status"):
+        return handle_portfolio(a, db, paper)
+    if cmd == "trades":
+        return handle_trades(a, db)
+    if cmd == "settle":
+        return handle_settle(db)
+    if cmd == "calibration":
+        return handle_calibration(a, db)
+    if cmd == "backtest":
+        return handle_backtest(a, db)
+    if cmd == "alerts":
+        return handle_alerts(a, db)
+    if cmd in ("mandate", "kill", "resume"):
+        return handle_mandate(a, db)
+    if cmd == "config":
+        return handle_config(a)
+    return None  # init / chat are handled by the entrypoint
+
+
+def _offer_analyze_trade(
+    d: AnalyzeData, ctx: RunContext, paper: bool, human: str
+) -> None:
+    """After an interactive analyze: show the report, then offer the recommended trade if every gate passed."""
+    print(human)
+    k = d.kelly
+    if (
+        not k
+        or k.shares <= 0
+        or not d.risk_gate
+        or not d.risk_gate.passed
+        or not d.edge
+        or d.edge.low_evidence
+    ):
+        return
+    entry = f"{k.entry_price:.3f}" if k.entry_price is not None else "?"
+    label = f"{'[PAPER]' if paper else '[LIVE]'} BUY {k.shares:g} {k.side.upper()} at ≤ ${entry} (${k.dollars:.2f})"
+    if not confirm(f"\n{label} — place it?"):
+        return
+    o = execute_order(
+        ctx.db,
+        OrderRequest(
+            market=d.market,
+            side=k.side,
+            action="buy",
+            shares=k.shares,
+            limit_price=k.entry_price,
+            paper=paper,
+            model_prob=d.report.probability_yes,
+            market_prob=market_probability(d.market),
+            source="analyze",
+        ),
+    )
+    print(render_order(o))
+
+
+def dispatch(a: ParsedArgs) -> int:
+    """One-shot CLI entry: run, print human or JSON, return the exit code."""
+    ctx = RunContext(
+        db=get_db(),
+        interactive=sys.stdin.isatty() and sys.stdout.isatty() and not a.json,
+    )
+
+    # Ctrl+C stops `watch` cleanly; for other commands it aborts as usual.
+    def on_sigint(_sig: int, _frame: FrameType | None) -> None:
+        if a.command == "watch":
+            ctx.stop.set()
+        else:
+            raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, on_sigint)
+    try:
+        res = run_command(a, ctx)
+        if res is None:
+            return 0
+        if a.json:
+            print(to_json(wrap_success(a.command, res.data)))
+        elif res.human:
+            print(res.human)
+        return 0
+    except KeyboardInterrupt:
+        print(c.dim("Interrupted."), file=sys.stderr)
+        return 130
+    except (
+        Exception
+    ) as err:  # noqa: BLE001 — every failure becomes an envelope / message + exit 1
+        message = str(err) or type(err).__name__
+        if a.json:
+            print(to_json(wrap_error(a.command, error_code(err), message)))
+        else:
+            print(c.red(f"Error: {message}"), file=sys.stderr)
+        return 1

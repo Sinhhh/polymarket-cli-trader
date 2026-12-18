@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+from conftest import make_market
+from pmbot.cli.parse_args import (
+    ArgError,
+    parse_args,
+    parse_price_input,
+    parse_trade_args,
+)
+from pmbot.llm.providers import resolve_provider
+from pmbot.polymarket.input import MarketRef, looks_like_market_ref, parse_market_ref
+from pmbot.polymarket.normalize import market_probability, normalize_book
+from pmbot.research.parse import parse_research_json
+
+
+class TestParseArgs:
+    def test_no_args_is_chat(self) -> None:
+        assert parse_args([]).command == "chat"
+
+    def test_flags_and_aliases(self) -> None:
+        a = parse_args(["status", "--json", "--paper", "--min-edge", "7", "--limit=5"])
+        assert a.command == "portfolio"
+        assert a.json and a.paper
+        assert a.min_edge == pytest.approx(0.07)
+        assert a.limit == 5
+
+    def test_unknown_flag_or_command(self) -> None:
+        with pytest.raises(ArgError):
+            parse_args(["search", "--nope"])
+        with pytest.raises(ArgError):
+            parse_args(["frobnicate"])
+
+    def test_trade_args_any_order(self) -> None:
+        t = parse_trade_args(parse_args(["buy", "slug-a", "10", "no", "42"]))
+        assert (t.ref, t.shares, t.price, t.side) == ("slug-a", 10, 0.42, "no")
+        t = parse_trade_args(parse_args(["sell", "slug-a", "3.333"]))
+        assert (t.ref, t.shares, t.price, t.side) == ("slug-a", 3.33, None, "yes")
+
+    def test_price_input(self) -> None:
+        assert parse_price_input("0.37") == 0.37
+        assert parse_price_input("37") == 0.37
+        assert parse_price_input("37¢") == 0.37
+        with pytest.raises(ArgError):
+            parse_price_input("150")
+
+
+class TestMarketRef:
+    def test_event_and_market_url(self) -> None:
+        r = parse_market_ref(
+            "https://polymarket.com/event/fed-decision/fed-cuts-25bps?tid=1"
+        )
+        assert r == MarketRef(
+            "url",
+            url="https://polymarket.com/event/fed-decision/fed-cuts-25bps",
+            event_slug="fed-decision",
+            market_slug="fed-cuts-25bps",
+        )
+
+    def test_localized_url_without_protocol(self) -> None:
+        r = parse_market_ref("polymarket.com/es/event/some-event")
+        assert r.kind == "url" and r.event_slug == "some-event"
+
+    def test_condition_id_numeric_id_slug(self) -> None:
+        assert parse_market_ref("0x" + "A" * 64).kind == "conditionId"
+        assert parse_market_ref("12345") == MarketRef("id", value="12345")
+        assert parse_market_ref("Will-BTC-Hit-100k") == MarketRef(
+            "slug", value="will-btc-hit-100k"
+        )
+
+    def test_search_heuristics(self) -> None:
+        assert not looks_like_market_ref("crypto")
+        assert not looks_like_market_ref("bitcoin price 2027")
+        assert looks_like_market_ref("will-btc-hit-100k")
+
+
+class TestNormalize:
+    def test_book_resorted_best_first(self) -> None:
+        # The CLOB sends bids ascending and asks descending: best levels LAST.
+        b = normalize_book(
+            NS(
+                asset_id="a",
+                timestamp=None,
+                bids=[NS(price="0.40", size="10"), NS(price="0.45", size="5")],
+                asks=[NS(price="0.60", size="10"), NS(price="0.52", size="5")],
+            )
+        )
+        assert b.best_bid == 0.45
+        assert b.best_ask == 0.52
+        assert b.spread == 0.07
+        assert b.mid == pytest.approx(0.485)
+
+    def test_market_probability(self) -> None:
+        assert market_probability(make_market(best_bid=0.4, best_ask=0.44)) == 0.42
+        assert (
+            market_probability(
+                make_market(best_bid=0.2, best_ask=0.6, last_trade_price=0.33)
+            )
+            == 0.33
+        )
+
+
+VALID = {
+    "probability_yes": 0.62,
+    "confidence": "moderate",
+    "evidence_grade": "B",
+    "base_rate": "x",
+    "summary": "s",
+    "resolution_notes": "r",
+    "drivers": [{"claim": "c", "direction": "yes", "impact": "high"}],
+    "catalysts": [],
+    "sources": [{"title": "t", "url": "https://e.com"}],
+}
+
+
+class TestResearchParse:
+    def test_fenced_json(self) -> None:
+        assert (
+            parse_research_json(
+                f"Here:\n```json\n{json.dumps(VALID)}\n```"
+            ).probability_yes
+            == 0.62
+        )
+
+    def test_percent_and_clamp(self) -> None:
+        assert (
+            parse_research_json(
+                json.dumps({**VALID, "probability_yes": 62})
+            ).probability_yes
+            == 0.62
+        )
+        assert (
+            parse_research_json(
+                json.dumps({**VALID, "probability_yes": 1})
+            ).probability_yes
+            == 0.99
+        )
+
+    def test_invalid_shape_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            parse_research_json(json.dumps({**VALID, "confidence": "certain"}))
+
+
+def test_provider_routing() -> None:
+    assert resolve_provider("claude-opus-5-5").id == "anthropic"
+    assert resolve_provider("gpt-5.4").id == "openai"
+    assert resolve_provider("gemini-2.5-pro").id == "google"
+    assert resolve_provider("grok-4").id == "xai"
+    assert resolve_provider("openrouter/meta/llama").model == "meta/llama"
+    assert resolve_provider("ollama:qwen3").model == "qwen3"
+
+
+class TestPrivateKeyValidation:
+    def test_placeholder_or_malformed_key_disables_live(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pmbot.utils.env import has_trading_keys, private_key_problem
+
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0xyour-private-key")
+        assert not has_trading_keys()
+        problem = private_key_problem()
+        assert (
+            problem and "placeholder" in problem and "your-private-key" not in problem
+        )
+        monkeypatch.setenv(
+            "POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 31
+        )  # 62 hex chars: too short
+        assert not has_trading_keys()
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
+        assert has_trading_keys() and private_key_problem() is None
+        monkeypatch.setenv(
+            "POLYMARKET_PRIVATE_KEY", "ab" * 32
+        )  # without 0x is accepted
+        assert has_trading_keys()
+        monkeypatch.delenv("POLYMARKET_PRIVATE_KEY")
+        assert not has_trading_keys() and private_key_problem() is None
+
+    def test_invalid_key_gives_hypothetical_bankroll(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pmbot.db import create_db
+        from pmbot.trading.bankroll import get_bankroll
+
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0xyour-private-key")
+        assert get_bankroll(create_db(":memory:"), False).source == "hypothetical"
+
+
+class TestPrefixSlugs:
+    def test_ellipsis_is_stripped(self) -> None:
+        from pmbot.polymarket.input import parse_market_ref
+
+        assert (
+            parse_market_ref("what-price-will-bitcoin-hit-in-dece…").value
+            == "what-price-will-bitcoin-hit-in-dece"
+        )
+        assert parse_market_ref("will-x-hap...").value == "will-x-hap"
+
+    def test_prefix_resolves_unique_event_and_reports_ambiguity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from conftest import make_market
+        from pmbot.polymarket import public
+        from pmbot.polymarket.types import PmEvent
+
+        def missing(**_: object) -> object:
+            raise LookupError("404")
+
+        def ev(slug: str, market_slug: str) -> PmEvent:
+            return PmEvent(
+                id=slug,
+                slug=slug,
+                title=slug,
+                description=None,
+                category=None,
+                end_date=None,
+                active=True,
+                closed=False,
+                volume=0,
+                volume_24h=0,
+                liquidity=0,
+                markets=[make_market(slug=market_slug)],
+            )
+
+        events = [
+            ev("what-price-will-bitcoin-hit-in-december-2026", "bitcoin-150k-dec"),
+            ev("what-price-will-bitcoin-hit-in-2026", "bitcoin-200k-2026"),
+        ]
+        public.set_public_client_for_tests(
+            SimpleNamespace(get_market=missing, get_event=missing)
+        )
+        monkeypatch.setattr(
+            public, "search_events", lambda q, limit=20, closed=False: events
+        )
+        try:
+            assert (
+                public.resolve_event("what-price-will-bitcoin-hit-in-dece…").slug
+                == "what-price-will-bitcoin-hit-in-december-2026"
+            )
+            assert (
+                public.resolve_market("what-price-will-bitcoin-hit-in-dec").slug
+                == "bitcoin-150k-dec"
+            )
+            with pytest.raises(public.MarketNotFoundError, match="several"):
+                public.resolve_event("what-price-will-bitcoin-hit-in")
+            with pytest.raises(public.MarketNotFoundError, match="No Polymarket"):
+                public.resolve_event("nothing-like-this")
+        finally:
+            public.set_public_client_for_tests(None)

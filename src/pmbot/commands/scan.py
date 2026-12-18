@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+import sqlite3
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+
+from ..cli.parse_args import ParsedArgs
+from ..db.repo import insert_alert, latest_edges
+from ..polymarket.normalize import is_tradable, market_probability
+from ..polymarket.public import list_top_markets
+from ..polymarket.types import PmMarket
+from ..research import (
+    create_research_provider,
+    latest_report,
+    research_runs_today,
+    store_research,
+    subject_from_market,
+)
+from ..research.edge import compute_edge, record_edge
+from ..research.types import ResearchReport
+from ..utils.bot_config import num_setting
+from ..utils.fmt import (
+    Column,
+    c,
+    fmt_compact,
+    fmt_date,
+    fmt_edge,
+    fmt_pct,
+    format_table,
+)
+from .types import CommandResult
+
+
+@dataclass
+class ScanRow:
+    market_id: str
+    slug: str | None
+    question: str
+    category: str | None
+    end_date: str | None
+    volume_24h: float
+    model_prob: float
+    market_prob: float
+    edge: float
+    confidence: str
+    evidence_grade: str
+    cached: bool
+
+
+@dataclass
+class ScanResult:
+    scanned: int
+    researched: int = 0
+    skipped: list[dict[str, str]] = field(default_factory=list)
+    rows: list[ScanRow] = field(default_factory=list)
+    budget_exhausted: bool = False
+
+
+def _matches_category(m: PmMarket, category: str | None) -> bool:
+    if not category:
+        return True
+    cat = category.lower()
+    return cat in (m.category or "").lower() or any(cat in t.lower() for t in m.tags)
+
+
+def run_scan(
+    db: sqlite3.Connection,
+    *,
+    limit: int,
+    min_edge: float,
+    min_liquidity: float,
+    closing_within_days: float | None = None,
+    category: str | None = None,
+    cache_only: bool = False,
+    concurrency: int = 3,
+    on_progress: Callable[[str], None] | None = None,
+) -> ScanResult:
+    """Scan the most active markets: research each (cache first), compute edge,
+    persist it, and raise alerts above alerts.min_edge. Research runs are capped by
+    research.daily_limit — past the budget the scan uses cached reports only.
+
+    Provider calls run on worker threads; every SQLite read/write stays on this thread.
+    """
+    end_max = (
+        time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ",
+            time.gmtime(time.time() + closing_within_days * 86_400),
+        )
+        if closing_within_days is not None
+        else None
+    )
+    candidates = []
+    for m in list_top_markets(
+        limit=limit * 2, min_liquidity=min_liquidity, end_date_max=end_max
+    ):
+        p = market_probability(m)
+        # Near-certain markets have no room for edge.
+        if (
+            is_tradable(m)
+            and _matches_category(m, category)
+            and p is not None
+            and 0.03 <= p <= 0.97
+        ):
+            candidates.append(m)
+    candidates = candidates[:limit]
+    result = ScanResult(scanned=len(candidates))
+
+    reports: dict[str, ResearchReport] = {}
+    to_research: list[PmMarket] = []
+    now = int(time.time())
+    for m in candidates:
+        cached = latest_report(db, m.id)
+        if cached and (cache_only or cached.expires_at > now):
+            reports[m.id] = cached
+        elif not cache_only:
+            to_research.append(m)
+        else:
+            result.skipped.append(
+                {"market": m.slug or m.id, "reason": "no cached research"}
+            )
+
+    budget = max(0, int(num_setting("research.daily_limit")) - research_runs_today(db))
+    if len(to_research) > budget:
+        result.budget_exhausted = True
+        for m in to_research[budget:]:
+            stale = latest_report(db, m.id)
+            if stale:
+                reports[m.id] = stale
+            else:
+                result.skipped.append(
+                    {"market": m.slug or m.id, "reason": "research budget reached"}
+                )
+        to_research = to_research[:budget]
+
+    if to_research:
+        provider = create_research_provider()
+        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+            futures = {
+                pool.submit(provider.research, subject_from_market(m)): m
+                for m in to_research
+            }
+            for fut in as_completed(futures):
+                m = futures[fut]
+                try:
+                    out = fut.result()
+                except (
+                    Exception
+                ) as err:  # noqa: BLE001 — one failed market must not sink the scan
+                    result.skipped.append(
+                        {"market": m.slug or m.id, "reason": str(err)[:120]}
+                    )
+                    continue
+                reports[m.id] = store_research(
+                    db, m, provider, out, market_probability(m)
+                )
+                result.researched += 1
+
+    for m in candidates:
+        r = reports.get(m.id)
+        if not r:
+            continue
+        edge = compute_edge(m, r.probability_yes, r.evidence_grade)
+        if not edge:
+            result.skipped.append({"market": m.slug or m.id, "reason": "no price"})
+            continue
+        record_edge(db, m, edge, r.id)
+        result.rows.append(
+            ScanRow(
+                market_id=m.id,
+                slug=m.slug,
+                question=m.question,
+                category=m.category,
+                end_date=m.end_date,
+                volume_24h=m.volume_24h,
+                model_prob=edge.model_prob,
+                market_prob=edge.market_prob,
+                edge=edge.edge,
+                confidence=edge.confidence,
+                evidence_grade=r.evidence_grade,
+                cached=r.from_cache,
+            )
+        )
+        if on_progress:
+            on_progress(
+                f"{'·' if r.from_cache else '✓'} {m.question[:70]}  {fmt_edge(edge.edge)}"
+            )
+
+    alert_min = num_setting("alerts.min_edge")
+    max_edge = num_setting("risk.max_edge")
+    for row in result.rows:
+        if (
+            abs(row.edge) >= alert_min
+            and row.evidence_grade != "D"
+            and abs(row.edge) <= max_edge
+        ):
+            insert_alert(
+                db,
+                {
+                    "market_id": row.market_id,
+                    "slug": row.slug,
+                    "question": row.question,
+                    "edge": row.edge,
+                    "model_prob": row.model_prob,
+                    "market_prob": row.market_prob,
+                    "confidence": row.confidence,
+                },
+            )
+    result.rows = sorted(
+        (x for x in result.rows if abs(x.edge) >= min_edge), key=lambda x: -abs(x.edge)
+    )
+    return result
+
+
+def render_scan(r: ScanResult) -> str:
+    max_edge = num_setting("risk.max_edge")
+    lines = [
+        f"{c.bold('Edge scan')} — {r.scanned} markets, {r.researched} freshly researched, {len(r.rows)} above threshold"
+    ]
+    if r.budget_exhausted:
+        lines.append(
+            c.yellow(
+                "Daily research budget reached — remaining markets used cached reports only."
+            )
+        )
+    if r.rows:
+        lines += [
+            "",
+            format_table(
+                [
+                    Column("Market", max_width=52),
+                    Column("Model", "right"),
+                    Column("Mkt", "right"),
+                    Column("Edge", "right"),
+                    Column("Ev", "right"),
+                    Column("24h Vol", "right"),
+                    Column("Ends"),
+                ],
+                [
+                    [
+                        x.question,
+                        fmt_pct(x.model_prob),
+                        fmt_pct(x.market_prob),
+                        fmt_edge(x.edge)
+                        + (c.yellow(" !") if abs(x.edge) > max_edge else ""),
+                        x.evidence_grade,
+                        fmt_compact(x.volume_24h),
+                        fmt_date(x.end_date),
+                    ]
+                    for x in r.rows
+                ],
+            ),
+            "",
+            c.dim(
+                f"Ev = evidence grade (A strong … D mostly prior). ! = edge above {max_edge * 100:g}pp, likely a model error. Deep-dive: analyze <slug>"
+            ),
+        ]
+    if r.skipped:
+        shown = "; ".join(f"{s['market']} ({s['reason']})" for s in r.skipped[:3])
+        lines.append(
+            c.dim(
+                f"Skipped {len(r.skipped)}: {shown}{'…' if len(r.skipped) > 3 else ''}"
+            )
+        )
+    return "\n".join(lines)
+
+
+def handle_scan(
+    a: ParsedArgs,
+    db: sqlite3.Connection,
+    on_progress: Callable[[str], None] | None = None,
+) -> CommandResult:
+    result = run_scan(
+        db,
+        limit=a.limit or int(num_setting("scan.limit")),
+        min_edge=(
+            a.min_edge if a.min_edge is not None else num_setting("alerts.min_edge")
+        ),
+        min_liquidity=(
+            a.min_liquidity
+            if a.min_liquidity is not None
+            else num_setting("scan.min_liquidity")
+        ),
+        closing_within_days=a.closing_within,
+        category=a.category,
+        cache_only=a.dry_run,
+        on_progress=on_progress,
+    )
+    return CommandResult(result, render_scan(result))
+
+
+def _ts(t: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.gmtime(t))
+
+
+def handle_edges(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    """edges — the latest stored edge per market (free: no research, no network)."""
+    rows = [
+        e
+        for e in latest_edges(db, a.limit or 30)
+        if abs(e["edge"]) >= (a.min_edge or 0)
+    ]
+    human = (
+        format_table(
+            [
+                Column("Market", max_width=54),
+                Column("Model", "right"),
+                Column("Mkt", "right"),
+                Column("Edge", "right"),
+                Column("Seen"),
+            ],
+            [
+                [
+                    e["question"] or e["slug"] or e["market_id"],
+                    fmt_pct(e["model_prob"]),
+                    fmt_pct(e["market_prob"]),
+                    fmt_edge(e["edge"]),
+                    _ts(e["timestamp"]),
+                ]
+                for e in rows
+            ],
+        )
+        if rows
+        else "No edges recorded yet. Run `analyze <market>` or `scan`."
+    )
+    return CommandResult(rows, human)

@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from ..utils.fmt import c
+
+# command → (usage, summary, details)
+HELP: dict[str, tuple[str, str, str | None]] = {
+    "search": (
+        "search [query|event-slug|url] [--limit N] [--category X] [--min-liquidity N] [--closing-within D]",
+        "Find events by keyword; an event slug/URL lists its markets; no query lists top markets by 24h volume.",
+        None,
+    ),
+    "events": (
+        "events [event-slug|url] [--tag slug] [--limit N]",
+        "Top events, or one event's outcome ladder (multi-outcome markets).",
+        None,
+    ),
+    "market": (
+        "market <slug|url|condition-id> [--verbose]",
+        "One market's detail card (prices, spread, liquidity, tick, min size).",
+        None,
+    ),
+    "book": (
+        "book <market> [--side yes|no] [--limit N]",
+        "Order book depth for one outcome.",
+        None,
+    ),
+    "history": (
+        "history <market> [1h|6h|1d|1w|1m|max]",
+        "YES price history as a sparkline.",
+        None,
+    ),
+    "analyze": (
+        "analyze <market> [--refresh] [--paper]",
+        "Deep research → independent probability → edge vs. market → half-Kelly size → 5 risk gates. Offers to place the trade.",
+        "Research is cached with a TTL that shrinks as the market nears its end date; --refresh forces a new run (counts against research.daily_limit).",
+    ),
+    "scan": (
+        "scan [--limit N] [--min-edge PP] [--min-liquidity USD] [--closing-within D] [--category X] [--dry-run]",
+        "Research the most active markets and rank them by edge. --dry-run uses cached research only (free).",
+        None,
+    ),
+    "edges": (
+        "edges [--limit N] [--min-edge PP]",
+        "Latest stored edge per market (no research, no cost).",
+        None,
+    ),
+    "watch": (
+        "watch <market> [--interval S]   |   watch --scan [--interval MIN] [--json]",
+        "Live order-book ticker for one market, or a recurring edge scan. --json streams NDJSON.",
+        None,
+    ),
+    "buy": (
+        "buy <market> <shares> [price] [yes|no] [--paper|--live] [--slippage C] [--yes]",
+        "Buy shares. With a price: limit order (0.42 or 42 = 42¢). Without: marketable order capped at touch + slippage (default 2¢).",
+        None,
+    ),
+    "sell": (
+        "sell <market> <shares> [price] [yes|no] [--paper|--live]",
+        "Sell shares you hold.",
+        None,
+    ),
+    "cancel": ("cancel <order-id>", "Cancel a resting order.", None),
+    "orders": ("orders", "Open (resting) orders on the exchange.", None),
+    "portfolio": (
+        "portfolio [--paper] [--verbose]",
+        "Balance, positions, P&L, drawdown, circuit breaker, mandate.",
+        None,
+    ),
+    "trades": ("trades [--paper|--live] [--limit N]", "Local trade ledger.", None),
+    "settle": (
+        "settle",
+        "Sync resolutions: settle local/paper positions and label edge history with outcomes.",
+        None,
+    ),
+    "calibration": (
+        "calibration [--paper]",
+        "Brier score and skill vs. the market from settled positions, by category, with reliability buckets.",
+        None,
+    ),
+    "backtest": (
+        "backtest [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
+        "Score this bot's own recorded edges: resolved vs. outcome, unresolved marked to market.",
+        None,
+    ),
+    "alerts": (
+        "alerts [--limit N]",
+        "Edges above alerts.min_edge raised by scans.",
+        None,
+    ),
+    "mandate": (
+        "mandate | kill [reason] | resume",
+        "Hard order caps and the kill switch, enforced at the order chokepoint.",
+        None,
+    ),
+    "config": (
+        "config [key] [value]",
+        "List, read or change runtime settings (risk.*, mandate.*, research.*, model, ...).",
+        None,
+    ),
+    "chat": (
+        "chat   (or run with no command)",
+        "Conversational agent with market, research, portfolio and (approval-gated) trading tools.",
+        None,
+    ),
+    "init": ("init", "Setup wizard: LLM key, Polymarket wallet, paper mode.", None),
+}
+
+GROUPS = [
+    ("Discover", ["search", "events", "market", "book", "history"]),
+    ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
+    ("Trade", ["buy", "sell", "cancel", "orders"]),
+    ("Account & risk", ["portfolio", "trades", "mandate", "config"]),
+    ("Learn", ["settle", "calibration", "backtest"]),
+    ("Other", ["chat", "init"]),
+]
+
+
+def build_help(topic: str | None = None) -> str:
+    if topic and topic in HELP:
+        usage, summary, details = HELP[topic]
+        return "\n".join(
+            [c.bold(usage), "", summary, f"\n{details}" if details else ""]
+        )
+    lines = [
+        c.bold("Polymarket Trading Bot CLI"),
+        "",
+        "Usage: pmbot <command> [args] [--json]",
+        "",
+    ]
+    for group, cmds in GROUPS:
+        lines.append(c.bold(group))
+        lines += [f"  {cmd:<12} {HELP[cmd][1]}" for cmd in cmds]
+        lines.append("")
+    lines += [
+        c.bold("Global flags"),
+        "  --json        JSON envelope output for scripts and agents",
+        "  --paper       use the paper ledger (or set PM_BOT_PAPER=true); --live forces live",
+        "  --yes, -y     skip confirmation prompts",
+        "  --model M     LLM for research and chat (default claude-opus-5-5)",
+        "",
+        f"Details: {c.cyan('pmbot help <command>')}",
+    ]
+    return "\n".join(lines)

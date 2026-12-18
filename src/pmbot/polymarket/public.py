@@ -1,0 +1,320 @@
+"""Read-only market data through the official Python SDK (polymarket-client).
+No wallet or credentials are needed for anything in this file."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, Literal, TypeVar
+
+from polymarket import PublicClient
+
+from .input import parse_market_ref
+from .normalize import (
+    is_tradable,
+    normalize_book,
+    normalize_event,
+    normalize_market,
+    num,
+)
+from .types import PmEvent, PmMarket, PmOrderBook, PmPosition
+
+T = TypeVar("T")
+
+_client: Any = None
+
+
+def public_client() -> Any:
+    global _client
+    if _client is None:
+        _client = PublicClient()
+    return _client
+
+
+def set_public_client_for_tests(stub: Any) -> None:
+    """Test hook: inject a stub client (or None to reset)."""
+    global _client
+    _client = stub
+
+
+class MarketNotFoundError(Exception):
+    def __init__(self, user_input: str, message: str | None = None) -> None:
+        super().__init__(
+            message
+            or f'No Polymarket market found for "{user_input}". Try `search <keywords>` to find a slug or URL.'
+        )
+
+
+MIN_PREFIX = 8  # shorter prefixes match too much to be useful
+
+
+def _prefix_candidates(prefix: str) -> tuple[list[str], list[PmEvent]]:
+    """Events whose slug, or one of whose market slugs, starts with `prefix`.
+    Returns (matching market slugs, matching events). Uses the search endpoint, so it
+    finds open events only — which is what a truncated slug from our own tables is."""
+    words = [w for w in prefix.split("-") if w]
+    q = " ".join(
+        words[:-1] if len(words) > 2 else words
+    )  # the last word may itself be cut off
+    found = _attempt(lambda: search_events(q, limit=50)) or []
+    events = [e for e in found if (e.slug or "").startswith(prefix)]
+    market_slugs = [
+        m.slug for e in found for m in e.markets if m.slug and m.slug.startswith(prefix)
+    ]
+    return market_slugs, events
+
+
+def _ambiguous(user_input: str, names: list[str]) -> MarketNotFoundError:
+    shown = ", ".join(names[:5]) + ("…" if len(names) > 5 else "")
+    return MarketNotFoundError(
+        user_input,
+        f'"{user_input}" matches several slugs: {shown}. Type more of the slug.',
+    )
+
+
+def _attempt(fn: Callable[[], T]) -> T | None:
+    try:
+        return fn()
+    except (
+        Exception
+    ):  # noqa: BLE001 — "not found" and transport errors both mean "try the next shape"
+        return None
+
+
+def pick_primary_market(markets: list[PmMarket]) -> PmMarket | None:
+    """Pick the market an event-level reference most plausibly means: the most liquid tradable one."""
+    open_ = [m for m in markets if is_tradable(m)]
+    pool = open_ or markets
+    return max(pool, key=lambda m: m.liquidity + m.volume_24h, default=None)
+
+
+def _event_pick(ev: Any) -> PmMarket | None:
+    return pick_primary_market(normalize_event(ev).markets) if ev is not None else None
+
+
+def resolve_market(user_input: str) -> PmMarket:
+    """Resolve user input (URL, slug, condition ID, market ID, or event slug) to a market.
+    Event references resolve to the event's most liquid open market."""
+    pc = public_client()
+    ref = parse_market_ref(user_input)
+
+    if ref.kind == "url":
+        if ref.market_slug:
+            m = _attempt(lambda: pc.get_market(slug=ref.market_slug))
+            if m is not None:
+                return normalize_market(m)
+        pick = _event_pick(_attempt(lambda: pc.get_event(url=ref.url)))
+        if pick:
+            return pick
+        m = _attempt(lambda: pc.get_market(url=ref.url))
+        if m is not None:
+            return normalize_market(m)
+        raise MarketNotFoundError(user_input)
+
+    if ref.kind == "id":
+        m = _attempt(lambda: pc.get_market(id=ref.value))
+        if m is not None:
+            return normalize_market(m)
+        pick = _event_pick(_attempt(lambda: pc.get_event(id=ref.value)))
+        if pick:
+            return pick
+        raise MarketNotFoundError(user_input)
+
+    if ref.kind == "conditionId":
+        page = _attempt(
+            lambda: pc.list_markets(condition_ids=[ref.value], page_size=1).first_page()
+        )
+        if page is not None and page.items:
+            return normalize_market(page.items[0])
+        raise MarketNotFoundError(user_input)
+
+    m = _attempt(lambda: pc.get_market(slug=ref.value))
+    if m is not None:
+        return normalize_market(m)
+    pick = _event_pick(_attempt(lambda: pc.get_event(slug=ref.value)))
+    if pick:
+        return pick
+    if ref.value and len(ref.value) >= MIN_PREFIX:
+        market_slugs, events = _prefix_candidates(ref.value)
+        if len(market_slugs) == 1:
+            return resolve_market(market_slugs[0])
+        if not market_slugs and len(events) == 1:
+            ev_pick = pick_primary_market(events[0].markets)
+            if ev_pick:
+                return ev_pick
+        if len(market_slugs) + len(events) > 1:
+            raise _ambiguous(
+                user_input, market_slugs + [e.slug or e.id for e in events]
+            )
+    raise MarketNotFoundError(user_input)
+
+
+def resolve_event(user_input: str) -> PmEvent:
+    """Resolve input to a whole event (for `events <slug>` and `search <event>`)."""
+    pc = public_client()
+    ref = parse_market_ref(user_input)
+    ev: Any = None
+    if ref.kind == "url":
+        ev = _attempt(lambda: pc.get_event(url=ref.url))
+    elif ref.kind == "id":
+        ev = _attempt(lambda: pc.get_event(id=ref.value))
+    elif ref.kind == "slug":
+        ev = _attempt(lambda: pc.get_event(slug=ref.value))
+    if ev is not None:
+        return normalize_event(ev)
+    if ref.kind == "slug" and ref.value and len(ref.value) >= MIN_PREFIX:
+        market_slugs, events = _prefix_candidates(ref.value)
+        if len(events) == 1:
+            full = _attempt(lambda: pc.get_event(slug=events[0].slug))
+            return normalize_event(full) if full is not None else events[0]
+        if len(events) > 1:
+            raise _ambiguous(user_input, [e.slug or e.id for e in events])
+    # A market reference: return its parent event.
+    market = resolve_market(user_input)
+    if market.event_slug:
+        parent = _attempt(lambda: pc.get_event(slug=market.event_slug))
+        if parent is not None:
+            return normalize_event(parent)
+    raise MarketNotFoundError(user_input)
+
+
+def search_events(q: str, limit: int = 20, closed: bool = False) -> list[PmEvent]:
+    """Full-text search over events (Polymarket's own search endpoint), most-traded first.
+
+    The endpoint mixes in finished events, so open-only searches ask the server for
+    active events (filtering a page client-side left only a handful), and pages are
+    read until `limit` events are collected."""
+    req: dict[str, Any] = {
+        "q": q,
+        "page_size": min(max(limit, 1), 50),
+        "sort": "volume_24hr",
+        "keep_closed_markets": 1 if closed else 0,
+    }
+    if not closed:
+        req["events_status"] = "active"
+    out: list[PmEvent] = []
+    seen: set[str] = set()
+    for page in public_client().search(**req):
+        for results in page.items:
+            for raw in results.events or ():
+                e = normalize_event(raw)
+                if (closed or not e.closed) and e.id not in seen:
+                    seen.add(e.id)
+                    out.append(e)
+        if len(out) >= limit or not page.items:
+            break
+    out.sort(
+        key=lambda e: e.volume_24h, reverse=True
+    )  # pages are only roughly ordered server-side
+    return out[:limit]
+
+
+def list_top_markets(
+    *,
+    limit: int = 25,
+    order: Literal["volume24hr", "liquidityNum", "endDate", "volumeNum"] = "volume24hr",
+    min_liquidity: float | None = None,
+    end_date_max: str | None = None,
+    end_date_min: str | None = None,
+    tag_id: int | None = None,
+    closed: bool = False,
+) -> list[PmMarket]:
+    req: dict[str, Any] = {
+        "closed": closed,
+        "order": order,
+        "ascending": order == "endDate",
+        "page_size": min(limit, 500),
+    }
+    if min_liquidity is not None:
+        req["liquidity_num_min"] = min_liquidity
+    if end_date_max:
+        req["end_date_max"] = end_date_max
+    if end_date_min:
+        req["end_date_min"] = end_date_min
+    if tag_id is not None:
+        req["tag_id"] = tag_id
+    out: list[PmMarket] = []
+    for page in public_client().list_markets(**req):
+        out.extend(normalize_market(m) for m in page.items)
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def list_events(
+    *,
+    limit: int = 20,
+    tag_slug: str | None = None,
+    order: Literal["volume24hr", "liquidity", "endDate"] = "volume24hr",
+    end_date_max: str | None = None,
+) -> list[PmEvent]:
+    req: dict[str, Any] = {
+        "closed": False,
+        "order": order,
+        "ascending": order == "endDate",
+        "page_size": min(limit, 500),
+    }
+    if tag_slug:
+        req["tag_slug"] = tag_slug
+    if end_date_max:
+        req["end_date_max"] = end_date_max
+    page = public_client().list_events(**req).first_page()
+    return [normalize_event(e) for e in page.items][:limit]
+
+
+def fetch_order_book(asset_id: str) -> PmOrderBook:
+    return normalize_book(public_client().get_order_book(asset_id=asset_id))
+
+
+def fetch_executable_price(asset_id: str, side: Literal["buy", "sell"]) -> float | None:
+    """Best executable price for buying (`buy`) or selling (`sell`) one asset."""
+    return num(
+        _attempt(
+            lambda: public_client().get_price(
+                asset_id=asset_id, side="BUY" if side == "buy" else "SELL"
+            )
+        )
+    )
+
+
+def fetch_price_history(
+    asset_id: str, interval: Literal["1h", "6h", "1d", "1w", "1m", "max"] = "1m"
+) -> list[tuple[float, float]]:
+    """(epoch seconds, price) points, oldest first."""
+    out: list[tuple[float, float]] = []
+    for page in public_client().list_price_history(
+        asset_id=asset_id, interval=interval
+    ):
+        for pt in page.items:
+            p = num(pt.price)
+            if p is not None:
+                out.append((pt.timestamp.timestamp(), p))
+    return sorted(out)
+
+
+def list_wallet_positions(wallet: str) -> list[PmPosition]:
+    """Public positions for any wallet (Data API). Used by `portfolio` and bankroll math."""
+    out: list[PmPosition] = []
+    for page in public_client().list_positions(user=wallet, page_size=100):
+        for p in page.items:
+            size = num(p.current_size) or 0.0
+            if size <= 1e-6:
+                continue
+            out.append(
+                PmPosition(
+                    asset_id=str(p.asset_id),
+                    condition_id=str(p.condition_id),
+                    title=p.title or p.slug or str(p.condition_id),
+                    slug=p.slug,
+                    outcome=p.outcome or "",
+                    size=size,
+                    avg_price=num(p.avg_price) or 0.0,
+                    current_price=num(p.current_price) or 0.0,
+                    current_value=num(p.current_value) or 0.0,
+                    cost_basis=num(p.entry_cost_usdc) or 0.0,
+                    unrealized_pnl=num(p.unrealized_pnl) or 0.0,
+                    realized_pnl=num(p.realized_pnl) or 0.0,
+                    redeemable=bool(p.redeemable),
+                    end_date=p.end_date.isoformat() if p.end_date else None,
+                )
+            )
+    return out

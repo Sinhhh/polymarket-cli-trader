@@ -1,0 +1,292 @@
+"""The ONE place orders are placed. Every path — CLI buy/sell, the analyze
+prompt, the agent's trade tool — calls execute_order(), which:
+  1. validates the request against the market (tick, min size, tradability)
+  2. checks the circuit breaker and the mandate (kill switch + hard caps)
+  3. routes to the paper ledger or the live exchange
+  4. writes the trade ledger, local positions and the audit trail
+"""
+
+from __future__ import annotations
+
+import secrets
+import sqlite3
+from dataclasses import asdict, dataclass
+from typing import Any, Literal
+
+from ..db import now_sec
+from ..db.repo import (
+    apply_buy_fill,
+    apply_sell_fill,
+    audit,
+    find_open_position,
+    log_trade,
+)
+from ..polymarket.normalize import is_tradable, num, round_to
+from ..polymarket.public import fetch_order_book
+from ..polymarket.trading import place_limit_order, place_market_order
+from ..polymarket.types import PmMarket, PmOrderResult, Side
+from ..risk.circuit_breaker import check_circuit_breaker
+from ..risk.mandate import check_mandate
+
+
+@dataclass
+class OrderRequest:
+    market: PmMarket
+    side: Side
+    action: Literal["buy", "sell"]
+    shares: float
+    paper: bool
+    source: Literal["cli", "agent", "analyze"]
+    limit_price: float | None = (
+        None  # 0–1; None → marketable order bounded by `slippage`
+    )
+    slippage: float = 0.02
+    model_prob: float | None = None
+    market_prob: float | None = None
+
+
+@dataclass
+class OrderOutcome:
+    ok: bool
+    paper: bool
+    order_id: str | None
+    status: str
+    side: Side
+    action: str
+    shares: float
+    price: float
+    notional: float
+    realized_pnl: float | None
+    message: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class OrderRejectedError(Exception):
+    pass
+
+
+def _on_tick(price: float, tick: float | None) -> bool:
+    if not tick:
+        return True
+    return abs(price / tick - round(price / tick)) < 1e-6
+
+
+def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
+    market, side, action = req.market, req.side, req.action
+    asset_id = market.yes.asset_id if side == "yes" else market.no.asset_id
+    if not asset_id:
+        raise OrderRejectedError(f"Market has no tradable {side.upper()} asset")
+    if not is_tradable(market):
+        raise OrderRejectedError(
+            "Market is not accepting orders (closed, inactive or paused)"
+        )
+    if not req.shares > 0:
+        raise OrderRejectedError("Share count must be positive")
+    if market.min_order_size and req.shares < market.min_order_size and action == "buy":
+        raise OrderRejectedError(
+            f"Minimum order size for this market is {market.min_order_size:g} shares"
+        )
+    if req.limit_price is not None:
+        if not 0 < req.limit_price < 1:
+            raise OrderRejectedError(
+                "Price must be between 0 and 1 (e.g. 0.42 for 42¢)"
+            )
+        if not _on_tick(req.limit_price, market.tick_size):
+            raise OrderRejectedError(
+                f"Price {req.limit_price} is not on the market's {market.tick_size} tick grid"
+            )
+
+    # Worst-case price for caps: the limit, or the current touch ± slippage.
+    book = fetch_order_book(asset_id)
+    touch = book.best_ask if action == "buy" else book.best_bid
+    if req.limit_price is None and touch is None:
+        raise OrderRejectedError(
+            f"No {'asks' if action == 'buy' else 'bids'} on the {side.upper()} book to trade against"
+        )
+    if req.limit_price is not None:
+        bound = req.limit_price
+    else:
+        assert touch is not None
+        bound = round_to(
+            (
+                min(0.99, touch + req.slippage)
+                if action == "buy"
+                else max(0.01, touch - req.slippage)
+            ),
+            2,
+        )
+
+    if action == "buy":
+        cb = check_circuit_breaker(db)
+        if cb.active:
+            raise OrderRejectedError(f"Circuit breaker active: {cb.reason}")
+    mandate = check_mandate(
+        db, action=action, shares=req.shares, price=bound, paper=req.paper
+    )
+    if not mandate.allowed:
+        audit(
+            db,
+            "ORDER_BLOCKED",
+            market.id,
+            {
+                "reason": mandate.reason,
+                "side": side,
+                "action": action,
+                "shares": req.shares,
+                "bound": bound,
+            },
+        )
+        raise OrderRejectedError(mandate.reason)
+
+    if req.paper and action == "sell":
+        # The exchange refuses to sell shares you don't hold; the paper ledger must too.
+        pos = find_open_position(db, market.id, side, True)
+        held = pos["shares"] if pos else 0.0
+        if req.shares > held + 1e-9:
+            raise OrderRejectedError(
+                f"Paper account holds {held:g} {side.upper()} shares of this market; cannot sell {req.shares:g}"
+            )
+
+    filled_shares = req.shares
+    if req.paper:
+        # Paper fills: marketable orders fill at the touch; limit orders fill only if they cross.
+        crosses = touch is not None and (
+            req.limit_price is None
+            or (
+                req.limit_price >= touch
+                if action == "buy"
+                else req.limit_price <= touch
+            )
+        )
+        filled = crosses
+        fill_price = (
+            touch
+            if crosses and touch is not None
+            else (req.limit_price if req.limit_price is not None else bound)
+        )
+        result = PmOrderResult(
+            order_id=f"paper-{now_sec()}-{secrets.token_hex(3)}",
+            status="matched" if filled else "unfilled",
+            making_amount=None,
+            taking_amount=None,
+            raw=None,
+        )
+    else:
+        if req.limit_price is not None:
+            result = place_limit_order(
+                asset_id=asset_id, side=action, price=req.limit_price, shares=req.shares
+            )
+        else:
+            amount = round_to(req.shares * bound, 2) if action == "buy" else req.shares
+            result = place_market_order(
+                asset_id=asset_id, side=action, amount=amount, price_limit=bound
+            )
+        if result.error:
+            audit(
+                db,
+                "ORDER_REJECTED",
+                market.id,
+                {
+                    "error": result.error,
+                    "side": side,
+                    "action": action,
+                    "shares": req.shares,
+                },
+            )
+            raise OrderRejectedError(f"Exchange rejected the order — {result.error}")
+        filled = result.status == "matched"
+        fill_price = (
+            req.limit_price
+            if req.limit_price is not None
+            else (touch if touch is not None else bound)
+        )
+        # A matched order reports what changed hands: on a BUY the maker side is
+        # pUSD and the taker side is shares; on a SELL it is the reverse. Use the
+        # real average price and size when they are present.
+        making, taking = (
+            num(result.making_amount) or 0.0,
+            num(result.taking_amount) or 0.0,
+        )
+        if filled and making > 0 and taking > 0:
+            usd, sh = (making, taking) if action == "buy" else (taking, making)
+            fill_price = round_to(usd / sh, 4)
+            filled_shares = round_to(sh, 2)
+
+    realized_pnl: float | None = None
+    # Positions are recorded for fills only; resting limit orders show up under `orders`.
+    if filled:
+        if action == "buy":
+            apply_buy_fill(
+                db,
+                {
+                    "market_id": market.id,
+                    "slug": market.slug,
+                    "question": market.question,
+                    "category": market.category,
+                    "event_id": market.event_id,
+                    "asset_id": asset_id,
+                    "side": side,
+                    "shares": filled_shares,
+                    "price": fill_price,
+                    "paper": req.paper,
+                    "model_prob": req.model_prob,
+                    "market_prob": req.market_prob,
+                },
+            )
+        else:
+            realized_pnl = apply_sell_fill(
+                db, market.id, side, filled_shares, fill_price, req.paper
+            )
+    notional = round_to(filled_shares * fill_price, 2)
+    log_trade(
+        db,
+        {
+            "timestamp": now_sec(),
+            "market_id": market.id,
+            "slug": market.slug,
+            "question": market.question,
+            "category": market.category,
+            "asset_id": asset_id,
+            "side": side,
+            "action": action,
+            "shares": filled_shares,
+            "price": fill_price,
+            "notional": notional,
+            "order_type": "limit" if req.limit_price is not None else "market",
+            "order_id": result.order_id or None,
+            "status": result.status,
+            "paper": 1 if req.paper else 0,
+            "realized_pnl": realized_pnl,
+            "model_prob": req.model_prob,
+            "market_prob": req.market_prob,
+        },
+    )
+    audit(
+        db,
+        "PAPER_ORDER" if req.paper else "ORDER_PLACED",
+        market.id,
+        {
+            "source": req.source,
+            "side": side,
+            "action": action,
+            "shares": req.shares,
+            "price": fill_price,
+            "status": result.status,
+            "orderId": result.order_id,
+        },
+    )
+    return OrderOutcome(
+        ok=True,
+        paper=req.paper,
+        order_id=result.order_id or None,
+        status=result.status,
+        side=side,
+        action=action,
+        shares=filled_shares,
+        price=fill_price,
+        notional=notional,
+        realized_pnl=realized_pnl,
+        message=f"{'[PAPER] ' if req.paper else ''}{action.upper()} {filled_shares:g} {side.upper()} @ ${fill_price:.3f} — {result.status}",
+    )
