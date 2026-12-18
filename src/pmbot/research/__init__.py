@@ -82,6 +82,7 @@ def _row_to_report(r: dict[str, Any], from_cache: bool) -> ResearchReport:
         drivers=json.loads(r["drivers_json"]),
         catalysts=json.loads(r["catalysts_json"]),
         sources=json.loads(r["sources_json"]),
+        market_prob_at=r["market_prob_at"],
     )
 
 
@@ -102,6 +103,25 @@ def research_runs_today(db: sqlite3.Connection) -> int:
     )
 
 
+def cache_stale_reason(
+    report: ResearchReport, market_prob: float | None, now: int | None = None
+) -> str | None:
+    """Why a cached report can no longer be trusted, or None while it is fresh.
+
+    Time alone is not enough: a report made when the market was at 40% says little
+    once the market sits at 55% — something happened that the research did not see."""
+    if report.expires_at <= (now_sec() if now is None else now):
+        return "expired"
+    if market_prob is not None and report.market_prob_at is not None:
+        moved = market_prob - report.market_prob_at
+        if abs(moved) > num_setting("research.max_price_move") + 1e-9:
+            return (
+                f"market moved {moved * 100:+.1f}pp since the report "
+                f"({report.market_prob_at * 100:.1f}% → {market_prob * 100:.1f}%)"
+            )
+    return None
+
+
 class ResearchBudgetExceededError(Exception):
     def __init__(self, limit: float) -> None:
         super().__init__(
@@ -119,20 +139,25 @@ def get_research(
     market_prob: float | None = None,
 ) -> ResearchReport | None:
     cached = latest_report(db, market.id)
-    if not refresh and cached and cached.expires_at > now_sec():
+    reason = cache_stale_reason(cached, market_prob) if cached else None
+    if not refresh and cached and reason is None:
         return cached
     if cache_only:
-        return cached
+        return cached.model_copy(update={"stale_reason": reason}) if cached else None
 
     limit = num_setting("research.daily_limit")
     if research_runs_today(db) >= limit:
         if cached:
-            return cached  # stale beats nothing; the caller shows its age
+            # Stale beats nothing; the caller shows why it is stale.
+            return cached.model_copy(update={"stale_reason": reason})
         raise ResearchBudgetExceededError(limit)
 
     provider = provider or create_research_provider()
     out = provider.research(subject_from_market(market))
-    return store_research(db, market, provider, out, market_prob)
+    report = store_research(db, market, provider, out, market_prob)
+    if cached and reason and not refresh:
+        report = report.model_copy(update={"refresh_reason": reason})
+    return report
 
 
 def store_research(
@@ -190,4 +215,5 @@ def store_research(
         created_at=created,
         expires_at=expires,
         from_cache=False,
+        market_prob_at=market_prob,
     )

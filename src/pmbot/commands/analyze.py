@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..cli.parse_args import ArgError, ParsedArgs
 from ..polymarket.input import market_url
@@ -10,6 +10,7 @@ from ..polymarket.normalize import market_probability
 from ..polymarket.public import resolve_market
 from ..polymarket.types import PmMarket
 from ..research import get_research
+from ..research.anchoring import anchoring_warning, market_odds_mentions
 from ..research.edge import EdgeSnapshot, compute_edge, driver_conflict, record_edge
 from ..research.types import ResearchReport
 from ..risk.gate import RiskGateResult, risk_gate
@@ -29,6 +30,10 @@ class AnalyzeData:
     risk_gate: RiskGateResult | None
     bankroll: Bankroll
     liquidity_grade: str
+    # Market/bookmaker odds the report cites (possible anchoring), and every warning
+    # shown in the text output — kept in the data so --json consumers see them too.
+    market_odds_mentions: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def analyze_market(
@@ -60,7 +65,7 @@ def analyze_market(
         if kelly
         else None
     )
-    return AnalyzeData(
+    data = AnalyzeData(
         market,
         market_url(market.slug, market.event_slug),
         report,
@@ -69,11 +74,22 @@ def analyze_market(
         gate,
         bankroll,
         liquidity_grade(market),
+        market_odds_mentions=market_odds_mentions(report),
     )
+    data.warnings = _warnings(data)
+    return data
 
 
 def _warnings(d: AnalyzeData) -> list[str]:
     out = []
+    if d.edge and d.edge.low_evidence:
+        out.append(
+            "Evidence grade D: the estimate is mostly a prior — treat this edge as weak."
+        )
+    if d.report.stale_reason:
+        out.append(
+            f"Cached report is stale ({d.report.stale_reason}) and was not refreshed: the daily research budget is used up."
+        )
     sanity = (
         next((ch for ch in d.risk_gate.checks if ch.name == "sanity"), None)
         if d.risk_gate
@@ -86,7 +102,18 @@ def _warnings(d: AnalyzeData) -> list[str]:
     conflict = driver_conflict(d.report.probability_yes, d.report.drivers)
     if conflict:
         out.append(conflict)
+    anchored = anchoring_warning(d.market_odds_mentions)
+    if anchored:
+        out.append(anchored)
     return out
+
+
+def _report_status(r: ResearchReport) -> str:
+    if r.from_cache:
+        return f"cached, {format_age(r.created_at)}"
+    if r.refresh_reason:
+        return f"fresh {c.dim(f'(re-researched: {r.refresh_reason})')}"
+    return "fresh"
 
 
 def render_analyze(d: AnalyzeData) -> str:
@@ -111,15 +138,10 @@ def render_analyze(d: AnalyzeData) -> str:
                 else "--"
             ),
         ),
-        (
-            f"  {c.yellow('⚠ Evidence grade D: the estimate is mostly a prior — treat this edge as weak.')}"
-            if edge and edge.low_evidence
-            else None
-        ),
-        *(f"  {c.yellow('⚠ ' + w)}" for w in _warnings(d)),
+        *(f"  {c.yellow('⚠ ' + w)}" for w in d.warnings),
         kv(
             "Report",
-            f"{f'cached, {format_age(r.created_at)}' if r.from_cache else 'fresh'} · liquidity {d.liquidity_grade}",
+            f"{_report_status(r)} · liquidity {d.liquidity_grade}",
         ),
         "",
         f"  {c.bold('Summary')}",

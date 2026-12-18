@@ -36,7 +36,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "mandate.max_daily_loss": 50,  # dollars of realized loss today
     "research.max_age_hours": 24,  # default cache TTL ceiling
     "research.effort": "high",
-    "research.daily_limit": 50,  # research runs per UTC day (each run = LLM + web search spend)
+    "research.daily_limit": 50,
+    "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made  # research runs per UTC day (each run = LLM + web search spend)
     "model": "",  # overrides DEFAULT_MODEL when set
     "scan.interval": 60,  # minutes
     "scan.limit": 25,  # markets per scan

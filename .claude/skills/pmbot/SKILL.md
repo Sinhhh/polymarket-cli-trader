@@ -119,12 +119,14 @@ From the `analyze` JSON, always report:
 - `risk_gate.passed` and every failing check (`kelly`, `liquidity`, `correlation`, `concentration`, `drawdown`, `sanity`)
 - `kelly.side`, `kelly.shares`, `kelly.entry_price`
 - `edge.low_evidence` (true for grade D)
-- warnings: these appear only in the text output (`⚠` lines: sanity failure, drivers contradicting the probability). When a decision depends on them, run `analyze` once more without `--json` — it reuses the cached report, so it costs nothing
+- `warnings` — every `⚠` line of the text output (evidence grade D, sanity failure, drivers contradicting the probability, market odds cited, stale report not refreshed)
+- `market_odds_mentions` — market or bookmaker odds the report cites; non-empty means the estimate may be anchored
+- `report.refresh_reason` / `report.stale_reason` — why a cached report was replaced, or why a stale one was used anyway
 
 Red flags that downgrade an edge:
-- The report's summary or sources quote Polymarket, Kalshi or bookmaker odds — the model anchored on the market.
+- `market_odds_mentions` is non-empty (`*` in `scan`): the report quotes Polymarket, Kalshi or bookmaker odds — the model may have anchored on the market.
 - Model probability almost equal to the market price — no independent view.
-- The market moved more than 5pp since the report was made — refresh before acting.
+- `report.stale_reason` is set: the report is older than its TTL or the market moved more than 5pp since it, and the daily budget prevented a refresh. pmbot re-researches moved markets on its own while budget remains.
 - A match or event already in progress — research cannot see live scores.
 - An edge above `risk.max_edge` (30pp) — almost always a model error; the sanity gate blocks it.
 

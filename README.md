@@ -202,7 +202,7 @@ pmbot backtest --export results.csv      # per-market detail
 
 ### Discovery & Research
 
-`search`, `events`, `market`, `book` and `history` read Polymarket's public APIs through the official `polymarket-client` SDK — no keys needed. `analyze` and `scan` add LLM research: each run is cached in SQLite with a TTL that shrinks as the market nears its end date, and runs are capped per day by `research.daily_limit`.
+`search`, `events`, `market`, `book` and `history` read Polymarket's public APIs through the official `polymarket-client` SDK — no keys needed. `analyze` and `scan` add LLM research: each run is cached in SQLite with a TTL that shrinks as the market nears its end date — and is re-researched early once the market moves more than `research.max_price_move` (5pp) — and runs are capped per day by `research.daily_limit`.
 
 ```bash
 # Events matching free text, then one event's markets
@@ -239,7 +239,7 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
 5. **Drawdown** — latest snapshot below `risk.max_drawdown`.
 6. **Sanity** — the market is not near-certain (outside `risk.min_market_prob`–`risk.max_market_prob`), and the model's gap to the market is not above `risk.max_edge` (usually a model error, such as a probability for the wrong side).
 
-Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior.
+Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`.
 
 ### Backtesting
 
@@ -387,7 +387,7 @@ chmod 600 ~/.polymarket-bot/.env
 
 ### Research Budget
 
-Each research run is one LLM call with web search, billed by your provider. Reports are cached with tiered TTLs based on time to the market's end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`). Use `--refresh` to force a fresh report. Cap the runs per UTC day with `config research.daily_limit <n>`; past the cap, `scan` falls back to cached reports. Claude requests opt into server-side refusal fallbacks (`fallbacks: "default"`).
+Each research run is one LLM call with web search, billed by your provider. Reports are cached with tiered TTLs based on time to the market's end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`). A cached report also goes stale when the market has moved more than `research.max_price_move` (5pp) since it was made: the bot researches it again, and `analyze` shows why. Past the daily cap the stale report is still shown, with a warning. Use `--refresh` to force a fresh report. Cap the runs per UTC day with `config research.daily_limit <n>`; past the cap, `scan` falls back to cached reports. Claude requests opt into server-side refusal fallbacks (`fallbacks: "default"`).
 
 ### Runtime Settings
 
@@ -417,6 +417,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
 | `research.daily_limit` | `50` | Research runs per UTC day |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
+| `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `model` | *(empty)* | Overrides `DEFAULT_MODEL` when set |
 | `scan.interval` | `60` | `watch --scan` interval in minutes |
 | `scan.limit` | `25` | Markets per scan |

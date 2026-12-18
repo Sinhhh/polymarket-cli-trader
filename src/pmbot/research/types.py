@@ -127,6 +127,9 @@ class ResearchReport(ResearchOutput):
     created_at: int  # epoch seconds
     expires_at: int
     from_cache: bool
+    market_prob_at: float | None = None  # market probability when the report was made
+    refresh_reason: str | None = None  # why an existing cached report was replaced
+    stale_reason: str | None = None  # why a returned cached report should have been refreshed
 
 
 @dataclass

@@ -203,6 +203,8 @@ def _analyze(i: AnalyzeIn, ctx: ToolContext) -> Any:
         "risk_gate": d.risk_gate.to_dict() if d.risk_gate else None,
         "bankroll": {"available": d.bankroll.available, "source": d.bankroll.source},
         "report_cached": r.from_cache,
+        "market_odds_mentions": d.market_odds_mentions,
+        "warnings": d.warnings,
     }
 
 

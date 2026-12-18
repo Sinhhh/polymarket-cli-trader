@@ -71,7 +71,7 @@ Before execution, verify:
 - The resolution rules are understood (`pmbot market <ref> --verbose`).
 - The spread is acceptable for the size, and the book has enough depth (`pmbot book <ref> --side <side> --limit 5`).
 - The research is fresh enough:
-  - the market moved more than 5pp since the report → refresh;
+  - the market moved more than 5pp since the report → pmbot re-researches automatically; if `report.stale_reason` is set, the budget prevented it — refresh or wait;
   - a major news event or catalyst happened since the report → refresh;
   - the event is live (a match in progress) → research is unreliable; do not trade on it.
 

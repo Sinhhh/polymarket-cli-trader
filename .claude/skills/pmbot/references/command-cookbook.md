@@ -76,7 +76,7 @@ pmbot config <key>                                   # read one
 pmbot config <key> <value>                           # change one — only on explicit request
 ```
 
-Key settings: `risk.kelly_multiplier` (0.5), `risk.min_edge_threshold` (0.05), `risk.max_edge` (0.3), `risk.max_spread` (0.05), `risk.max_positions` (10), `risk.max_per_category` (3), `mandate.max_shares_per_order` (500), `mandate.max_notional_per_order` (100), `mandate.max_daily_loss` (50), `research.daily_limit` (50), `paper.bankroll` (1000).
+Key settings: `risk.kelly_multiplier` (0.5), `risk.min_edge_threshold` (0.05), `risk.max_edge` (0.3), `risk.max_spread` (0.05), `risk.max_positions` (10), `risk.max_per_category` (3), `mandate.max_shares_per_order` (500), `mandate.max_notional_per_order` (100), `mandate.max_daily_loss` (50), `research.daily_limit` (50), `research.max_price_move` (0.05), `paper.bankroll` (1000).
 
 ## Useful jq Extracts (needs `jq` installed)
 
@@ -84,4 +84,5 @@ Key settings: `risk.kelly_multiplier` (0.5), `risk.min_edge_threshold` (0.05), `
 pmbot search "query" --json | jq -r '.data[] | [.slug, .title] | @tsv'
 pmbot analyze <ref> --paper --json | jq '.data | {model: .edge.model_prob, market: .edge.market_prob, edge: .edge.edge, grade: .report.evidence_grade, passed: .risk_gate.passed, kelly}'
 pmbot analyze <ref> --paper --json | jq '.data.risk_gate.checks[] | select(.passed == false)'
+pmbot analyze <ref> --paper --json | jq '.data | {warnings, market_odds_mentions, refresh: .report.refresh_reason, stale: .report.stale_reason}'
 ```

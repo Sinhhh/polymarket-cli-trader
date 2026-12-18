@@ -127,7 +127,7 @@ Aliases: `status` and `positions` → `portfolio`, `show` → `market`, `orderbo
 
 ## Discovery & Research
 
-Discovery commands read Polymarket's public APIs through `polymarket-client` and need no keys. `analyze` and `scan` add LLM research: each report is cached in SQLite with a TTL that shrinks as the market nears its end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`), and runs are capped per UTC day by `research.daily_limit`.
+Discovery commands read Polymarket's public APIs through `polymarket-client` and need no keys. `analyze` and `scan` add LLM research: each report is cached in SQLite with a TTL that shrinks as the market nears its end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`), refreshed early once the market moves more than `research.max_price_move` (5pp) since the report, and runs are capped per UTC day by `research.daily_limit`.
 
 ### `/search`
 
@@ -186,7 +186,7 @@ The report shows the model probability (with confidence and evidence grade A–D
 5. **drawdown** — latest snapshot below `risk.max_drawdown`
 6. **sanity** — the market is not near-certain (3–97%), and the model's gap to the market is not above `risk.max_edge` (30pp), which is usually a model error
 
-Warnings appear when the evidence grade is D (the estimate is mostly a prior), when the sanity gate fails, or when the probability contradicts the report's own drivers. In the REPL, `analyze` offers to place the recommended trade only when every gate passes.
+Warnings appear when the evidence grade is D (the estimate is mostly a prior), when the sanity gate fails, when the probability contradicts the report's own drivers, when the report cites market or bookmaker odds (possible anchoring), or when a stale report could not be refreshed because the daily budget is used up. With `--json` they are in `data.warnings`. When a cached report was replaced because the market moved, the `Report` line says so (`fresh (re-researched: market moved +7.0pp …)`). In the REPL, `analyze` offers to place the recommended trade only when every gate passes.
 
 ### `/scan`, `/edges`, `/alerts`
 
@@ -197,7 +197,7 @@ pmbot edges --min-edge 5      # latest stored edge per market
 pmbot alerts                  # edges above alerts.min_edge from scans
 ```
 
-`scan` skips near-certain markets (outside 3–97%), researches the rest in parallel, and falls back to cached reports once the daily budget is used. Edges above `risk.max_edge` are marked `!` and never raise an alert.
+`scan` skips near-certain markets (outside 3–97%), researches the rest in parallel, and falls back to cached reports once the daily budget is used. Edges above `risk.max_edge` are marked `!` and never raise an alert; edges from reports that cite market or bookmaker odds are marked `*`. Cached reports are reused only while fresh: not expired and the market has not moved more than 5pp.
 
 ### `/watch`
 
@@ -354,7 +354,7 @@ Polymarket identifies markets by slug rather than by ticker. Anywhere a command 
 
 - **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills use the live order book
 - **Check the gates, not just the edge**: a huge edge on a near-certain market is almost always a model error; the sanity gate blocks it, and evidence grade D means the estimate is mostly a prior
-- **Watch for anchoring**: if a report's summary quotes Kalshi, Polymarket or bookmaker odds, the model leaned on the market price — treat that edge as weak
+- **Watch for anchoring**: when a report cites Kalshi, Polymarket or bookmaker odds, `analyze` warns that the model may have leaned on the market price (`*` in `scan`) — treat that edge as weak
 - **Live games move fast**: the model cannot see in-play scores, so research on a match already in progress is unreliable
 - **Be specific**: "BTC markets ending this week" works better than "crypto"; copy slugs from the tables (they are never truncated)
 - **Trade safely**: every order requires explicit confirmation, and the mandate caps (500 shares, $100 per order, $50 daily loss by default) apply to manual and agent orders alike

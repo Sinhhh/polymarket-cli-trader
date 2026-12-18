@@ -12,12 +12,14 @@ from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import list_top_markets
 from ..polymarket.types import PmMarket
 from ..research import (
+    cache_stale_reason,
     create_research_provider,
     latest_report,
     research_runs_today,
     store_research,
     subject_from_market,
 )
+from ..research.anchoring import market_odds_mentions
 from ..research.edge import compute_edge, record_edge
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
@@ -47,6 +49,7 @@ class ScanRow:
     confidence: str
     evidence_grade: str
     cached: bool
+    market_odds_mentions: list[str]
 
 
 @dataclass
@@ -109,10 +112,12 @@ def run_scan(
 
     reports: dict[str, ResearchReport] = {}
     to_research: list[PmMarket] = []
-    now = int(time.time())
     for m in candidates:
         cached = latest_report(db, m.id)
-        if cached and (cache_only or cached.expires_at > now):
+        # A report goes stale when it expires or the market has moved since it was made.
+        if cached and (
+            cache_only or cache_stale_reason(cached, market_probability(m)) is None
+        ):
             reports[m.id] = cached
         elif not cache_only:
             to_research.append(m)
@@ -180,6 +185,7 @@ def run_scan(
                 confidence=edge.confidence,
                 evidence_grade=r.evidence_grade,
                 cached=r.from_cache,
+                market_odds_mentions=market_odds_mentions(r),
             )
         )
         if on_progress:
@@ -243,7 +249,8 @@ def render_scan(r: ScanResult) -> str:
                         fmt_pct(x.model_prob),
                         fmt_pct(x.market_prob),
                         fmt_edge(x.edge)
-                        + (c.yellow(" !") if abs(x.edge) > max_edge else ""),
+                        + (c.yellow(" !") if abs(x.edge) > max_edge else "")
+                        + (c.yellow(" *") if x.market_odds_mentions else ""),
                         x.evidence_grade,
                         fmt_compact(x.volume_24h),
                         fmt_date(x.end_date),
@@ -253,7 +260,7 @@ def render_scan(r: ScanResult) -> str:
             ),
             "",
             c.dim(
-                f"Ev = evidence grade (A strong … D mostly prior). ! = edge above {max_edge * 100:g}pp, likely a model error. Deep-dive: analyze <slug>"
+                f"Ev = evidence grade (A strong … D mostly prior). ! = edge above {max_edge * 100:g}pp, likely a model error. * = report cites market/bookmaker odds (may be anchored). Deep-dive: analyze <slug>"
             ),
         ]
     if r.skipped:
