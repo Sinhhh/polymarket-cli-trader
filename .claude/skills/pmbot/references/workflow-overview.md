@@ -1,0 +1,94 @@
+# pmbot Workflow Overview
+
+```
+Intent ──► Runtime check ──► Discovery ──► Research ──► Size & validate ──► Confirm ──► Execute ──► Monitor
+            (paper/live,      (search,      (analyze,    (Kelly, 6 gates,    (checklist)  (--yes)     (portfolio,
+             keys, budget)     events)       edges)       exposure, book)                             orders, settle)
+```
+
+## 1. Discover
+
+Start broad, then narrow to one market:
+
+```
+pmbot search "fed rate" --limit 20 --json        # open events, most traded first
+pmbot search <event-slug> --json                 # the event's markets
+pmbot events <event-slug> --json                 # outcome ladder + sum of YES prices
+pmbot market <market-slug> --verbose --json      # card + resolution rules
+```
+
+A sum of YES prices far from 100% in `events` means the outcomes are not exclusive or the books are thin.
+
+## 2. Research
+
+Check what is already known before spending a run:
+
+```
+pmbot edges --min-edge 5 --json
+pmbot alerts --json
+```
+
+Then research one market, or rank many:
+
+```
+pmbot analyze <market-slug> --paper --json
+pmbot scan --limit 15 --min-edge 5 --category Sports --json
+```
+
+The research model never sees the market price; the edge is computed afterwards against the order book. Reports are cached with a TTL that shortens as the market nears its end date.
+
+## 3. Read the Report
+
+| Field | Use |
+|---|---|
+| `edge.model_prob` vs `edge.market_prob` | The edge and its sign (`signal`: underpriced or overpriced) |
+| `edge.confidence`, `report.evidence_grade` | How much to trust it (D = mostly a prior) |
+| `report.drivers`, `report.catalysts` | Why, and what could flip it before resolution |
+| `risk_gate.checks` | Which of the six gates passed or failed |
+| `kelly` | Side, shares and entry price at half-Kelly |
+
+Decision matrix (a guide, never an order):
+
+| Edge | Liquidity | Catalyst timing | Suggested action |
+|---|---|---|---|
+| ≥ 5pp, all gates pass | Good | Near-term | Trade the Kelly size |
+| ≥ 5pp | Poor | Any | Trade small or pass |
+| ≥ 5pp | Good | Far out | Partial size, revisit after catalysts |
+| < 5pp | Any | Any | No trade (`kelly` gate fails) |
+| > 30pp | Any | Any | Treat as a model error (`sanity` gate fails) |
+
+## 4. Size and Validate
+
+```
+pmbot book <market-slug> --side <side> --limit 5 --json
+pmbot portfolio --paper --json
+pmbot mandate --json
+```
+
+Trade only if `risk_gate.passed` is true, the book can absorb the size near the entry price, and the position does not duplicate an existing one in the same neg-risk event.
+
+## 5. Confirm and Execute
+
+Apply `safety-checklist.md`. Paper:
+
+```
+pmbot buy <market-slug> <shares> <price> <side> --paper --yes --json
+```
+
+Live, only after explicit confirmation of the exact command:
+
+```
+pmbot buy <market-slug> <shares> <price> <side> --live --yes --json
+```
+
+## 6. Monitor and Learn
+
+```
+pmbot portfolio --paper --json
+pmbot orders --json                  # live resting orders
+pmbot settle                         # after markets resolve
+pmbot calibration --paper            # is the model better than the market?
+pmbot backtest --days 30 --min-edge 5
+```
+
+Close the loop: if calibration shows the model has no skill in a category, raise `risk.min_edge_threshold` or stop trading that category.
