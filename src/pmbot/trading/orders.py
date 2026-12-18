@@ -1,9 +1,9 @@
 """The ONE place orders are placed. Every path — CLI buy/sell, the analyze
 prompt, the agent's trade tool — calls execute_order(), which:
-  1. validates the request against the market (tick, min size, tradability)
-  2. checks the circuit breaker and the mandate (kill switch + hard caps)
-  3. routes to the paper ledger or the live exchange
-  4. writes the trade ledger, local positions and the audit trail
+    1. validates the request against the market (tick, min size, tradability)
+    2. checks the circuit breaker and the mandate (kill switch + hard caps)
+    3. routes to the paper ledger or the live exchange
+    4. writes the trade ledger, local positions and the audit trail
 """
 
 from __future__ import annotations

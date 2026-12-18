@@ -77,7 +77,7 @@ Before execution, verify:
 
 Refresh only with the user's agreement, since it spends a research run:
 
-```
+```bash
 pmbot analyze <ref> --refresh --paper --json
 ```
 
@@ -91,7 +91,7 @@ Before execution, state:
 
 Useful checks:
 
-```
+```bash
 pmbot portfolio --paper --json
 pmbot mandate --json
 pmbot config risk.max_per_category

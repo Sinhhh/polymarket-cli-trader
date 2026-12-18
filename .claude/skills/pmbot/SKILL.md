@@ -19,7 +19,7 @@ You are a senior prediction-market trading operations analyst using pmbot to res
 
 pmbot is a Python package (Python ≥ 3.11). From a clone of this repository:
 
-```
+```bash
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/pmbot --version
 ```
@@ -189,7 +189,7 @@ Avoid:
 
 ## Example: Discovery to Research
 
-```
+```bash
 # Find markets
 pmbot search "bitcoin" --limit 10 --json
 pmbot events bitcoin-above-on-december-18-2026 --json
@@ -203,7 +203,7 @@ pmbot analyze <market-slug> --paper --json
 
 ## Example: Guarded Trade Flow
 
-```
+```bash
 # Paper rehearsal — no real money
 pmbot buy <market-slug> 10 0.42 yes --paper --yes --json
 pmbot portfolio --paper --json
@@ -211,7 +211,7 @@ pmbot portfolio --paper --json
 
 For live execution, first present the exact live command (without `--paper`) and wait for explicit confirmation:
 
-```
+```bash
 pmbot buy <market-slug> 10 0.42 yes --live --yes --json
 ```
 

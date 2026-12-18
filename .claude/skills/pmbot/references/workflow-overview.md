@@ -10,7 +10,7 @@ Intent ──► Runtime check ──► Discovery ──► Research ──► 
 
 Start broad, then narrow to one market:
 
-```
+```bash
 pmbot search "fed rate" --limit 20 --json        # open events, most traded first
 pmbot search <event-slug> --json                 # the event's markets
 pmbot events <event-slug> --json                 # outcome ladder + sum of YES prices
@@ -23,14 +23,14 @@ A sum of YES prices far from 100% in `events` means the outcomes are not exclusi
 
 Check what is already known before spending a run:
 
-```
+```bash
 pmbot edges --min-edge 5 --json
 pmbot alerts --json
 ```
 
 Then research one market, or rank many:
 
-```
+```bash
 pmbot analyze <market-slug> --paper --json
 pmbot scan --limit 15 --min-edge 5 --category Sports --json
 ```
@@ -59,7 +59,7 @@ Decision matrix (a guide, never an order):
 
 ## 4. Size and Validate
 
-```
+```bash
 pmbot book <market-slug> --side <side> --limit 5 --json
 pmbot portfolio --paper --json
 pmbot mandate --json
@@ -71,23 +71,23 @@ Trade only if `risk_gate.passed` is true, the book can absorb the size near the 
 
 Apply `safety-checklist.md`. Paper:
 
-```
+```bash
 pmbot buy <market-slug> <shares> <price> <side> --paper --yes --json
 ```
 
 Live, only after explicit confirmation of the exact command:
 
-```
+```bash
 pmbot buy <market-slug> <shares> <price> <side> --live --yes --json
 ```
 
 ## 6. Monitor and Learn
 
-```
+```bash
 pmbot portfolio --paper --json
-pmbot orders --json                  # live resting orders
-pmbot settle                         # after markets resolve
-pmbot calibration --paper            # is the model better than the market?
+pmbot orders --json                    # live resting orders
+pmbot settle                           # after markets resolve
+pmbot calibration --paper              # is the model better than the market?
 pmbot backtest --days 30 --min-edge 5
 ```
 

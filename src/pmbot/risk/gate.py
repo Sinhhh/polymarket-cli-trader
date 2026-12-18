@@ -1,14 +1,14 @@
-"""Six-check pre-execution gate (the Kalshi bot's five plus a sanity check). Every
+"""Six-check pre-execution gate (the Polymarket bot's five plus a sanity check). Every
 check must pass before an AI-originated order may be placed.
 
- 1. kelly         — sizing produced shares, within the per-position cap
- 2. liquidity     — spread and 24h volume
- 3. correlation   — open positions in the same category / same event
- 4. concentration — total open positions
- 5. drawdown      — latest snapshot below the max drawdown
- 6. sanity        — the market is not near-certain, and the model's disagreement with
-                    the market is not implausibly large (usually a model error, such as
-                    a probability given for the wrong side of the question)
+    1. kelly         — sizing produced shares, within the per-position cap
+    2. liquidity     — spread and 24h volume
+    3. correlation   — open positions in the same category / same event
+    4. concentration — total open positions
+    5. drawdown      — latest snapshot below the max drawdown
+    6. sanity        — the market is not near-certain, and the model's disagreement with
+                       the market is not implausibly large (usually a model error, such as
+                       a probability given for the wrong side of the question)
 """
 
 from __future__ import annotations
