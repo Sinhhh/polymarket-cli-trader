@@ -22,7 +22,9 @@ def make_output(**over: Any) -> ResearchOutput:
         "base_rate": "Incumbents win about half of such contests.",
         "summary": "Recent polling and fundraising favour X.",
         "resolution_notes": "Resolves on the official result.",
-        "drivers": [{"claim": "Strong polling lead", "direction": "yes", "impact": "high"}],
+        "drivers": [
+            {"claim": "Strong polling lead", "direction": "yes", "impact": "high"}
+        ],
         "catalysts": [{"date": "2027-01-10", "event": "Debate", "impact": "moderate"}],
         "sources": [{"title": "Poll tracker", "url": "https://example.org/polls"}],
     }
@@ -95,7 +97,9 @@ class TestPriceMoveStaleness:
 
     def test_cache_only_reports_why_it_is_stale(self) -> None:
         db, prov = self.seed(0.40)
-        r = get_research(db, make_market(), provider=prov, market_prob=0.60, cache_only=True)
+        r = get_research(
+            db, make_market(), provider=prov, market_prob=0.60, cache_only=True
+        )
         assert prov.calls == 1 and r is not None and r.stale_reason
 
     def test_expired_report_is_stale(self) -> None:
@@ -117,18 +121,33 @@ class TestMarketOddsMentions:
         assert anchoring_warning([]) is None
 
     def test_detects_other_prediction_markets(self) -> None:
-        r = make_output(summary="Kalshi showed about 18% for this outcome, in line with Polymarket.")
+        r = make_output(
+            summary="Kalshi showed about 18% for this outcome, in line with Polymarket."
+        )
         assert market_odds_mentions(r) == ["Polymarket", "Kalshi"]
 
     def test_detects_bookmaker_odds_in_drivers_and_sources(self) -> None:
         r = make_output(
-            drivers=[{"claim": "Bookmakers have Real Madrid as second favourite", "direction": "yes", "impact": "moderate"}],
-            sources=[{"title": "Champions League winner odds", "url": "https://www.oddschecker.com/football/champions-league"}],
+            drivers=[
+                {
+                    "claim": "Bookmakers have Real Madrid as second favourite",
+                    "direction": "yes",
+                    "impact": "moderate",
+                }
+            ],
+            sources=[
+                {
+                    "title": "Champions League winner odds",
+                    "url": "https://www.oddschecker.com/football/champions-league",
+                }
+            ],
         )
         assert set(market_odds_mentions(r)) == {"Oddschecker", "bookmakers"}
 
     def test_detects_implied_probability_phrasing(self) -> None:
-        r = make_output(base_rate="Betting odds imply roughly a 30% implied probability.")
+        r = make_output(
+            base_rate="Betting odds imply roughly a 30% implied probability."
+        )
         assert {"betting odds", "implied probability"} <= set(market_odds_mentions(r))
 
     def test_ignores_resolution_notes_and_ordinary_prose(self) -> None:
@@ -144,7 +163,9 @@ class TestMarketOddsMentions:
 
 
 class TestAnalyzeSurfacesBoth:
-    def test_warnings_reach_json_and_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_warnings_reach_json_and_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import pmbot.research as research
         from pmbot.cli.json_out import to_jsonable
         from pmbot.commands.analyze import analyze_market, render_analyze
@@ -157,7 +178,9 @@ class TestAnalyzeSurfacesBoth:
                 return anchored
 
         prov = AnchoredProvider()
-        monkeypatch.setattr(research, "create_research_provider", lambda model=None: prov)
+        monkeypatch.setattr(
+            research, "create_research_provider", lambda model=None: prov
+        )
         db = create_db(":memory:")
 
         first = analyze_market(db, make_market(), paper=True)
@@ -170,5 +193,7 @@ class TestAnalyzeSurfacesBoth:
         moved = make_market(best_bid=0.59, best_ask=0.61, last_trade_price=0.6)
         second = analyze_market(db, moved, paper=True)
         assert prov.calls == 2
-        assert second.report.refresh_reason and "+10.0pp" in second.report.refresh_reason
+        assert (
+            second.report.refresh_reason and "+10.0pp" in second.report.refresh_reason
+        )
         assert "re-researched: market moved" in render_analyze(second)

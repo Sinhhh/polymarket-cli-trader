@@ -39,7 +39,9 @@ _PATTERNS: list[tuple[str, str]] = [
     ("market odds", r"market (?:odds|consensus|pricing|implies|implied)"),
     ("decimal/fractional odds", r"(?:decimal|fractional|american) odds"),
 ]
-_COMPILED = [(label, re.compile(rf"\b(?:{pat})\b", re.IGNORECASE)) for label, pat in _PATTERNS]
+_COMPILED = [
+    (label, re.compile(rf"\b(?:{pat})\b", re.IGNORECASE)) for label, pat in _PATTERNS
+]
 
 
 def _texts(r: ResearchOutput) -> list[str]:
