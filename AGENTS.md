@@ -49,7 +49,9 @@ backtesting, and a conversational agent. Python 3.11+.
 - There are no integration tests; smoke-test against the live public API by
   hand (`pmbot search`, `pmbot market <slug>`, `pmbot book <slug>`). Read
   commands need no keys.
-- Run `pytest`, `ruff check` and `mypy` before pushing.
+- Run `pytest`, `ruff check` and `mypy` before pushing. CI
+  (`.github/workflows/ci.yml`) runs the same checks on Python 3.11 and 3.12
+  for every push to `master` and every pull request.
 
 ## Coding Style & Conventions
 
@@ -121,6 +123,6 @@ server-side `web_search`/`web_fetch`; other providers get the client-side
 ## Version & Release
 
 - SemVer, version in `pyproject.toml` (`[project] version`). There is no
-  release script or CI yet; install from a clone with `pip install -e .` or
+  release script yet; install from a clone with `pip install -e .` or
   `pipx install .`.
 - Do not push, tag, or publish without explicit confirmation.
