@@ -176,7 +176,7 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 | `trades` | Local trade ledger |
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
-| `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration |
+| `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss) enforced at order placement, plus an instant halt |
 | `config [key] [value]` | List, read or change runtime settings |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -193,6 +193,7 @@ pmbot calibration --paper                # Brier/skill per category from settled
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
+pmbot backtest --mode kelly                # how each sizing policy would have grown one bankroll
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
@@ -212,8 +213,8 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--min-edge <pp>` | Minimum edge in percentage points (scan, edges, backtest) |
 | `--min-liquidity <usd>` | Liquidity floor (search without a query, scan) |
 | `--min-price <c>` / `--max-price <c>` | Price band in cents (backtest, default 5–95) |
-| `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`) |
-| `--mode signals\|forecast` | What `backtest` scores: recorded edges (default) or research reports as forecasts |
+| `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast` or `kelly`) |
+| `--mode signals\|forecast\|kelly` | What `backtest` scores: recorded edges (default), research reports as forecasts, or sizing policies on recorded decisions |
 | `--record` | Record one shadow observation per position (review) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
@@ -224,7 +225,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
 | `--slippage <c>` | Slippage cap for marketable orders (buy, sell; default 2¢) |
 | `--model <id>` | LLM for research and chat, e.g. `claude-opus-5-5`, `gpt-…`, `ollama:llama3` |
-| `--export <path>` | Export CSV (backtest: per market; with `--mode forecast`: per forecast) |
+| `--export <path>` | Export CSV (backtest: per market; `--mode forecast`: per forecast; `--mode kelly`: per bet and policy) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the help overview |
 
 ### Discovery & Research
@@ -315,12 +316,13 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 
 ### Backtesting
 
-`pmbot backtest` scores pmbot's own records. Two modes:
+`pmbot backtest` scores pmbot's own records. Three modes:
 
 | Mode | Unit | Answers |
 |---|---|---|
 | `signals` (default) | the first edge recorded per market in the window | Did the edges `analyze`/`scan` found pay off? |
 | `forecast` | each research report (one report = one forecast) | Are pmbot's probabilities any good, and better than the market's? |
+| `kelly` | each recorded `analyze` decision, replayed on its recorded book | Which sizing policy would have grown one bankroll best? |
 
 **Signals** (15-day default lookback):
 - Resolved markets are scored against Polymarket resolution (YES = 100%, NO = 0%).
@@ -348,6 +350,8 @@ pmbot backtest --export results.csv         # per-market detail
 pmbot backtest --mode forecast              # forecasts, 180-day lookback
 pmbot backtest --mode forecast --json       # the full evaluation as JSON
 pmbot backtest --mode forecast --export forecasts.csv   # one row per forecast
+pmbot backtest --mode kelly                 # sizing policies, 180-day lookback
+pmbot backtest --mode kelly --export bets.csv           # one row per bet and policy
 ```
 
 Example `--mode forecast` output (**synthetic data**, only to show the layout):
@@ -369,6 +373,19 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
 └────────┴────┴──────┴───────┴─────────────┴──────────┴────────┴───────────┴───────┴────────────┴────────┘
   …calibration table, breakdowns and range diagnostics follow
 ```
+
+**Kelly backtest.** `--mode kelly` asks a different question: given the forecasts pmbot made, which sizing policy grows a bankroll best?
+
+- **Replay:** recorded `analyze` decisions and verified resolutions, in time order. Each policy gets its own `paper.bankroll` and sizes on the cash it has at that moment, on the asks recorded with the decision, under the max position and minimum edge then in force. One position per market and policy, held to resolution.
+- **Policies:**
+  - `pmbot`: the recorded multiplier (half, or quarter when uncertain);
+  - `full`, `half`, `quarter`: fixed multipliers;
+  - `range-low`: the recorded multiplier, at the unfavourable end of the probability range;
+  - `flat-2%`: a non-Kelly baseline, 2% of the starting bankroll per bet.
+- **Replayed decisions:** made before the event and before the close, with point-in-time data. Their liquidity and sanity gates passed, evidence was not grade D, and the snapshot holds asks. Everything else is counted by reason.
+- **Reported per policy:** bets, resolved and won, staked, P&L, ROI, final equity (open positions at cost), ln(growth) and max drawdown.
+- **Not modelled:** fees, the mandate's caps and loss limit, the circuit breaker, exits, other takers, and depth past `history.book_levels`. Bets that used every recorded level while the live book had more are flagged.
+- **Sample size:** with fewer than 30 resolved bets per policy it says the differences are noise. Expect weeks of `analyze` and `settle` before it means anything.
 
 **Forecast skill is not trading performance.** The forecast mode ignores spreads, fees, sizing, fills and exits. A good score does not prove the strategy makes money, and small samples prove nothing either way. Keep three P&L figures apart:
 - **realized:** settled or sold, in the ledger;

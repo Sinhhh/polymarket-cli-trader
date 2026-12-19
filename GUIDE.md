@@ -115,7 +115,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
-| `backtest` | Score the bot's own recorded edges, or (`--mode forecast`) its research reports as forecasts | `/backtest --mode forecast` |
+| `backtest` | Score the bot's own recorded edges, (`--mode forecast`) its research reports as forecasts, or (`--mode kelly`) sizing policies on recorded decisions | `/backtest --mode kelly` |
 | `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
 | `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
 | `init` / `setup` | Setup wizard | `/setup` |
@@ -257,7 +257,14 @@ pmbot backtest --mode forecast --export forecasts.csv
   - range diagnostics (aggregate, not a coverage rate).
 
   It refuses to score forecasts made after the market closed, after the event started or after its scheduled end, since research then may have seen the result. It also warns when the sample is too small to mean anything.
-- **Not trading performance:** none of these figures include spreads, fees, sizing, fills or exits. A good score is not proof of profit.
+- **`backtest --mode kelly`:** replays every recorded `analyze` decision on the order book recorded with it, in time order, under six sizing policies, each with its own `paper.bankroll`:
+  - pmbot's own adaptive multiplier;
+  - full, half and quarter Kelly;
+  - Kelly at the unfavourable end of the range;
+  - a flat 2% stake.
+
+  Each holds to resolution, gross of fees. The table compares P&L, ROI, final equity, ln(growth) and max drawdown. It ignores the mandate, the circuit breaker and exits, and says when the sample is too small.
+- **Not trading performance:** the signals and forecast figures include no spreads, fees, sizing, fills or exits. A good score is not proof of profit.
 
 Data for later backtests is collected as you go (`config history.enabled false` turns it off):
 - research, `analyze` decisions, scan signals and verified resolutions go to the local database;

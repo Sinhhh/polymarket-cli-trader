@@ -14,6 +14,7 @@ from ..eval.forecast import (
     csv_rows,
     evaluate_forecasts,
 )
+from ..eval.kelly import KellyBacktest
 from ..eval.settle import sync_settlements
 from ..history.store import RESOLUTION, events
 from ..polymarket.normalize import market_probability
@@ -191,6 +192,8 @@ def _sync_for_backtest(db: sqlite3.Connection) -> str | None:
 def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     if a.mode == "forecast":
         return handle_forecast_backtest(a, db)
+    if a.mode == "kelly":
+        return handle_kelly_backtest(a, db)
     sync_note = _sync_for_backtest(db)
     days = a.days or 15
     opts = {
@@ -518,3 +521,123 @@ def handle_forecast_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandRe
             w.writerows(csv_rows(ev))
         human += "\n" + c.dim(f"Exported {len(ev.records)} forecasts to {a.export}")
     return CommandResult(ev, human)
+
+
+KELLY_CSV_COLUMNS = [
+    "policy",
+    "decision_event_id",
+    "market_id",
+    "slug",
+    "opened_at",
+    "side",
+    "shares",
+    "vwap",
+    "cost",
+    "bankroll_at_entry",
+    "outcome",
+    "pnl",
+    "depth_truncated",
+]
+
+
+def handle_kelly_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    from ..eval.kelly import run_kelly_backtest
+
+    note = _sync_for_backtest(db)
+    days = int(a.days or 180)
+    bt = run_kelly_backtest(db, since=int(time.time()) - days * 86400, category=a.category)
+    if note:
+        bt.warnings.insert(0, note)
+    human = render_kelly_backtest(bt, days)
+    if a.export:
+        n = 0
+        with open(a.export, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(KELLY_CSV_COLUMNS)
+            for r in bt.results:
+                for b in r.bets:
+                    n += 1
+                    w.writerow(
+                        [
+                            b.policy,
+                            b.decision_event_id,
+                            b.market_id,
+                            b.slug,
+                            b.opened_at,
+                            b.side,
+                            b.shares,
+                            round(b.vwap, 6),
+                            round(b.cost, 2),
+                            round(b.bankroll_at_entry, 2),
+                            "" if b.outcome_yes is None else ("YES" if b.outcome_yes else "NO"),
+                            "" if b.pnl is None else round(b.pnl, 2),
+                            b.depth_truncated,
+                        ]
+                    )
+        human += "\n" + c.dim(f"Exported {n} bets to {a.export}")
+    return CommandResult(bt, human)
+
+
+def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
+    lines = [
+        c.bold(f"Kelly backtest — last {days} days, ${bt.start_bankroll:,.2f} per policy"),
+        c.dim(
+            f"{bt.decisions} decision(s) replayed on {bt.resolved_markets} resolved market(s); "
+            "held to resolution, gross of fees, on the recorded books."
+        ),
+    ]
+    if bt.excluded:
+        lines.append(c.dim("Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))))
+    if not bt.decisions:
+        lines += [
+            "",
+            "No replayable decisions yet. Run `analyze` on markets before their event "
+            "(with history.enabled and history.book_levels > 0), then `settle` after they resolve.",
+        ]
+        lines += [c.yellow(w) for w in bt.warnings]
+        return "\n".join(lines)
+    rows = []
+    for r in bt.results:
+        g = r.log_growth
+        rows.append(
+            [
+                r.policy.name,
+                str(len(r.bets)),
+                f"{len(r.resolved)} ({r.wins} won)",
+                f"${r.staked:,.2f}",
+                fmt_signed_usd(r.pnl),
+                "—" if r.roi is None else f"{r.roi * 100:+.1f}%",
+                f"${r.equity:,.2f}",
+                "—" if g is None else f"{g:+.3f}",
+                f"{r.max_drawdown * 100:.1f}%",
+                f"${r.open_cost:,.2f}",
+            ]
+        )
+    lines += [
+        "",
+        format_table(
+            [
+                Column("Policy"),
+                Column("Bets", "right"),
+                Column("Resolved", "right"),
+                Column("Staked", "right"),
+                Column("P&L", "right"),
+                Column("ROI", "right"),
+                Column("Equity", "right"),
+                Column("ln(growth)", "right"),
+                Column("Max DD", "right"),
+                Column("Open", "right"),
+            ],
+            rows,
+        ),
+        "",
+    ]
+    lines += [c.dim(f"  {r.policy.name:<10} {r.policy.description}") for r in bt.results]
+    lines.append(
+        c.dim(
+            "Equity counts open positions at cost. Not modelled: fees, mandate caps, "
+            "the drawdown circuit breaker, exits, other takers, depth past the recorded levels."
+        )
+    )
+    lines += [c.yellow(w) for w in bt.warnings]
+    return "\n".join(lines)

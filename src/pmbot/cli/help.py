@@ -101,12 +101,17 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "backtest": (
-        "backtest [--mode signals|forecast] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
-        "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts.",
+        "backtest [--mode signals|forecast|kelly] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
+        "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books.",
         "--mode forecast scores each research report once (Brier, log loss, model vs. the market price\n"
         "at forecast time, calibration, breakdowns, range diagnostics), skipping forecasts made after\n"
         "the market closed or its scheduled end. Default lookback 180 days (signals: 15).\n"
-        "Forecast skill is not trading performance: no spreads, fees, sizing, fills or exits.",
+        "Forecast skill is not trading performance: no spreads, fees, sizing, fills or exits.\n"
+        "--mode kelly replays every recorded analyze decision (pre-event, market gates passed,\n"
+        "not grade D, with a recorded book) in time order, one paper.bankroll per policy:\n"
+        "pmbot (recorded multiplier), full, half, quarter, range-low (unfavourable end of the\n"
+        "range) and flat-2%. Each buys on the recorded asks and holds to resolution, gross of\n"
+        "fees. Mandate caps, circuit breakers and exits are not modelled. Default lookback 180 days.",
     ),
     "alerts": (
         "alerts [--limit N]",
