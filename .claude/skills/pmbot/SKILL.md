@@ -75,6 +75,7 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 - `pmbot calibration --paper`, `pmbot backtest --days 30 --min-edge 5`
 - `pmbot backtest --mode forecast --json` — forecast quality of every research report (Brier, log loss, skill vs. the market, calibration). Lead with its `warnings`. Forecast skill is not profit; with fewer than ~30 resolved markets, say the result is anecdotal.
 - `pmbot review --paper --record` — shadow review: records hold/exit observations for later exit-policy backtests, never trades
+- `pmbot review --shadow [--record]` — the shadow portfolio: every `analyze` that passed the gates, held hypothetically. Its P&L is hypothetical, gross of fees, never money made
 
 ### Trading Operations (state-changing)
 - [Safety Checklist](references/safety-checklist.md) — mandatory before any order or cancel

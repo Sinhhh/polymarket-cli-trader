@@ -48,7 +48,7 @@ pmbot mandate
 pmbot review [--paper|--live]                        # hold / exit per open position, cached reports only
 ```
 
-`pmbot review --refresh` 💲 researches the positions whose reports are missing or stale (fresh ones stay cached). `pmbot review --record` 🟡 also records one shadow observation per position (no orders).
+`pmbot review --refresh` 💲 researches the positions whose reports are missing or stale (fresh ones stay cached). `pmbot review --record` 🟡 also records one shadow observation per position (no orders). `pmbot review --shadow [--record]` 🟡 reviews the shadow portfolio: hypothetical positions from every `analyze` that passed the gates, with no sell suggestions.
 
 ## Learning Loop 🟡
 

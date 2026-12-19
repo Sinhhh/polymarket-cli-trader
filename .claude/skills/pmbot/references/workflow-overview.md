@@ -96,7 +96,7 @@ pmbot backtest --days 30 --min-edge 5
 
 `review` never sells. An EXIT or REASSESS row carries a `suggested_command` (a marketable sell with an explicit `--paper`/`--live` and a slippage cap); treat it as a new sell order and run the safety checklist. It reviews positions in pmbot's local ledger only.
 
-For exit-policy research, run `pmbot review --paper --record`. It records an observation per position and still never trades.
+For exit-policy research, run `pmbot review --shadow --record`, which covers every gate-passing `analyze` signal, and `pmbot review --paper --record` for positions actually bought. Both record an observation per position and never trade. Shadow positions are hypothetical: never present their P&L as money made.
 
 Measure forecast quality with `pmbot backtest --mode forecast --json`. Report `warnings` first: with few resolved markets, or a skill interval that includes zero, there is no evidence the model beats the market. Never present these scores as profit.
 

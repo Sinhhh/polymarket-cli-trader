@@ -172,7 +172,7 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 | `cancel <order_id>` | Cancel a resting order |
 | `orders` | Open (resting) orders on the exchange |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
-| `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests |
+| `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
 | `trades` | Local trade ledger |
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
@@ -194,6 +194,7 @@ pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 d
 pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
+pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
 
 ### Flags
@@ -214,6 +215,7 @@ pmbot review --paper --record            # shadow review: record hold/exit obser
 | `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`) |
 | `--mode signals\|forecast` | What `backtest` scores: recorded edges (default) or research reports as forecasts |
 | `--record` | Record one shadow observation per position (review) |
+| `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10) or minutes between scans (watch --scan) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest) |
@@ -383,7 +385,8 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | `DECISION` | `analyze` (CLI or agent) | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
-| `REVIEW_OBSERVATION` | `review --record` | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
+| `SHADOW_OPEN` | an `analyze` decision passes the gates with a CLOB size (one open per market) | the hypothetical position: side, shares, entry VWAP, cost, the decision and report it came from, sizing policy |
+| `REVIEW_OBSERVATION` | `review --record` (`mode` paper, live or shadow) | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
 
 - **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing prices on these same books. With `history.book_levels 0` they are still fetched for sizing, and only the snapshot file is skipped.
 - **Time stamps:** every event carries `decision_at` and `data_at` (newest local fetch it used) and `pit_ok = data_at ≤ decision_at`. The exchange's own book time is kept separately (`exchange_ts`), since it can run ahead of the local clock.
@@ -398,6 +401,22 @@ pmbot review --paper --record
 ```
 
 Each run records one observation per position, linked to the previous one; `unchanged_since_prev` marks a repeat where nothing moved. These observations, together with the `RESOLUTION` events, are the inputs a later exit-policy backtest needs (exit on signal vs. hold to resolution).
+
+**Shadow portfolio.** `review --paper --record` only sees positions someone chose to paper-buy, so an exit study built on it measures that choice as much as the exit rule. With `shadow.enabled` (on by default), every `analyze` decision that passes the risk gates with a CLOB size, from the CLI or the agent, also opens a **hypothetical** position.
+
+- **Size and entry:** the decision's own recommendation, at the bankroll that decision used, entered at the recommended VWAP.
+- **One per market:** later passing decisions are not added while one is open.
+- **Grade D:** evidence grade D opens none, the same rule the trade offer follows.
+- **No orders:** nothing is placed, and the ledger is untouched.
+
+`pmbot review --shadow` reviews the open ones with the usual rules, but suggests no sells. It also prints a summary: open positions and their cost, and for markets `settle` has seen resolve, the hold-to-resolution P&L (gross of fees).
+
+```bash
+# crontab -e — every 30 minutes, shadow portfolio
+*/30 * * * * cd /path/to/repo && .venv/bin/pmbot review --shadow --record --json >> ~/.polymarket-bot/shadow-cron.log 2>&1
+```
+
+Shadow positions still cover only markets someone analyzed. Their sizes follow the bankroll each decision saw (paper or live), not a separate virtual bankroll; simulating one bankroll across concurrent positions is the later portfolio-simulation step.
 
 ### Paper Mode
 
@@ -548,6 +567,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
 | `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
 | `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
+| `shadow.enabled` | `true` | Open a shadow position for every `analyze` decision that passes the gates (needs `history.enabled`) |
 | `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |
 | `research.max_range_width` | `0.2` | A plausible range wider than this sizes at the uncertain Kelly multiplier |
 | `research.max_method_spread` | `0.25` | Method estimates further apart than this → "methods disagree" |

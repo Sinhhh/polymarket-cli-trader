@@ -97,17 +97,15 @@ def record_review(
 ) -> str:
     """Record one REVIEW_OBSERVATION per row. Returns a one-line note for the user."""
     from ..commands.review import SUGGESTED_SLIPPAGE
-    from ..db.repo import get_open_positions
 
     run_id = uuid.uuid4().hex[:12]
-    mode = "paper" if paper else "live"
+    mode = data.mode  # paper, live or shadow: observations of each are linked apart
     cfg = config_snapshot(REVIEW_SETTING_PREFIXES)
     versions = version_info()
     levels = book_levels()
-    asset_of = {p["id"]: p["asset_id"] for p in get_open_positions(db, paper)}
     written, unchanged, errors = 0, 0, []
     for row in data.rows:
-        asset = asset_of.get(row.position_id) if row.position_id is not None else None
+        asset = row.asset_id
         fetched = books.get(asset) if asset else None
         snapshot_id = None
         if fetched is not None and levels > 0:

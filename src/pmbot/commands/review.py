@@ -93,10 +93,10 @@ class ReviewRow:
     suggestion_blocked: str | None = None
     position_id: int | None = None
     report_id: int | None = None
-    timing: str | None = (
-        None  # MarketTiming status: research is blocked unless pre-event
-    )
+    # MarketTiming status: research is blocked unless pre-event.
+    timing: str | None = None
     timing_reason: str | None = None
+    asset_id: str | None = None  # token held
 
 
 def _hours_to(end_date: str | None, now: float) -> float | None:
@@ -145,6 +145,7 @@ def review_position(
     kill_switch: bool = False,
     market_error: str | None = None,
     book_error: str | None = None,
+    shadow: bool = False,
 ) -> ReviewRow:
     """Pure decision for one position. Rules apply in order; the first match wins."""
     side = pos["side"]
@@ -158,6 +159,7 @@ def review_position(
         action="UNKNOWN",
         reason="",
         position_id=pos.get("id"),
+        asset_id=pos.get("asset_id"),
     )
 
     def done(action: Action, reason: str) -> ReviewRow:
@@ -247,6 +249,8 @@ def review_position(
             done("EXIT", f"selling beats holding by {-edge * 100:.1f}pp ({value_txt})")
         else:
             done("REASSESS", f"only {edge * 100:+.1f}pp left for holding ({value_txt})")
+        if shadow:
+            return row  # hypothetical position: there is nothing to sell
         ref = row.slug or row.market_id
         row.suggested_command = suggested_sell(
             ref, liq.liquidatable_shares, side, paper
@@ -276,7 +280,7 @@ def review_position(
 
 @dataclass
 class ReviewData:
-    mode: Literal["paper", "live"]
+    mode: Literal["paper", "live", "shadow"]
     rows: list[ReviewRow]
     notes: list[str] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
@@ -301,19 +305,37 @@ def build_review(
     paper: bool,
     refresh: bool = False,
     books_out: dict[str, FetchedBook] | None = None,
+    shadow: bool = False,
 ) -> ReviewData:
     """`books_out`, when given, receives every book fetched, keyed by asset id —
-    the exact inputs of the review, for `--record`."""
-    positions = get_open_positions(db, paper)
-    data = ReviewData(
-        mode="paper" if paper else "live",
-        rows=[],
-        limitations=[
-            "Positions from pmbot's local ledger only, not every position in the wallet.",
-            "Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.",
-        ],
-    )
-    if not paper:
+    the exact inputs of the review, for `--record`. With `shadow`, reviews the open
+    shadow positions (hypothetical, from passing analyze decisions) instead."""
+    if shadow:
+        from ..history.shadow import shadow_positions, summarize
+
+        held = shadow_positions(db)
+        positions: list[Any] = [p.as_ledger_row() for p in held if p.open]
+        data = ReviewData(
+            mode="shadow",
+            rows=[],
+            notes=[summarize(held).line()],
+            limitations=[
+                "Shadow positions are hypothetical: one per market, opened from each analyze decision that passed the risk gates. No order was placed and nothing here places one.",
+                "They cover only markets someone analyzed, so a selection effect remains.",
+                "Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.",
+            ],
+        )
+    else:
+        positions = get_open_positions(db, paper)
+        data = ReviewData(
+            mode="paper" if paper else "live",
+            rows=[],
+            limitations=[
+                "Positions from pmbot's local ledger only, not every position in the wallet.",
+                "Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.",
+            ],
+        )
+    if not paper and not shadow:
         data.limitations.append(
             "Live partial fills may not be reflected in the ledger: check `pmbot portfolio` before selling."
         )
@@ -406,6 +428,7 @@ def build_review(
                 paper=paper,
                 now=now,
                 kill_switch=kill,
+                shadow=shadow,
                 market_error=fetch.error if market is None else None,
                 book_error=book_errors.get(p["asset_id"]),
             )
@@ -448,7 +471,10 @@ def _vwap_cell(r: ReviewRow) -> str:
 def render_review(d: ReviewData) -> str:
     title = c.bold(f"Position review ({d.mode}) — {len(d.rows)} open")
     if not d.rows:
-        return "\n".join([title, "", "No open positions in the local ledger."])
+        empty = (
+            "No open shadow positions." if d.mode == "shadow" else "No open positions in the local ledger."
+        )
+        return "\n".join([title, "", empty, *(c.yellow(n) for n in d.notes)])
     table = format_table(
         [
             Column("Market", max_width=None),
@@ -524,13 +550,15 @@ def render_review(d: ReviewData) -> str:
 
 def handle_review(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
     if not a.record:
-        data = build_review(db, paper=paper, refresh=a.refresh)
+        data = build_review(db, paper=paper, refresh=a.refresh, shadow=a.shadow)
         return CommandResult(data, render_review(data))
     # Shadow review: the same review, plus one REVIEW_OBSERVATION event per row.
     # Recording never trades.
     from ..history.review import record_review
 
     books: dict[str, FetchedBook] = {}
-    data = build_review(db, paper=paper, refresh=a.refresh, books_out=books)
+    data = build_review(
+        db, paper=paper, refresh=a.refresh, books_out=books, shadow=a.shadow
+    )
     data.notes.append(record_review(db, data, books, paper=paper))
     return CommandResult(data, render_review(data))

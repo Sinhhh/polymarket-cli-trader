@@ -16,7 +16,7 @@ from ..polymarket.types import PmMarket
 from ..research.eligibility import market_timing
 from ..research.types import ResearchOutput, ResearchReport
 from .snapshots import latest_data_time, market_quote
-from .store import DECISION, RESOLUTION, SCAN_SIGNAL, events, record_event
+from .store import DECISION, RESOLUTION, SCAN_SIGNAL, events, record_event, record_event_id
 from .versions import (
     DECISION_SETTING_PREFIXES,
     config_hash,
@@ -184,8 +184,9 @@ def decision_payload(
     }
 
 
-def record_decision(db: sqlite3.Connection, d: AnalyzeData, **kw: Any) -> str | None:
-    return record_event(db, DECISION, d.market.id, decision_payload(d, **kw))
+def record_decision(db: sqlite3.Connection, d: AnalyzeData, **kw: Any) -> tuple[int | None, str | None]:
+    """Returns (event id, error)."""
+    return record_event_id(db, DECISION, d.market.id, decision_payload(d, **kw))
 
 
 def record_scan_signal(

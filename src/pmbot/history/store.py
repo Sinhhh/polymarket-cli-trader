@@ -36,6 +36,7 @@ DECISION = "DECISION"
 SCAN_SIGNAL = "SCAN_SIGNAL"
 RESOLUTION = "RESOLUTION"
 REVIEW_OBSERVATION = "REVIEW_OBSERVATION"
+SHADOW_OPEN = "SHADOW_OPEN"  # a hypothetical position opened from a passing decision
 
 
 def history_enabled() -> bool:
@@ -46,11 +47,18 @@ def record_event(
     db: sqlite3.Connection, type_: str, market_id: str | None, payload: dict[str, Any]
 ) -> str | None:
     """Append one event to audit_log. Returns an error message instead of raising."""
+    return record_event_id(db, type_, market_id, payload)[1]
+
+
+def record_event_id(
+    db: sqlite3.Connection, type_: str, market_id: str | None, payload: dict[str, Any]
+) -> tuple[int | None, str | None]:
+    """Like record_event, returning (event id, error)."""
     try:
         audit(db, type_, market_id, {"v": EVENT_SCHEMA_VERSION, **payload})
-        return None
+        return int(db.execute("SELECT last_insert_rowid()").fetchone()[0]), None
     except (sqlite3.Error, TypeError, ValueError) as err:
-        return f"{type_} event not recorded: {err}"
+        return None, f"{type_} event not recorded: {err}"
 
 
 def events(

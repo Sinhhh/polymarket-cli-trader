@@ -76,6 +76,7 @@ BOOL_FLAGS = {
     "--dry-run",
     "--scan",
     "--record",
+    "--shadow",
 }
 
 
@@ -95,6 +96,7 @@ class ParsedArgs:
     dry_run: bool = False
     scan: bool = False
     record: bool = False  # review: record shadow observations
+    shadow: bool = False  # review: the shadow portfolio instead of the ledger
     limit: int | None = None
     min_edge: float | None = None  # 0–1 (flag takes percentage points)
     min_liquidity: float | None = None
@@ -164,6 +166,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.scan = True
             elif flag == "--record":
                 out.record = True
+            elif flag == "--shadow":
+                out.shadow = True
             i += 1
             continue
         if flag in VALUE_FLAGS:

@@ -41,7 +41,9 @@ backtesting, and a conversational agent. Python 3.11+.
   (events in `audit_log`, order-book snapshots in
   `PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl`), `events.py` (forecast, decision,
   scan-signal and resolution payloads), `snapshots.py`, `review.py` (shadow
-  review), `versions.py` (strategy version, prompt/schema hashes, settings).
+  review), `shadow.py` (shadow portfolio: SHADOW_OPEN events from passing
+  decisions, `review --shadow`), `versions.py` (strategy version,
+  prompt/schema hashes, settings).
   Payloads are built from explicit fields only; never dump config or env.
 - Also: `src/pmbot/eval/` (settlement, Brier and log loss, signals backtest,
   `forecast.py` for `backtest --mode forecast`, calibration),
@@ -145,7 +147,9 @@ around silently:
   after the close or the scheduled end are not scored.
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
-- History code never imports or calls `execute_order()`.
+- History code never imports or calls `execute_order()`. Shadow positions are
+  audit events only: never ledger rows, never orders, and `review --shadow`
+  suggests no sells.
 - Paper fills: the paper branch of `execute_order()` walks the book through
   `trading/execution.simulate_paper_fill` (partial fills are `partial`). The live
   branch never calls it. Sizing, paper fills and `review`'s liquidation

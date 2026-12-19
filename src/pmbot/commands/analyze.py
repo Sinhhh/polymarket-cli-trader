@@ -8,6 +8,7 @@ from typing import Any
 from ..cli.parse_args import ArgError, ParsedArgs
 from ..db import now_sec
 from ..history.events import record_decision
+from ..history.shadow import open_shadow, shadow_enabled
 from ..history.snapshots import (
     BookFetch,
     BookFetcher,
@@ -56,6 +57,7 @@ class AnalyzeData:
     market_odds_mentions: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     timing: dict[str, Any] | None = None  # MarketTiming at decision time
+    shadow_position_id: int | None = None  # SHADOW_OPEN event opened by this decision
 
 
 def analyze_market(
@@ -214,7 +216,8 @@ def _record_decision(
         )
         if err:
             problems.append(f"History: {err}")
-    err = record_decision(
+    decision_at = now_sec()
+    decision_id, err = record_decision(
         db,
         d,
         source=source,
@@ -222,10 +225,22 @@ def _record_decision(
         quote=quote,
         books=books,
         snapshot_id=snapshot_id,
-        decision_at=now_sec(),
+        decision_at=decision_at,
     )
     if err:
         problems.append(f"History: {err}")
+    if shadow_enabled():
+        d.shadow_position_id, err = open_shadow(
+            db,
+            d,
+            decision_event_id=decision_id,
+            decision_at=decision_at,
+            source=source,
+            paper=paper,
+            snapshot_id=snapshot_id,
+        )
+        if err:
+            problems.append(f"History: {err}")
     return problems
 
 

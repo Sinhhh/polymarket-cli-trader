@@ -35,6 +35,11 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["frobnicate"])
 
+    def test_review_shadow_and_record(self) -> None:
+        a = parse_args(["review", "--shadow", "--record", "--refresh"])
+        assert (a.command, a.shadow, a.record, a.refresh) == ("review", True, True, True)
+        assert parse_args(["review", "--paper"]).shadow is False
+
     def test_trade_args_any_order(self) -> None:
         t = parse_trade_args(parse_args(["buy", "slug-a", "10", "no", "42"]))
         assert (t.ref, t.shares, t.price, t.side) == ("slug-a", 10, 0.42, "no")

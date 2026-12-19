@@ -237,6 +237,8 @@ For each open position in pmbot's local ledger, `review` compares the model's pr
 
 `--record` turns a review into a **shadow review**. It records one observation per position: the report, probability and range for the side held, hold edge, action, how many shares the bids absorb, the 2¢ slippage assumption and any data problems. It also writes the book it used to the day's snapshot file. It still never trades, and without `--record` nothing is written. Repeated runs are kept and linked; a run where nothing moved is marked `unchanged_since_prev`. Run it by hand, or from cron (see README, "Historical Data"): it is the raw material for comparing exit rules with holding to resolution later.
 
+`--shadow` reviews the **shadow portfolio** instead of your ledger: one hypothetical position per market for every `analyze` that passed the risk gates, sized as recommended and entered at the recommended VWAP. It covers every signal, not just the ones you bought, so exit studies are less biased by your own choices. It never trades and suggests no sells. The footer sums open positions and, once `settle` has seen markets resolve, the hold-to-resolution P&L. Use `pmbot review --shadow --record` on a schedule to collect the data; `config shadow.enabled false` turns it off.
+
 ### Learning loop
 
 ```bash
