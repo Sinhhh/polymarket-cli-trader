@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..polymarket.types import BookLevel
+from ..polymarket.types import BookLevel, PmOrderBook
 
 _EPS = 1e-9
 
@@ -71,6 +71,60 @@ def walk_buy(
         marginal_price=marginal,
         levels_used=used,
     )
+
+
+def max_shares_within_notional(asks: list[BookLevel], shares: float, cap: float) -> float:
+    """The largest count ≤ `shares` whose worst-case notional (count × the price of
+    the level the last share comes from, i.e. the limit an order needs) stays
+    within `cap`. This is how the mandate measures an order."""
+    best, cum = 0.0, 0.0
+    for lv in _valid(asks):
+        if cum >= shares - _EPS:
+            break
+        top = min(cum + lv.size, shares)
+        # Any count in (cum, top] needs a limit of lv.price.
+        best = max(best, min(top, cap / lv.price)) if cap / lv.price > cum else best
+        cum = top
+    return best
+
+
+def walk_sell(bids: list[BookLevel], shares: float, *, min_price: float | None = None) -> ExecutionEstimate:
+    """Sell up to `shares` into the bids, best (highest) first, never below
+    `min_price`. `best_price` is the best bid; `gross_cost` is the proceeds."""
+    levels = sorted((lv for lv in bids if 0 < lv.price < 1 and lv.size > _EPS), key=lambda lv: -lv.price)
+    left, proceeds, sold, used = max(shares, 0.0), 0.0, 0.0, 0
+    marginal: float | None = None
+    for lv in levels:
+        if left <= _EPS:
+            break
+        if min_price is not None and lv.price < min_price - _EPS:
+            break
+        take = min(left, lv.size)
+        proceeds += take * lv.price
+        sold += take
+        left -= take
+        used += 1
+        marginal = lv.price
+    return ExecutionEstimate(
+        requested_shares=shares,
+        fillable_shares=round(sold, 6),
+        unfilled_shares=round(max(shares - sold, 0.0), 6),
+        best_price=levels[0].price if levels else None,
+        gross_vwap=(proceeds / sold) if sold > _EPS else None,
+        gross_cost=round(proceeds, 6),
+        marginal_price=marginal,
+        levels_used=used,
+    )
+
+
+def simulate_paper_fill(book: PmOrderBook, action: str, shares: float, bound: float) -> ExecutionEstimate:
+    """A paper fill against the real book: a buy walks the asks up to `bound`, a
+    sell walks the bids down to it (`bound` = the limit, or touch ± slippage).
+    Whatever the book cannot fill within the bound is not filled: paper has no
+    resting orders. Assumes pmbot is the only taker and the book does not move."""
+    if action == "buy":
+        return walk_buy(book.asks, shares, max_price=bound)
+    return walk_sell(book.bids, shares, min_price=bound)
 
 
 def kelly_optimal_shares(win_prob: float, asks: list[BookLevel], bankroll: float) -> float:

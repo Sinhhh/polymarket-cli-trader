@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..polymarket.types import PmOrderBook
+from .execution import walk_sell
 
 
 @dataclass
@@ -28,24 +29,17 @@ class LiquidationEstimate:
 def estimate_liquidation(
     book: PmOrderBook, shares: float, book_at: float | None = None
 ) -> LiquidationEstimate:
-    """Walk the bids best-first. The VWAP covers only shares that can actually be
-    sold; it is never stretched over shares the book cannot take."""
-    left, proceeds, used = shares, 0.0, 0
-    for lv in book.bids:
-        if left <= 1e-9:
-            break
-        take = min(left, lv.size)
-        proceeds += take * lv.price
-        left -= take
-        used += 1
-    sold = shares - max(left, 0.0)
+    """Walk the bids best-first (the same walk paper sells use). The VWAP covers
+    only shares that can actually be sold; it is never stretched over shares the
+    book cannot take."""
+    est = walk_sell(book.bids, shares)
     return LiquidationEstimate(
         requested_shares=shares,
-        liquidatable_shares=round(sold, 6),
-        unliquidated_shares=round(max(left, 0.0), 6),
-        gross_proceeds=round(proceeds, 6),
-        gross_vwap=(proceeds / sold) if sold > 1e-9 else None,
+        liquidatable_shares=est.fillable_shares,
+        unliquidated_shares=est.unfilled_shares,
+        gross_proceeds=est.gross_cost,
+        gross_vwap=est.gross_vwap,
         best_bid=book.best_bid,
-        levels_used=used,
+        levels_used=est.levels_used,
         book_at=book_at if book_at is not None else book.timestamp,
     )

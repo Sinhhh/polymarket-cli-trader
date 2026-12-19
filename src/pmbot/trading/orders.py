@@ -8,6 +8,7 @@ prompt, the agent's trade tool — calls execute_order(), which:
 
 from __future__ import annotations
 
+import math
 import secrets
 import sqlite3
 from dataclasses import asdict, dataclass
@@ -27,6 +28,7 @@ from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, PmOrderResult, Side
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import check_mandate
+from .execution import simulate_paper_fill
 
 
 @dataclass
@@ -150,25 +152,29 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             )
 
     filled_shares = req.shares
+    paper_note = ""
     if req.paper:
-        # Paper fills: marketable orders fill at the touch; limit orders fill only if they cross.
-        crosses = touch is not None and (
-            req.limit_price is None
-            or (
-                req.limit_price >= touch
-                if action == "buy"
-                else req.limit_price <= touch
-            )
-        )
-        filled = crosses
+        # Paper fills walk the real book up to the bound (the limit, or touch ±
+        # slippage): the same walk analyze sizes with and review estimates with.
+        # What the book cannot fill within the bound is not filled.
+        est = simulate_paper_fill(book, action, req.shares, bound)
+        filled_shares = math.floor(est.fillable_shares * 100 + 1e-6) / 100
+        filled = filled_shares > 0 and est.gross_vwap is not None
         fill_price = (
-            touch
-            if crosses and touch is not None
+            round_to(est.gross_vwap, 4)
+            if filled and est.gross_vwap is not None
             else (req.limit_price if req.limit_price is not None else bound)
         )
+        partial = filled and filled_shares + 1e-9 < req.shares
+        if not filled:
+            filled_shares = req.shares
+        elif partial:
+            paper_note = (
+                f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${bound:.3f})"
+            )
         result = PmOrderResult(
             order_id=f"paper-{now_sec()}-{secrets.token_hex(3)}",
-            status="matched" if filled else "unfilled",
+            status=("partial" if partial else "matched") if filled else "unfilled",
             making_amount=None,
             taking_amount=None,
             raw=None,
@@ -288,5 +294,5 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         price=fill_price,
         notional=notional,
         realized_pnl=realized_pnl,
-        message=f"{'[PAPER] ' if req.paper else ''}{action.upper()} {filled_shares:g} {side.upper()} @ ${fill_price:.3f} — {result.status}",
+        message=f"{'[PAPER] ' if req.paper else ''}{action.upper()} {filled_shares:g} {side.upper()} @ ${fill_price:.3f} — {result.status}{paper_note}",
     )

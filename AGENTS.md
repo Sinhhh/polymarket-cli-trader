@@ -146,10 +146,16 @@ around silently:
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
 - History code never imports or calls `execute_order()`.
+- Paper fills: the paper branch of `execute_order()` walks the book through
+  `trading/execution.simulate_paper_fill` (partial fills are `partial`). The live
+  branch never calls it. Sizing, paper fills and `review`'s liquidation
+  estimate share `trading/execution.py`; keep them on that one walk.
 - Sizing: `analyze` sizes only on the CLOB books (`kelly_on_books`, walking
   `trading/execution.py`). Never fall back to the Gamma quote for a size:
   without both fresh books the size is zero and the Gamma figures are labelled
-  informational. Edge, Kelly and conservative edge use the same VWAP.
+  informational. Edge, Kelly and conservative edge use the same VWAP. The
+  size also fits the mandate caps measured at the limit price (marginal), as
+  `check_mandate` measures them, so the offered order can execute.
 - Pre-event gate: `get_research()` refuses a new run (`ResearchBlockedError`)
   unless `market_timing()` allows it; `analyze_market()` also refuses to reuse
   a cached report; `scan` filters before research. Any new path to a provider

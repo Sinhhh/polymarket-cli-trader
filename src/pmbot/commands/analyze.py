@@ -265,6 +265,10 @@ def _pricing_warnings(k: KellyResult | None) -> list[str]:
             f"Gamma quote and CLOB book disagree: Gamma {k.side.upper()} ask {fmt_price(k.gamma_ask)}, "
             f"CLOB best ask {fmt_price(k.best_ask)} ({gap * 100:+.1f}¢). Sized on the CLOB book."
         )
+    if k.mandate_capped:
+        out.append(
+            "Size cut to the mandate's per-order cap (`pmbot mandate`), measured at the limit price."
+        )
     if k.depth_limited:
         out.append(
             "The order book holds fewer shares than the Kelly target at prices that still clear "

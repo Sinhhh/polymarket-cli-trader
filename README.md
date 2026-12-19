@@ -307,6 +307,7 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
 - The book can move between `analyze` and the order. `execute_order` re-reads the book and the slippage cap bounds the price, but not whether the recommended size is still optimal.
+- Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders are unchanged: they go to the exchange, and live partial fills remain the limitation above.
 - With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
@@ -400,7 +401,7 @@ Each run records one observation per position, linked to the previous one; `unch
 
 ### Paper Mode
 
-Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Marketable paper orders fill at the live touch; limit orders fill only if they cross. Settlement, calibration and backtests score paper positions the same way as live ones. Without a configured private key the bot sizes against a hypothetical `paper.bankroll`.
+Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a configured private key the bot sizes against a hypothetical `paper.bankroll`.
 
 ## Scripting & Parallel Use
 

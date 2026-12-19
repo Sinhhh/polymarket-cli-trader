@@ -27,7 +27,7 @@ from typing import Any, Literal
 
 from ..polymarket.types import BookLevel, PmMarket, PmOrderBook, Side
 from ..research.types import ResearchOutput, method_status, range_width
-from ..trading.execution import kelly_walk, walk_buy
+from ..trading.execution import kelly_walk, max_shares_within_notional, walk_buy
 from ..utils.bot_config import num_setting
 
 
@@ -60,6 +60,7 @@ class KellyResult:
     levels_used: int = 0
     depth_limited: bool = False  # the book holds fewer shares than the target
     gamma_ask: float | None = None  # the Gamma quote for the same side, for comparison
+    mandate_capped: bool = False  # cut to the mandate's per-order share/notional caps
 
 
 def _floor2(n: float) -> float:
@@ -162,6 +163,8 @@ def kelly_on_books(
     multiplier_reasons: list[str] | None = None,
     prob_range: tuple[float, float] | None = None,
     gamma_asks: tuple[float | None, float | None] = (None, None),
+    max_order_shares: float | None = None,
+    max_order_notional: float | None = None,
 ) -> KellyResult:
     """Depth-aware sizing. The side is chosen on the best asks; edge, Kelly and the
     conservative edge all use the same execution price (the VWAP of the shares
@@ -217,7 +220,19 @@ def kelly_on_books(
     target = n_full * multiplier * liquidity_haircut
     depth_limited = exhausted
     capped = walk_buy(asks, target, max_price=worst, max_cost=max_position_pct * bankroll)
-    shares = _floor2(capped.fillable_shares)
+    shares = capped.fillable_shares
+    # The order must also pass the mandate, which measures shares × limit (the
+    # marginal price), not the VWAP cost: size within it so the offer can execute.
+    mandate_capped = False
+    if max_order_shares is not None and shares > max_order_shares:
+        shares, mandate_capped = max_order_shares, True
+    if max_order_notional is not None:
+        within = max_shares_within_notional(
+            [lv for lv in asks if lv.price <= worst + 1e-9], shares, max_order_notional
+        )
+        if within + 1e-9 < shares:
+            shares, mandate_capped = within, True
+    shares = _floor2(shares)
     est = walk_buy(asks, shares, max_price=worst)
     sized = replace(
         base,
@@ -225,6 +240,7 @@ def kelly_on_books(
         adjusted_fraction=adjusted,
         full_kelly_shares=round(n_full, 6),
         depth_limited=depth_limited,
+        mandate_capped=mandate_capped,
     )
     min_size = min_order_size or 0
     if shares <= 0 or shares < min_size:
@@ -341,5 +357,7 @@ def kelly_for_market(
             yes_asks=books["yes"].asks if books.get("yes") else None,
             no_asks=books["no"].asks if books.get("no") else None,
             gamma_asks=(m.best_ask, implied_no_ask(m.best_bid)),
+            max_order_shares=num_setting("mandate.max_shares_per_order"),
+            max_order_notional=num_setting("mandate.max_notional_per_order"),
         )
     return kelly_core(**params)

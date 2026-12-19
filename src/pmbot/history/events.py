@@ -97,6 +97,7 @@ def _kelly_view(d: AnalyzeData) -> dict[str, Any] | None:
         "full_kelly_shares": k.full_kelly_shares,
         "levels_used": k.levels_used,
         "depth_limited": k.depth_limited,
+        "mandate_capped": k.mandate_capped,
         "executable_edge": k.executable_edge,
         "raw_fraction": k.fraction,
         "multiplier": k.multiplier,

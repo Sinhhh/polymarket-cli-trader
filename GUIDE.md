@@ -400,7 +400,7 @@ Polymarket identifies markets by slug rather than by ticker. Anywhere a command 
 
 ## Tips
 
-- **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills use the live order book
+- **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills walk the live order book (a large order pays the VWAP; what the book cannot fill within the limit or slippage is reported `partial`)
 - **Check the gates, not just the edge**: a huge edge on a near-certain market is almost always a model error; the sanity gate blocks it, and evidence grade D means the estimate is mostly a prior
 - **Watch for anchoring**: when a report quotes Kalshi, Polymarket or bookmaker odds, `analyze` warns of possible market-price anchoring (`*` in `scan`) and sizes at quarter-Kelly — treat that edge as weak. Merely naming a venue does not count
 - **Review open positions**: `pmbot review --paper` is free; it tells you when the bids already pay more than the model thinks the position is worth
