@@ -32,7 +32,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     "analyze": (
         "analyze <market> [--refresh] [--paper]",
         "Deep research → independent probability → edge vs. market → half-Kelly size → 5 risk gates. Offers to place the trade.",
-        "Research is cached with a TTL that shrinks as the market nears its end date; --refresh forces a new run (counts against research.daily_limit).",
+        "Research is cached with a TTL that shrinks as the market nears its end date; --refresh forces a new run (counts against research.daily_limit). Refused (RESEARCH_BLOCKED) once the event has started, the scheduled end has passed or a result is proposed: web search may already show the outcome.",
     ),
     "scan": (
         "scan [--limit N] [--min-edge PP] [--min-liquidity USD] [--closing-within D] [--category X] [--dry-run]",

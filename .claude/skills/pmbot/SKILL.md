@@ -135,7 +135,8 @@ Red flags that downgrade an edge:
 - `market_odds_mentions` is non-empty (`*` in `scan`): the report quotes Polymarket, Kalshi or bookmaker odds — the model may have anchored on the market.
 - Model probability almost equal to the market price — no independent view.
 - `report.stale_reason` is set: the report is older than its TTL or the market moved more than 5pp since it, and the daily budget prevented a refresh. pmbot re-researches moved markets on its own while budget remains.
-- A match or event already in progress — research cannot see live scores.
+- A match or event already in progress, or a result proposed or disputed: `analyze` refuses it with `RESEARCH_BLOCKED` (the pre-event gate). Do not work around it with a fresh report or by reasoning from the live price. Tell the user the market is past its pre-event window.
+- `data.timing.status` is `TIMING_UNKNOWN`: pmbot cannot tell whether the result is public; say so.
 - An edge above `risk.max_edge` (30pp) — almost always a model error; the sanity gate blocks it.
 - `Methods disagree` or `Insufficient method estimates` in `warnings`: the methods do not support one number, or some are missing — missing methods are never agreement.
 - `Edge does not hold at the unfavourable end of the range`: the trade is not robust; say so even if the gates pass.

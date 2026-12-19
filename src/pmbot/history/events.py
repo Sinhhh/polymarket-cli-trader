@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import now_sec
 from ..polymarket.types import PmMarket
+from ..research.eligibility import market_timing
 from ..research.types import ResearchOutput, ResearchReport
 from .snapshots import latest_data_time, market_quote
 from .store import DECISION, RESOLUTION, SCAN_SIGNAL, events, record_event
@@ -69,6 +70,9 @@ def forecast_payload(
         "methods": [{"method": me.method, "p": me.probability} for me in out.method_estimates],
         "confidence": out.confidence,
         "normalization_notes": list(out.normalization_notes),
+        # Timing class at forecast time: only PRE_EVENT / OPEN_WINDOW forecasts are
+        # the main evaluation cohort (the gate refuses the rest before research).
+        "timing": market_timing(market, created_at).to_dict(),
         "versions": version_info(),
     }
 
@@ -130,7 +134,9 @@ def decision_payload(
             "event_id": m.event_id,
             "neg_risk": m.neg_risk,
             "end_date": m.end_date,
+            "event_start": m.event_start,
         },
+        "timing": d.timing,
         "quote": quote,
         "snapshot_id": snapshot_id,
         "book_status": {side: b.get("status") for side, b in books.items()},

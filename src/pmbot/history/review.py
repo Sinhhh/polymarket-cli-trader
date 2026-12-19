@@ -41,6 +41,8 @@ def _warnings(row: ReviewRow, fetched: FetchedBook | None, paper: bool) -> list[
         out.append("no probability range (legacy report)")
     if row.action == "UNKNOWN":
         out.append(f"market unavailable: {row.reason}")
+    if row.timing in ("IN_PLAY", "POST_END", "RESULT_PENDING"):
+        out.append(f"{row.timing.lower()}: {row.timing_reason}; research is blocked")
     if fetched is not None and fetched.error:
         out.append(f"order book error: {fetched.error}")
     if row.unliquidated_shares:
@@ -165,6 +167,7 @@ def record_review(
             "suggestion_blocked": row.suggestion_blocked,
             "expected_end": row.expected_end,
             "hours_to_end": row.hours_to_end,
+            "timing": row.timing,
             "data_warnings": _warnings(row, fetched, paper),
             "versions": versions,
             "config": cfg,

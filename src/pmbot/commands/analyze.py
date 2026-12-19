@@ -23,6 +23,7 @@ from ..polymarket.types import PmMarket
 from ..research import get_research
 from ..research.anchoring import anchoring_warning, market_odds_mentions
 from ..research.edge import EdgeSnapshot, compute_edge, driver_conflict, record_edge
+from ..research.eligibility import ResearchBlockedError, market_timing
 from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import (
@@ -52,6 +53,7 @@ class AnalyzeData:
     # shown in the text output — kept in the data so --json consumers see them too.
     market_odds_mentions: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    timing: dict[str, Any] | None = None  # MarketTiming at decision time
 
 
 def analyze_market(
@@ -65,6 +67,11 @@ def analyze_market(
 ) -> AnalyzeData:
     # The market (and its Gamma quote, which sizing uses) is already in hand.
     quote_observed_by = now_sec()
+    # Pre-event gate, before research and before a cached report is reused: once
+    # the result may be public, neither a new forecast nor a size is meaningful.
+    timing = market_timing(market, quote_observed_by)
+    if not timing.research_allowed:
+        raise ResearchBlockedError(market, timing)
     report = get_research(
         db, market, refresh=refresh, market_prob=market_probability(market)
     )
@@ -124,8 +131,14 @@ def analyze_market(
         bankroll,
         liquidity_grade(market),
         market_odds_mentions=mentions,
+        timing=timing.to_dict(),
     )
     data.warnings = _warnings(data)
+    if timing.status == "TIMING_UNKNOWN":
+        data.warnings.append(
+            "Timing unknown: no event start or scheduled end, so pmbot cannot tell "
+            "whether the result is already public."
+        )
     if record:
         data.warnings += _record_decision(
             db, data, source=source, paper=paper, books=books, observed_by=quote_observed_by

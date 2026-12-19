@@ -24,6 +24,7 @@ from ..research import (
 )
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import compute_edge, record_edge
+from ..research.eligibility import market_timing
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
@@ -98,6 +99,8 @@ def run_scan(
         else None
     )
     candidates = []
+    blocked: list[dict[str, str]] = []
+    gate_now = now_sec()
     for m in list_top_markets(
         limit=limit * 2, min_liquidity=min_liquidity, end_date_max=end_max
     ):
@@ -109,11 +112,17 @@ def run_scan(
             and p is not None
             and 0.03 <= p <= 0.97
         ):
+            # Pre-event gate: no research, and no edge from an older report, once
+            # the result may be public (in play, past the end, result proposed).
+            timing = market_timing(m, gate_now)
+            if not timing.research_allowed:
+                blocked.append({"market": m.slug or m.id, "reason": f"{timing.status}: {timing.reason}"})
+                continue
             candidates.append(m)
     candidates = candidates[:limit]
     observed_by = now_sec()  # the quotes below were fetched by now
     record = history_enabled()
-    result = ScanResult(scanned=len(candidates))
+    result = ScanResult(scanned=len(candidates), skipped=blocked)
 
     reports: dict[str, ResearchReport] = {}
     to_research: list[PmMarket] = []

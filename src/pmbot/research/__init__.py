@@ -15,6 +15,7 @@ from ..db.repo import audit
 from ..llm.providers import assert_provider_configured, current_model
 from ..polymarket.types import PmMarket
 from ..utils.bot_config import num_setting
+from .eligibility import ResearchBlockedError, market_timing
 from .types import ResearchOutput, ResearchProvider, ResearchReport, ResearchSubject
 
 
@@ -145,12 +146,19 @@ def get_research(
     provider: ResearchProvider | None = None,
     market_prob: float | None = None,
 ) -> ResearchReport | None:
+    """Cached report if fresh, else a new research run. A new run is refused
+    (ResearchBlockedError) once the result may be public: in play, past the
+    scheduled end, result proposed, closed. `refresh` does not bypass this."""
     cached = latest_report(db, market.id)
     reason = cache_stale_reason(cached, market_prob) if cached else None
     if not refresh and cached and reason is None:
         return cached
     if cache_only:
         return cached.model_copy(update={"stale_reason": reason}) if cached else None
+
+    timing = market_timing(market)
+    if not timing.research_allowed:
+        raise ResearchBlockedError(market, timing)
 
     limit = num_setting("research.daily_limit")
     if research_runs_today(db) >= limit:

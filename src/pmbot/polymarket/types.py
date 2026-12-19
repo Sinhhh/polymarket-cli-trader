@@ -56,6 +56,9 @@ class PmMarket:
     closed_time: str | None = None
     resolution_status: str | None = None
     uma_resolution_status: str | None = None
+    # When the underlying event starts (sports markets only: `sports.game_start_time`).
+    # Not the market's `start_date`, which is when the market was created.
+    event_start: str | None = None
 
 
 @dataclass

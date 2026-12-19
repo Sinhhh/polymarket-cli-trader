@@ -128,9 +128,10 @@ around silently:
 6. Kelly sizing prices from the Gamma quote, which can lag the CLOB book (a
    recorded snapshot showed 34¢/35¢ on Gamma vs 43¢/44¢ on the CLOB in the same
    second). `DECISION` events record both, so the gap can be measured.
-7. `analyze` runs research on markets past their scheduled end, where web
-   search may already show the result. `backtest --mode forecast` never scores
-   such forecasts; `analyze` itself does not block them.
+7. The pre-event gate (`research/eligibility.py`) knows an event's start only
+   for sports markets (`sports.game_start_time`). Elsewhere it relies on the
+   scheduled end, so an event that happens early in a "by <date>" market is
+   not detected.
 
 ## Historical Data Invariants
 
@@ -145,6 +146,11 @@ around silently:
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
 - History code never imports or calls `execute_order()`.
+- Pre-event gate: `get_research()` refuses a new run (`ResearchBlockedError`)
+  unless `market_timing()` allows it; `analyze_market()` also refuses to reuse
+  a cached report; `scan` filters before research. Any new path to a provider
+  must go through `get_research()` or call `market_timing()` itself. Never use
+  a market's `start_date` (its creation time) as the event start.
 
 ## Environment Variables
 

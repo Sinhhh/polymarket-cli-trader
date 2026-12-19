@@ -253,6 +253,30 @@ pmbot scan --dry-run                     # re-rank cached research only (free)
 pmbot edges --min-edge 5                 # stored edges, no research
 ```
 
+### Pre-Event Gate
+
+Research runs with web search, so once a match has started or a result has been proposed the search may already show the outcome. Before any research run, and before `analyze` reuses a cached report, pmbot classifies the market's timing:
+
+| Status | When | Research and sizing |
+|---|---|---|
+| `RESOLVED` / `CLOSED` | the market is closed | blocked |
+| `RESULT_PENDING` | a UMA result is requested, proposed or disputed | blocked |
+| `POST_END` | the scheduled end has passed | blocked |
+| `IN_PLAY` | the event has started (`sports.game_start_time`) | blocked |
+| `PRE_EVENT` | the event starts later | allowed |
+| `OPEN_WINDOW` | no event start published, scheduled end ahead | allowed |
+| `TIMING_UNKNOWN` | neither time known | allowed, with a warning |
+
+- **Where it applies:** `analyze` and the agent's `analyze_market` fail with `RESEARCH_BLOCKED`, and `--refresh` does not bypass it. `scan` skips such markets before research and records no edge for them.
+- **`review`:** still shows hold/exit for an in-play position, from the report made earlier. `--refresh` skips it, and the reason starts with `research blocked`.
+- **Times are not interchangeable:**
+  - event start: published for sports markets only;
+  - scheduled end;
+  - actual close.
+
+  A market's `start_date` is when the market was created, and is not used.
+- **Not covered:** an `OPEN_WINDOW` market ("will X happen by <date>") can have its event happen before the scheduled end. pmbot cannot see that, so a market that already moved to near-certainty is caught only by the 3–97% sanity gate.
+
 ### Risk Gates
 
 Every AI-originated trade (`analyze`, the chat agent) must pass all six checks in `src/pmbot/risk/gate.py`:
@@ -276,7 +300,7 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
 - Sizing prices from the Gamma quote (`best_bid`/`best_ask`), which can lag the CLOB order book. In one recorded snapshot the Gamma quote was 34¢/35¢ while the CLOB book was 43¢/44¢ in the same second; Kelly saw a 20pp edge, the paper fill came at 44¢. The order books now recorded with each `analyze` make this gap measurable.
-- Research can run on a market past its scheduled end (an in-play match, say), when web search may already show the result. `analyze` does not block it; `backtest --mode forecast` refuses to score such forecasts.
+- The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
 ### Backtesting
 
@@ -302,7 +326,8 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 - **Calibration:** forecasts bucketed by probability, with unique-market counts, observed YES rate, absolute error and a Wilson interval. Buckets under 10 forecasts are marked `low n`.
 - **Breakdowns:** by category, evidence grade, research confidence, provider, model and horizon (time to scheduled end).
 - **Ranges:** aggregate only. Forecasts are grouped by range width, and the observed YES rate is compared with the average range. This is a diagnostic, not a coverage rate, because the range is not a calibrated interval.
-- **Not scored:** forecasts made after the market closed, or after its scheduled end (the research may have seen the result). Both are counted.
+- **Not scored:** forecasts made after the market closed, after the event started (or with a result pending), or after the scheduled end, since the research may have seen the result. Each is counted. The gate now refuses such research up front; this catches reports made before it existed.
+- **Timing breakdown:** `PRE_EVENT`, `OPEN_WINDOW` and `TIMING_UNKNOWN` forecasts are reported apart, and `unrecorded` marks reports made before timing was recorded.
 
 ```bash
 pmbot backtest                              # signals, 15-day lookback

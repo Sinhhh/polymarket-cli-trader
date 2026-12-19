@@ -57,6 +57,7 @@ _CODES = {
     "OrderRejectedError": "ORDER_REJECTED",
     "TradingNotConfiguredError": "NOT_CONFIGURED",
     "ResearchBudgetExceededError": "BUDGET_EXCEEDED",
+    "ResearchBlockedError": "RESEARCH_BLOCKED",
 }
 
 

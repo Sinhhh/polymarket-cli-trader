@@ -42,7 +42,9 @@ BOOTSTRAP_ITERATIONS = 1000
 BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
 LOG_LOSS_EPS = 1e-6
 
-STATUSES = ("resolved", "unresolved", "after_resolution", "post_scheduled_end")
+STATUSES = ("resolved", "unresolved", "after_resolution", "in_play", "post_scheduled_end")
+# Timing classes the pre-event gate lets through; anything else is not a forecast.
+_PRE_EVENT_TIMING = frozenset({"PRE_EVENT", "OPEN_WINDOW", "TIMING_UNKNOWN"})
 
 
 @dataclass
@@ -66,6 +68,8 @@ class ForecastRecord:
     resolution_observed_at: int | None
     resolution_source: str | None  # "event" | "legacy_label"
     status: str = "unresolved"
+    timing: str | None = None  # MarketTiming status at forecast time (None: not recorded)
+    event_start_ts: int | None = None
 
     @property
     def horizon_hours(self) -> float | None:
@@ -88,6 +92,10 @@ def classify(r: ForecastRecord) -> str:
         return "after_resolution"
     if r.closed_ts is None and r.resolution_observed_at is not None and r.created_at >= r.resolution_observed_at:
         return "after_resolution"
+    if r.event_start_ts is not None and r.created_at >= r.event_start_ts:
+        return "in_play"
+    if r.timing is not None and r.timing not in _PRE_EVENT_TIMING:
+        return "in_play"
     if r.end_ts is not None and r.created_at > r.end_ts:
         return "post_scheduled_end"
     if r.outcome is None:
@@ -165,6 +173,8 @@ def load_forecasts(db: sqlite3.Connection, *, since: int | None = None) -> list[
             closed_ts=closed_ts if isinstance(closed_ts, int) else None,
             resolution_observed_at=observed if isinstance(observed, int) else None,
             resolution_source=source,
+            timing=(m.get("timing") or {}).get("status"),
+            event_start_ts=_ts((m.get("timing") or {}).get("event_start")),
         )
         rec.status = classify(rec)
         out.append(rec)
@@ -350,6 +360,7 @@ DIMENSIONS: dict[str, Callable[[ForecastRecord], str]] = {
     "provider": lambda r: r.provider,
     "model": lambda r: r.model,
     "horizon": horizon_bucket,
+    "timing": lambda r: r.timing or "unrecorded",
 }
 
 
@@ -458,6 +469,7 @@ class Overview:
     excluded_post_scheduled_end: int
     legacy_outcome_labels: int  # outcome from edge history, no recorded close time
     without_market_baseline: int
+    excluded_in_play: int = 0  # made after the event started or with a result pending
 
 
 @dataclass
@@ -488,6 +500,7 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         excluded_post_scheduled_end=count["post_scheduled_end"],
         legacy_outcome_labels=sum(1 for r in eligible if r.resolution_source == "legacy_label"),
         without_market_baseline=sum(1 for r in eligible if r.market_prob_at is None),
+        excluded_in_play=count["in_play"],
     )
     cal = calibration_table(first)
     warnings: list[str] = []
@@ -508,6 +521,11 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         warnings.append(
             f"{overview.excluded_post_scheduled_end} forecast(s) made after the market's scheduled end "
             "were not scored: research may have seen the result."
+        )
+    if overview.excluded_in_play:
+        warnings.append(
+            f"{overview.excluded_in_play} forecast(s) made after the event started (or with a result "
+            "pending) were not scored: research may have seen the result."
         )
     if overview.excluded_after_resolution:
         warnings.append(f"{overview.excluded_after_resolution} forecast(s) made after the market closed were not scored.")
@@ -552,6 +570,7 @@ CSV_COLUMNS = (
     "provider",
     "model",
     "horizon_hours",
+    "timing",
 )
 
 

@@ -1,12 +1,12 @@
 # pmbot Command Cookbook
 
-Run from the repository as `.venv/bin/pmbot`, or as `pmbot` when installed with pipx. Every command accepts `--json` and then prints one envelope: `{"ok": true, "command", "data", "timestamp"}` or `{"ok": false, "error": {"code", "message"}}`, with exit code 1 on error. Error codes: `INVALID_ARGS`, `NOT_FOUND`, `ORDER_REJECTED`, `NOT_CONFIGURED`, `BUDGET_EXCEEDED`, `ERROR`.
+Run from the repository as `.venv/bin/pmbot`, or as `pmbot` when installed with pipx. Every command accepts `--json` and then prints one envelope: `{"ok": true, "command", "data", "timestamp"}` or `{"ok": false, "error": {"code", "message"}}`, with exit code 1 on error. Error codes: `INVALID_ARGS`, `NOT_FOUND`, `ORDER_REJECTED`, `NOT_CONFIGURED`, `BUDGET_EXCEEDED`, `RESEARCH_BLOCKED` (in play, past the scheduled end, result pending or closed: no research, no size), `ERROR`.
 
 Legend: 🟢 read-only · 💲 spends research budget · 🟡 changes local state · 🔴 changes the live exchange.
 
 ## Discovery 🟢
 
-```
+```bash
 pmbot search                                         # top markets by 24h volume
 pmbot search "query" --limit 20 [--category Politics]
 pmbot search <event-slug|url>                        # one event's markets

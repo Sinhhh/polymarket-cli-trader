@@ -79,6 +79,8 @@ The bot runs an **AI agent loop** (up to 12 iterations per question) that can re
 
 Research behind `analyze` and `scan` never sees the market price: the model forms an independent probability, and the bot compares it with the order book afterwards.
 
+Research also runs only **before the event**. Once a match has started (sports markets publish the start time), the scheduled end has passed, or a result is proposed or disputed, `analyze` refuses with `RESEARCH_BLOCKED`, even with `--refresh` or a cached report, and `scan` skips the market. `review` still shows such positions, but will not research them again.
+
 ### Switching Models
 
 Pick the model with `pmbot config model <id>` (persists across sessions), `DEFAULT_MODEL` in `.env`, or `--model <id>` for one run. The prefix selects the provider: `claude-` Anthropic, `gemini-` Google, `grok-` xAI, `openrouter/` OpenRouter, `ollama:` local Ollama, anything else OpenAI. The REPL banner shows the active model.
@@ -252,7 +254,7 @@ pmbot backtest --mode forecast --export forecasts.csv
   - a calibration table and breakdowns (category, evidence grade, confidence, provider, model, horizon);
   - range diagnostics (aggregate, not a coverage rate).
 
-  It refuses to score forecasts made after the market closed or after its scheduled end, since research then may have seen the result, and it warns when the sample is too small to mean anything.
+  It refuses to score forecasts made after the market closed, after the event started or after its scheduled end, since research then may have seen the result. It also warns when the sample is too small to mean anything.
 - **Not trading performance:** none of these figures include spreads, fees, sizing, fills or exits. A good score is not proof of profit.
 
 Data for later backtests is collected as you go (`config history.enabled false` turns it off):
