@@ -15,6 +15,7 @@ from pmbot.db.repo import (
     get_open_positions,
     insert_edge,
     mark_edges_resolved,
+    realized_pnl_today,
     recent_trades,
     settle_position,
 )
@@ -25,6 +26,7 @@ from pmbot.eval.settle import resolved_yes
 from pmbot.polymarket.public import set_public_client_for_tests
 from pmbot.polymarket.types import PmOutcome
 from pmbot.research import ttl_seconds_for_end_date
+from pmbot.risk.mandate import check_mandate
 from pmbot.trading.bankroll import paper_balance
 from pmbot.trading.orders import OrderRejectedError, OrderRequest, execute_order
 from pmbot.utils.bot_config import set_bot_setting
@@ -141,6 +143,33 @@ class TestOrderChokepoint:
         assert o.status == "matched"
         assert o.realized_pnl == pytest.approx(20 * (0.48 - 0.52))
         assert get_open_positions(db, True) == []
+
+
+class TestRealizedPnlToday:
+    def test_partial_sell_then_settle_counts_once(self, stub_book: Any) -> None:
+        """Partial sell +$10, settle the rest +$75: today's realized P&L is $85, not $95."""
+        db = create_db(":memory:")
+        stub_book([("0.50", "1000")], [("0.40", "1000")])
+        execute_order(db, req(shares=200))  # 200 YES @ 0.40
+        stub_book([("0.45", "1000")], [("0.50", "1000")])
+        sell = execute_order(db, req(action="sell", shares=200 - 125))  # +0.05 × 75
+        assert sell.realized_pnl == pytest.approx(3.75)
+        [p] = get_open_positions(db, True)
+        settle_position(db, p["id"], True)  # 125 × (1 − 0.40) = +75
+        assert realized_pnl_today(db, True) == pytest.approx(3.75 + 75)
+
+    def test_daily_loss_limit_uses_single_count(self, stub_book: Any) -> None:
+        db = create_db(":memory:")
+        stub_book([("0.50", "1000")], [("0.50", "1000")])
+        execute_order(db, req(shares=180))  # 180 YES @ 0.50
+        stub_book([("0.30", "1000")], [("0.35", "1000")])
+        execute_order(db, req(action="sell", shares=90))  # 90 × −0.20 = −$18
+        [p] = get_open_positions(db, True)
+        settle_position(db, p["id"], False)  # 90 × (0 − 0.50) = −$45
+        assert realized_pnl_today(db, True) == pytest.approx(-63)
+        # Limit $70: the true loss (−$63) is inside it; the old double count (−$81) was not.
+        set_bot_setting("mandate.max_daily_loss", 70)
+        assert check_mandate(db, action="buy", shares=1, price=0.5, paper=True).allowed
 
 
 class TestEvaluation:

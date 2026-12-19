@@ -141,8 +141,12 @@ def realized_pnl_today(db: sqlite3.Connection, paper: bool = False) -> float:
         "SELECT COALESCE(SUM(realized_pnl), 0) FROM trades WHERE timestamp >= ? AND paper = ? AND realized_pnl IS NOT NULL",
         (since, p),
     ).fetchone()[0]
+    # positions.realized_pnl on a settled row is the lifetime total, which already
+    # includes partial sells booked in `trades`. Count only the settlement leg here
+    # (the shares still held at resolution), so each dollar is counted once.
     settled = db.execute(
-        "SELECT COALESCE(SUM(realized_pnl), 0) FROM positions WHERE status = 'settled' AND closed_at >= ? AND paper = ?",
+        "SELECT COALESCE(SUM(shares * (settled_outcome - avg_price)), 0) FROM positions"
+        " WHERE status = 'settled' AND closed_at >= ? AND paper = ? AND settled_outcome IS NOT NULL",
         (since, p),
     ).fetchone()[0]
     return float(trades) + float(settled)
