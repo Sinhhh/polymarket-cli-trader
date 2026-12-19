@@ -49,6 +49,12 @@ def _str(v: Any) -> str | None:
     return None if v is None else str(v)
 
 
+def _enum_str(v: Any) -> str | None:
+    if v is None:
+        return None
+    return str(getattr(v, "value", v)).lower() or None
+
+
 def round_to(n: float, dp: int) -> float:
     f = 10**dp
     return math.floor(n * f + 0.5) / f if n >= 0 else -math.floor(-n * f + 0.5) / f
@@ -121,6 +127,11 @@ def normalize_market(m: Any) -> PmMarket:
         tick_size=num(_get(m, "trading", "minimum_tick_size")),
         min_order_size=num(_get(m, "trading", "minimum_order_size")),
         resolution_source=_get(m, "resolution", "source"),
+        closed_time=_iso(_get(m, "state", "closed_time")),
+        resolution_status=_enum_str(_get(m, "resolution", "resolution_status")),
+        uma_resolution_status=_enum_str(
+            _get(m, "resolution", "uma_resolution_status")
+        ),
     )
 
 

@@ -3,11 +3,22 @@ from __future__ import annotations
 import sqlite3
 import textwrap
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..cli.parse_args import ArgError, ParsedArgs
+from ..db import now_sec
+from ..history.events import record_decision
+from ..history.snapshots import (
+    BookFetcher,
+    book_levels,
+    capture_books,
+    market_quote,
+    write_market_snapshot,
+)
+from ..history.store import history_enabled
 from ..polymarket.input import market_url
-from ..polymarket.normalize import market_probability
-from ..polymarket.public import resolve_market
+from ..polymarket.normalize import is_tradable, market_probability
+from ..polymarket.public import fetch_order_book, resolve_market
 from ..polymarket.types import PmMarket
 from ..research import get_research
 from ..research.anchoring import anchoring_warning, market_odds_mentions
@@ -44,13 +55,30 @@ class AnalyzeData:
 
 
 def analyze_market(
-    db: sqlite3.Connection, market: PmMarket, *, refresh: bool = False, paper: bool
+    db: sqlite3.Connection,
+    market: PmMarket,
+    *,
+    refresh: bool = False,
+    paper: bool,
+    source: str = "cli",
+    book_fetcher: BookFetcher | None = None,
 ) -> AnalyzeData:
+    # The market (and its Gamma quote, which sizing uses) is already in hand.
+    quote_observed_by = now_sec()
     report = get_research(
         db, market, refresh=refresh, market_prob=market_probability(market)
     )
     if not report:
         raise RuntimeError("No research available for this market")
+    # Order books for both outcome tokens, fetched BEFORE the decision so the
+    # snapshot is information the decision could have used. Sizing still prices
+    # from the Gamma quote, exactly as before; the books are recorded only.
+    record = history_enabled()
+    books = (
+        capture_books(market, book_fetcher or fetch_order_book)
+        if record and book_levels() > 0 and is_tradable(market)
+        else {}
+    )
     edge = compute_edge(market, report.probability_yes, report.evidence_grade)
     # Record every evaluation — a cached report re-marked to today's price is a new data point.
     if edge:
@@ -98,7 +126,46 @@ def analyze_market(
         market_odds_mentions=mentions,
     )
     data.warnings = _warnings(data)
+    if record:
+        data.warnings += _record_decision(
+            db, data, source=source, paper=paper, books=books, observed_by=quote_observed_by
+        )
     return data
+
+
+def _record_decision(
+    db: sqlite3.Connection,
+    d: AnalyzeData,
+    *,
+    source: str,
+    paper: bool,
+    books: dict[str, dict[str, Any]],
+    observed_by: int,
+) -> list[str]:
+    """Record the snapshot and the decision exactly as produced above. Returns
+    warnings for anything that could not be recorded; never raises."""
+    problems: list[str] = []
+    quote = market_quote(d.market, observed_by)
+    snapshot_id = None
+    if books:
+        snapshot_id, err = write_market_snapshot(
+            d.market, context="analyze", books=books, quote=quote
+        )
+        if err:
+            problems.append(f"History: {err}")
+    err = record_decision(
+        db,
+        d,
+        source=source,
+        paper=paper,
+        quote=quote,
+        books=books,
+        snapshot_id=snapshot_id,
+        decision_at=now_sec(),
+    )
+    if err:
+        problems.append(f"History: {err}")
+    return problems
 
 
 def _warnings(d: AnalyzeData) -> list[str]:

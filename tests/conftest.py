@@ -64,5 +64,8 @@ def _fresh_settings() -> Any:
 
     for k, v in DEFAULT_SETTINGS.items():
         set_bot_setting(k, v)
+    # No order-book snapshots unless a test asks for them: analyze would otherwise
+    # fetch real books over the network.
+    set_bot_setting("history.book_levels", 0)
     yield
     reset_bot_config_cache()

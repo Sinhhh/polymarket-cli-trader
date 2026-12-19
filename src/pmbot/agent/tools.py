@@ -187,7 +187,11 @@ def _book(i: BookIn, _ctx: ToolContext) -> Any:
 
 def _analyze(i: AnalyzeIn, ctx: ToolContext) -> Any:
     d = analyze_market(
-        ctx.db, resolve_market(i.market), refresh=i.refresh, paper=ctx.paper
+        ctx.db,
+        resolve_market(i.market),
+        refresh=i.refresh,
+        paper=ctx.paper,
+        source="agent",
     )
     r = d.report
     return {

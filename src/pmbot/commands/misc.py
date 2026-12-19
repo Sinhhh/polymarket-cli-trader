@@ -100,7 +100,17 @@ def handle_settle(db: sqlite3.Connection) -> CommandResult:
     return CommandResult(
         s,
         f"Checked {s.checked} markets · settled {s.positions_settled} positions ({fmt_signed_usd(s.realized_pnl)}) · "
-        f"labeled {s.edges_resolved} resolved markets in edge history",
+        f"labeled {s.edges_resolved} resolved markets in edge history"
+        + (
+            f" · recorded {s.resolutions_recorded} verified outcomes"
+            + (
+                f" ({s.resolutions_unverified} closed but not yet verified)"
+                if s.resolutions_unverified
+                else ""
+            )
+            if s.resolutions_recorded or s.resolutions_unverified
+            else ""
+        ),
     )
 
 

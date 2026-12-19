@@ -14,6 +14,8 @@ from ..db.repo import (
     settle_position,
     unresolved_edge_markets,
 )
+from ..history.events import record_resolution
+from ..history.store import history_enabled
 from ..polymarket.public import fetch_markets_by_ids
 from ..polymarket.types import PmMarket
 
@@ -44,17 +46,44 @@ class SettleSummary:
     positions_settled: int = 0
     edges_resolved: int = 0
     realized_pnl: float = 0.0
+    # Verified outcomes recorded as RESOLUTION events (history), and outcomes
+    # seen only through closed-market prices, which are not recorded.
+    resolutions_recorded: int = 0
+    resolutions_unverified: int = 0
+
+
+def _forecast_markets_without_resolution(db: sqlite3.Connection) -> list[str]:
+    """Markets pmbot has forecast whose outcome is not yet recorded, so outcomes
+    get collected even where pmbot holds no position."""
+    rows = db.execute(
+        """SELECT DISTINCT market_id FROM research_reports
+           WHERE market_id NOT IN (SELECT market_id FROM audit_log
+                                   WHERE type = 'RESOLUTION' AND market_id IS NOT NULL)"""
+    ).fetchall()
+    return sorted(str(r[0]) for r in rows)
 
 
 def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
     open_ = get_open_positions(db)
     edge_markets = {e["market_id"] for e in unresolved_edge_markets(db)}
-    ids = list(dict.fromkeys([p["market_id"] for p in open_] + sorted(edge_markets)))
+    record = history_enabled()
+    forecast_ids = _forecast_markets_without_resolution(db) if record else []
+    ids = list(
+        dict.fromkeys(
+            [p["market_id"] for p in open_] + sorted(edge_markets) + forecast_ids
+        )
+    )
     summary = SettleSummary(checked=len(ids))
     for m in _fetch_closed(ids):
         yes = resolved_yes(m)
         if yes is None:
             continue
+        if record:
+            res = record_resolution(db, m, yes)
+            if res is None:
+                summary.resolutions_recorded += 1
+            elif res == "unverified":
+                summary.resolutions_unverified += 1
         for p in (x for x in open_ if x["market_id"] == m.id):
             pnl = settle_position(db, p["id"], (p["side"] == "yes") == yes)
             summary.positions_settled += 1

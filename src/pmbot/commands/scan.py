@@ -7,7 +7,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from ..cli.parse_args import ParsedArgs
+from ..db import now_sec
 from ..db.repo import insert_alert, latest_edges
+from ..history.events import record_scan_signal
+from ..history.store import history_enabled
 from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import list_top_markets
 from ..polymarket.types import PmMarket
@@ -108,6 +111,8 @@ def run_scan(
         ):
             candidates.append(m)
     candidates = candidates[:limit]
+    observed_by = now_sec()  # the quotes below were fetched by now
+    record = history_enabled()
     result = ScanResult(scanned=len(candidates))
 
     reports: dict[str, ResearchReport] = {}
@@ -171,6 +176,17 @@ def run_scan(
             result.skipped.append({"market": m.slug or m.id, "reason": "no price"})
             continue
         record_edge(db, m, edge, r.id)
+        # A candidate that passes the edge filter is a scan signal worth keeping,
+        # with the Gamma quote it was priced from (no extra API calls).
+        if record and abs(edge.edge) >= min_edge:
+            record_scan_signal(
+                db,
+                m,
+                r,
+                market_prob=edge.market_prob,
+                edge=edge.edge,
+                observed_by=observed_by,
+            )
         result.rows.append(
             ScanRow(
                 market_id=m.id,

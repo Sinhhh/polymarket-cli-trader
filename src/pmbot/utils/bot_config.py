@@ -44,6 +44,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "review.min_hold_edge": 0.02,  # below this, holding barely beats selling now → REASSESS
     "review.exit_edge_buffer": 0.01,  # EXIT only when selling beats holding by more than this
     "review.ending_soon_hours": 24,  # WATCH positions this close to their expected end
+    "history.enabled": True,  # record point-in-time forecast, decision and resolution events
+    "history.book_levels": 5,  # order-book levels per side kept in a snapshot (0 = no book snapshots)
     "model": "",  # overrides DEFAULT_MODEL when set
     "scan.interval": 60,  # minutes
     "scan.limit": 25,  # markets per scan

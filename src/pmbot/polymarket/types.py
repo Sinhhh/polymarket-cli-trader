@@ -50,6 +50,12 @@ class PmMarket:
     tick_size: float | None
     min_order_size: float | None
     resolution_source: str | None
+    # Resolution metadata, kept for point-in-time evaluation. closed_time is when
+    # the market actually closed (not when pmbot noticed); the statuses are the
+    # exchange's own (V2 `resolution_status`, legacy UMA lifecycle).
+    closed_time: str | None = None
+    resolution_status: str | None = None
+    uma_resolution_status: str | None = None
 
 
 @dataclass

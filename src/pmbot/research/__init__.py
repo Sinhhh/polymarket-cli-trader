@@ -202,17 +202,37 @@ def store_research(
             expires,
         ),
     )
-    audit(
-        db,
-        "RESEARCH",
-        market.id,
-        {
-            "provider": provider.name,
-            "model": provider.model,
-            "p": out.probability_yes,
-            "grade": out.evidence_grade,
-        },
-    )
+    # The forecast event: once per new report (cache hits never get here).
+    from ..history.events import forecast_payload
+    from ..history.store import FORECAST, history_enabled, record_event
+
+    if history_enabled():
+        record_event(
+            db,
+            FORECAST,
+            market.id,
+            forecast_payload(
+                report_id=cur.lastrowid,
+                created_at=created,
+                market=market,
+                provider=provider.name,
+                model=provider.model,
+                out=out,
+                market_prob=market_prob,
+            ),
+        )
+    else:
+        audit(
+            db,
+            "RESEARCH",
+            market.id,
+            {
+                "provider": provider.name,
+                "model": provider.model,
+                "p": out.probability_yes,
+                "grade": out.evidence_grade,
+            },
+        )
     return ResearchReport(
         **dump,
         id=cur.lastrowid,
