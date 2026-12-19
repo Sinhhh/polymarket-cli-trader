@@ -4,7 +4,8 @@
   observation) go into the existing SQLite `audit_log` table, in the same
   connection and transaction as the production write they describe.
 - Order-book snapshots, the bulky part, are appended to daily JSONL files under
-  PM_BOT_HOME/history/books/YYYY-MM-DD.jsonl (UTC day). An event refers to its
+  PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl (UTC day; not under `history`, which is
+  the REPL history file). An event refers to its
   snapshot by `snapshot_id`, whose first 8 characters are that day.
 
 Recording is best effort: a failure to record never stops analyze, scan,
@@ -79,7 +80,7 @@ def events(
 
 # ── JSONL snapshot files ─────────────────────────────────────────────────────
 def books_dir() -> Path:
-    return app_path("history", "books")
+    return app_path("snapshots")
 
 
 def _day(ts: float) -> str:

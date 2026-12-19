@@ -53,11 +53,11 @@ def _warnings(row: ReviewRow, fetched: FetchedBook | None, paper: bool) -> list[
 
 
 def _same(prev: dict[str, Any], cur: dict[str, Any]) -> bool:
-    if (prev.get("action"), prev.get("report_id"), prev.get("book_at")) != (
-        cur["action"],
-        cur["report_id"],
-        cur["book_at"],
-    ):
+    """Nothing the action depends on moved: same action and report, same best bid,
+    VWAP and liquidatable shares, hold edge within tolerance. The book's exchange
+    timestamp is not compared — it changes on every fetch even when the book does not."""
+    keys = ("action", "report_id", "best_bid", "gross_vwap", "liquidatable_shares")
+    if any(prev.get(k) != cur[k] for k in keys):
         return False
     a, b = prev.get("hold_edge"), cur["hold_edge"]
     if a is None or b is None:

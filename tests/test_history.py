@@ -271,6 +271,11 @@ class TestJsonl:
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
         assert stat.S_IMODE(os.stat(store.books_dir()).st_mode) == 0o700
 
+    def test_coexists_with_the_repl_history_file(self, home: Path) -> None:
+        (home / "history").write_text("analyze x\n")  # the REPL history is a file
+        assert store.append_snapshot({"snapshot_id": "a"}, 1_766_000_000) is None
+        assert (home / "history").read_text() == "analyze x\n"
+
     def test_unknown_snapshot_id(self, home: Path) -> None:
         assert store.find_snapshot("nope") is None
         assert store.find_snapshot("20991231-abc") is None

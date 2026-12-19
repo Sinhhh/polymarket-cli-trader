@@ -42,7 +42,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     def fake_book(asset_id: str) -> PmOrderBook:
         state["books"].append(asset_id)
-        return book([(state["bid"], 1000)], asset_id)
+        b = book([(state["bid"], 1000)], asset_id)
+        b.timestamp = 1_797_000_000.0 + len(state["books"])  # new exchange time per fetch
+        return b
 
     def no_orders(*a: Any, **k: Any) -> Any:
         state["orders"] += 1
@@ -109,6 +111,8 @@ class TestShadowReview:
         run(db, "--paper", "--record")
         first, second, third = observations(db)
         assert first["run_id"] != second["run_id"]
+        # Unchanged although the exchange timestamp moved: content is compared.
+        assert second["book_at"] != first["book_at"]
         assert second["unchanged_since_prev"] is True and second["prev_event_id"] == first["_id"]
         assert third["unchanged_since_prev"] is False and third["prev_event_id"] == second["_id"]
 
@@ -130,7 +134,11 @@ class TestShadowReview:
         recorded = run(db, "--paper", "--record")
         assert plain.human == render_review(build_review(db, paper=True))
         a, b = to_jsonable(plain.data), to_jsonable(recorded.data)
-        assert a["rows"] == b["rows"]
+
+        def strip(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [{k: v for k, v in r.items() if k != "book_at"} for r in rows]
+
+        assert strip(a["rows"]) == strip(b["rows"])
         assert [n for n in b["notes"] if not n.startswith("Recorded")] == a["notes"]
 
     def test_data_quality_warnings(self, env: dict[str, Any]) -> None:
