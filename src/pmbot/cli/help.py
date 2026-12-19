@@ -67,7 +67,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "review": (
-        "review [--paper|--live] [--refresh]",
+        "review [--paper|--live] [--refresh] [--record]",
         "Should each open position be held or exited? Compares the model's value for the side you hold with what the bids pay now.",
         "Actions, first match wins:\n"
         "  UNKNOWN            market data could not be fetched\n"
@@ -81,7 +81,9 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "  HOLD               otherwise (⚠ when the edge is gone at the low end of the range)\n"
         "Free by default (cached reports only); --refresh researches missing or stale reports.\n"
         "Never places an order: EXIT/REASSESS print a suggested `pmbot sell` with an explicit\n"
-        "--paper/--live and a slippage cap. Covers positions in pmbot's local ledger only.",
+        "--paper/--live and a slippage cap. Covers positions in pmbot's local ledger only.\n"
+        "--record keeps one shadow observation per position (history for exit-policy\n"
+        "backtests); it still never trades.",
     ),
     "trades": ("trades [--paper|--live] [--limit N]", "Local trade ledger.", None),
     "settle": (

@@ -90,6 +90,8 @@ class ReviewRow:
     invalidation: list[str] = field(default_factory=list)
     suggested_command: str | None = None
     suggestion_blocked: str | None = None
+    position_id: int | None = None
+    report_id: int | None = None
 
 
 def _hours_to(end_date: str | None, now: float) -> float | None:
@@ -150,6 +152,7 @@ def review_position(
         avg_price=pos["avg_price"],
         action="UNKNOWN",
         reason="",
+        position_id=pos.get("id"),
     )
 
     def done(action: Action, reason: str) -> ReviewRow:
@@ -193,6 +196,7 @@ def review_position(
             "RESEARCH", "no research report — `pmbot analyze` (costs one research run)"
         )
     row.report_created_at = report.created_at
+    row.report_id = report.id
     row.report_stale_reason = report.stale_reason
     row.invalidation = list(report.invalidation)
     q, lo, hi = _held_view(report, side)
@@ -267,9 +271,24 @@ def _needs_research(r: ResearchReport | None) -> bool:
     return r is None or r.stale_reason is not None
 
 
+@dataclass
+class FetchedBook:
+    """A book review used, with the local time it was fetched (for recording)."""
+
+    book: PmOrderBook | None
+    fetched_at: int
+    error: str | None = None
+
+
 def build_review(
-    db: sqlite3.Connection, *, paper: bool, refresh: bool = False
+    db: sqlite3.Connection,
+    *,
+    paper: bool,
+    refresh: bool = False,
+    books_out: dict[str, FetchedBook] | None = None,
 ) -> ReviewData:
+    """`books_out`, when given, receives every book fetched, keyed by asset id —
+    the exact inputs of the review, for `--record`."""
     positions = get_open_positions(db, paper)
     data = ReviewData(
         mode="paper" if paper else "live",
@@ -340,6 +359,10 @@ def build_review(
             except Exception as err:  # noqa: BLE001
                 books[p["asset_id"]] = None
                 book_errors[p["asset_id"]] = f"{type(err).__name__}: {err}"[:160]
+            if books_out is not None:
+                books_out[p["asset_id"]] = FetchedBook(
+                    books[p["asset_id"]], now_sec(), book_errors.get(p["asset_id"])
+                )
 
     now = now_sec()
     kill = bool_setting("mandate.kill_switch")
@@ -473,5 +496,14 @@ def render_review(d: ReviewData) -> str:
 
 
 def handle_review(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
-    data = build_review(db, paper=paper, refresh=a.refresh)
+    if not a.record:
+        data = build_review(db, paper=paper, refresh=a.refresh)
+        return CommandResult(data, render_review(data))
+    # Shadow review: the same review, plus one REVIEW_OBSERVATION event per row.
+    # Recording never trades.
+    from ..history.review import record_review
+
+    books: dict[str, FetchedBook] = {}
+    data = build_review(db, paper=paper, refresh=a.refresh, books_out=books)
+    data.notes.append(record_review(db, data, books, paper=paper))
     return CommandResult(data, render_review(data))
