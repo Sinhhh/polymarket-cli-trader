@@ -63,6 +63,7 @@ VALUE_FLAGS = {
     "--slippage",
     "--model",
     "--export",
+    "--mode",
 }
 BOOL_FLAGS = {
     "--json",
@@ -109,6 +110,7 @@ class ParsedArgs:
     slippage: float | None = None
     model: str | None = None
     export: str | None = None
+    mode: Literal["signals", "forecast"] | None = None  # backtest
 
 
 def _to_number(flag: str, v: str) -> float:
@@ -205,6 +207,11 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.model = v
             elif flag == "--export":
                 out.export = v
+            elif flag == "--mode":
+                mode = v.lower()
+                if mode not in ("signals", "forecast"):
+                    raise ArgError("--mode must be signals or forecast")
+                out.mode = "forecast" if mode == "forecast" else "signals"
             i += 1
             continue
         if a.startswith("--"):

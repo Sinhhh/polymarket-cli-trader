@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import csv
 import sqlite3
 import time
@@ -9,7 +8,9 @@ from ..cli.parse_args import ArgError, ParsedArgs
 from ..db.repo import audit, recent_alerts
 from ..eval.backtest import run_backtest
 from ..eval.calibration import compute_calibration
+from ..eval.forecast import CSV_COLUMNS, ForecastEvaluation, csv_rows, evaluate_forecasts
 from ..eval.settle import sync_settlements
+from ..history.store import RESOLUTION, events
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_markets_by_ids
 from ..risk.mandate import engage_kill_switch, mandate_status, release_kill_switch
@@ -69,9 +70,7 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         )
         return CommandResult(
             mandate_status(db),
-            c.red(
-                "■ Kill switch ON — all new orders are refused. `resume` to re-enable."
-            ),
+            c.red("■ Kill switch ON — all new orders are refused. `resume` to re-enable."),
         )
     if a.command == "resume":
         release_kill_switch()
@@ -103,11 +102,7 @@ def handle_settle(db: sqlite3.Connection) -> CommandResult:
         f"labeled {s.edges_resolved} resolved markets in edge history"
         + (
             f" · recorded {s.resolutions_recorded} verified outcomes"
-            + (
-                f" ({s.resolutions_unverified} closed but not yet verified)"
-                if s.resolutions_unverified
-                else ""
-            )
+            + (f" ({s.resolutions_unverified} closed but not yet verified)" if s.resolutions_unverified else "")
             if s.resolutions_recorded or s.resolutions_unverified
             else ""
         ),
@@ -122,9 +117,7 @@ def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
             "No settled positions with a model view at entry yet. Trade (or paper-trade) analyzed markets, then run `settle` after they resolve.",
         )
     lines = [
-        c.bold(
-            f"Calibration — {cal.n} settled positions{' (paper)' if a.paper else ''}"
-        ),
+        c.bold(f"Calibration — {cal.n} settled positions{' (paper)' if a.paper else ''}"),
         f"  Brier (model)   {_f3(cal.brier_model)}",
         f"  Brier (market)  {_f3(cal.brier_market)}",
         f"  Skill vs market {_pct_or_dash(cal.skill)}",
@@ -159,10 +152,30 @@ def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     return CommandResult(cal, "\n".join(lines))
 
 
-def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
-    # Refresh outcomes first so resolved markets score against settlement.
-    with contextlib.suppress(Exception):  # offline backtest still works on what we have
+def _resolution_times(db: sqlite3.Connection) -> dict[str, int]:
+    """Actual close time per market, from verified RESOLUTION events."""
+    out: dict[str, int] = {}
+    for e in events(db, RESOLUTION):
+        ts = e["payload"].get("closed_ts")
+        if e["market_id"] and isinstance(ts, int):
+            out.setdefault(e["market_id"], ts)
+    return out
+
+
+def _sync_for_backtest(db: sqlite3.Connection) -> str | None:
+    """Refresh outcomes first so resolved markets score against settlement. An
+    offline backtest still runs on what is stored, and says so."""
+    try:
         sync_settlements(db)
+        return None
+    except Exception as err:  # noqa: BLE001 — reported, not fatal
+        return f"Could not refresh resolutions ({type(err).__name__}: {err})"[:200] + "; outcomes may be out of date."
+
+
+def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    if a.mode == "forecast":
+        return handle_forecast_backtest(a, db)
+    sync_note = _sync_for_backtest(db)
     days = a.days or 15
     opts = {
         "days": days,
@@ -170,12 +183,11 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         "min_price": a.min_price if a.min_price is not None else 0.05,
         "max_price": a.max_price if a.max_price is not None else 0.95,
         "category": a.category,
+        "resolution_times": _resolution_times(db),
     }
     base = run_backtest(db, **opts)  # type: ignore[arg-type]
     # Mark unresolved signals to the current price.
-    open_ids = list(
-        dict.fromkeys(s.market_id for s in base.signals if s.outcome is None)
-    )
+    open_ids = list(dict.fromkeys(s.market_id for s in base.signals if s.outcome is None))
     # Unresolved signals are usually on markets that are still open; ask for both
     # states (the old closed-only fetch never found them). Marking to market is
     # best effort: a failed fetch leaves those signals unpriced.
@@ -185,6 +197,10 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         if p is not None:
             prices[m.id] = p
     r = run_backtest(db, **opts, current_prices=prices)  # type: ignore[arg-type]
+    if sync_note:
+        r.notes.append(sync_note)
+    if r.excluded_after_resolution:
+        r.notes.append(f"{r.excluded_after_resolution} edge row(s) recorded at or after their market closed were left out.")
     if a.export:
         with open(a.export, "w", newline="") as f:
             w = csv.writer(f)
@@ -215,19 +231,11 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                         "" if s.pnl is None else s.pnl,
                     ]
                 )
-    ci = (
-        f" [95% CI {fmt_pct(r.hit_rate_ci[0], 1)}–{fmt_pct(r.hit_rate_ci[1], 1)}]"
-        if r.hit_rate_ci
-        else ""
-    )
+    ci = f" [95% CI {fmt_pct(r.hit_rate_ci[0], 1)}–{fmt_pct(r.hit_rate_ci[1], 1)}]" if r.hit_rate_ci else ""
 
     def outcome(s: object) -> str:
         o = getattr(s, "outcome", None)
-        return (
-            ("YES" if o else "NO")
-            if o is not None
-            else fmt_pct(getattr(s, "now", None))
-        )
+        return ("YES" if o else "NO") if o is not None else fmt_pct(getattr(s, "now", None))
 
     lines = [
         c.bold(f"Backtest — {days:g}-day lookback over this bot's own edge history"),
@@ -236,7 +244,14 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         f"  Brier (market) {_f3(r.brier_market)}",
         f"  Skill score    {_pct_or_dash(r.skill)}",
         f"  Hit rate       {_pct_or_dash(r.hit_rate)}{ci}",
-        f"  Flat-bet P&L   {fmt_signed_usd(r.flat_bet_pnl)} per-share sum (ROI {_pct_or_dash(r.flat_bet_roi)})",
+        f"  Flat-bet P&L   {fmt_signed_usd(r.flat_bet_pnl)} per-share sum over resolved signals (ROI {_pct_or_dash(r.flat_bet_roi)})",
+        (
+            f"  Open signals   {fmt_signed_usd(r.mtm_pnl)} marked to today's price over {r.mtm_signals} signal(s) "
+            f"(ROI {_pct_or_dash(r.mtm_roi)}) — an estimate, not realized"
+            if r.mtm_signals
+            else ""
+        ),
+        *(c.yellow(f"  {n}") for n in r.notes),
         "",
         (
             format_table(
@@ -246,7 +261,7 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                     Column("Then", "right"),
                     Column("Edge", "right"),
                     Column("Outcome/Now", "right"),
-                    Column("P&L", "right"),
+                    Column("P&L (est. if open)", "right"),
                 ],
                 [
                     [
@@ -261,9 +276,7 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                 ],
             )
             if r.signals
-            else c.dim(
-                "No signals in the window. Edges are recorded by analyze/scan/watch --scan."
-            )
+            else c.dim("No signals in the window. Edges are recorded by analyze/scan/watch --scan.")
         ),
         c.dim(f"Exported {len(r.signals)} rows to {a.export}") if a.export else "",
     ]
@@ -296,3 +309,173 @@ def handle_alerts(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         else "No alerts yet."
     )
     return CommandResult(rows, human)
+
+
+def _ci(ci: tuple[float, float] | None, digits: int = 3) -> str:
+    return "--" if ci is None else f"{ci[0]:.{digits}f}–{ci[1]:.{digits}f}"
+
+
+def _pct_ci(ci: tuple[float, float] | None) -> str:
+    return "--" if ci is None else f"{fmt_pct(ci[0])}–{fmt_pct(ci[1])}"
+
+
+def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
+    o = ev.overview
+    lines = [
+        c.bold(f"Forecast evaluation — {o.window_days:g}-day lookback (each research report is one forecast)"),
+        f"  Forecasts      {o.total_forecasts} over {o.unique_markets} market(s) · {o.resolved} scored · {o.unresolved} unresolved",
+        f"  Not scored     {o.excluded_after_resolution} made after the close · "
+        f"{o.excluded_post_scheduled_end} made after the scheduled end",
+        *(c.yellow(f"  ⚠ {w}") for w in ev.warnings),
+        "",
+        c.bold("Scores (lower Brier / log loss is better; skill > 0 beats the market)"),
+        format_table(
+            [
+                Column("Cohort"),
+                Column("n", "right"),
+                Column("Mkts", "right"),
+                Column("Brier", "right"),
+                Column("95% CI*", "right"),
+                Column("Log loss", "right"),
+                Column("Paired", "right"),
+                Column("Brier mkt", "right"),
+                Column("Skill", "right"),
+                Column("95% CI*", "right"),
+                Column("LL mkt", "right"),
+            ],
+            [
+                [
+                    m.cohort,
+                    str(m.n),
+                    str(m.markets),
+                    _f3(m.brier_model),
+                    _ci(m.brier_model_ci),
+                    _f3(m.log_loss_model),
+                    str(m.n_paired),
+                    _f3(m.brier_market),
+                    _pct_or_dash(m.skill),
+                    _ci(m.skill_ci, 2),
+                    _f3(m.log_loss_market),
+                ]
+                for m in ev.metrics
+            ],
+        ),
+        c.dim("  * market-clustered bootstrap. first/latest: one forecast per market; all: every distinct report."),
+    ]
+    if ev.calibration:
+        lines += [
+            "",
+            c.bold(f"Calibration ({ev.calibration_cohort} forecast per market)"),
+            format_table(
+                [
+                    Column("Bucket"),
+                    Column("n", "right"),
+                    Column("Mkts", "right"),
+                    Column("Forecast", "right"),
+                    Column("Observed", "right"),
+                    Column("|Error|", "right"),
+                    Column("Observed 95% CI", "right"),
+                    Column(""),
+                ],
+                [
+                    [
+                        f"{fmt_pct(b.lo)}–{fmt_pct(b.hi)}",
+                        str(b.n),
+                        str(b.markets),
+                        fmt_pct(b.mean_forecast, 1),
+                        fmt_pct(b.observed_rate, 1),
+                        fmt_pct(b.abs_error, 1),
+                        _pct_ci(b.observed_ci),
+                        c.dim("low n") if b.low_n else "",
+                    ]
+                    for b in ev.calibration
+                ],
+            ),
+        ]
+        rows = [b for b in ev.breakdowns if b.n]
+        lines += [
+            "",
+            c.bold(f"Breakdown ({ev.calibration_cohort} forecast per market)"),
+            format_table(
+                [
+                    Column("By"),
+                    Column("Group", max_width=30),
+                    Column("n", "right"),
+                    Column("Mkts", "right"),
+                    Column("Brier", "right"),
+                    Column("Log loss", "right"),
+                    Column("Forecast", "right"),
+                    Column("Observed", "right"),
+                    Column(""),
+                ],
+                [
+                    [
+                        b.dimension,
+                        b.key,
+                        str(b.n),
+                        str(b.markets),
+                        _f3(b.brier_model),
+                        _f3(b.log_loss_model),
+                        _pct_or_dash(b.mean_forecast),
+                        _pct_or_dash(b.observed_rate),
+                        c.dim("low n") if b.low_n else "",
+                    ]
+                    for b in rows
+                ],
+            ),
+        ]
+    rg = ev.ranges
+    lines += [
+        "",
+        c.bold("Probability ranges"),
+        f"  {rg.with_range} scored forecast(s) with a range, {rg.without_range} without (legacy)"
+        + (f" · mean width {rg.mean_width * 100:.0f}pp" if rg.mean_width is not None else ""),
+    ]
+    if rg.cohorts:
+        lines.append(
+            format_table(
+                [
+                    Column("Width"),
+                    Column("n", "right"),
+                    Column("Mean low–p–high", "right"),
+                    Column("Observed", "right"),
+                    Column("95% CI", "right"),
+                    Column("In mean range", "right"),
+                ],
+                [
+                    [
+                        x.width + (c.dim(" (low n)") if x.low_n else ""),
+                        str(x.n),
+                        f"{fmt_pct(x.mean_low)}–{fmt_pct(x.mean_forecast)}–{fmt_pct(x.mean_high)}",
+                        fmt_pct(x.observed_rate, 1),
+                        _pct_ci(x.observed_ci),
+                        "yes" if x.observed_within_mean_range else "no",
+                    ]
+                    for x in rg.cohorts
+                ],
+            )
+        )
+    lines += [
+        c.dim(f"  {rg.note}"),
+        "",
+        c.dim(
+            "Forecast skill only — not trading performance: no spreads, fees, sizing, fills or exits. "
+            "Past scores do not prove future profit."
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def handle_forecast_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    note = _sync_for_backtest(db)
+    ev = evaluate_forecasts(db, days=a.days or 180)
+    if note:
+        ev.warnings.insert(0, note)
+    human = render_forecast_evaluation(ev)
+    if a.export:
+        with open(a.export, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(CSV_COLUMNS)
+            w.writerows(csv_rows(ev))
+        human += "\n" + c.dim(f"Exported {len(ev.records)} forecasts to {a.export}")
+    return CommandResult(ev, human)

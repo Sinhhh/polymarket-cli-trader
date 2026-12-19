@@ -97,9 +97,12 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "backtest": (
-        "backtest [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
-        "Score this bot's own recorded edges: resolved vs. outcome, unresolved marked to market.",
-        None,
+        "backtest [--mode signals|forecast] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
+        "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts.",
+        "--mode forecast scores each research report once (Brier, log loss, model vs. the market price\n"
+        "at forecast time, calibration, breakdowns, range diagnostics), skipping forecasts made after\n"
+        "the market closed or its scheduled end. Default lookback 180 days (signals: 15).\n"
+        "Forecast skill is not trading performance: no spreads, fees, sizing, fills or exits.",
     ),
     "alerts": (
         "alerts [--limit N]",

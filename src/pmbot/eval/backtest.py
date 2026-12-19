@@ -1,8 +1,14 @@
-"""Backtest the model against the market using our own edge history:
+"""Backtest the model against the market using our own edge history (the
+"signals" mode of `pmbot backtest`):
  - resolved markets are scored against the outcome (YES = 1, NO = 0)
- - unresolved markets are marked to the current price
+ - unresolved markets are marked to the current price, reported apart
 Flat-bet P&L buys one share on the side the edge favoured, at the market price
-observed then, and is capital-weighted (sum pnl / sum capital)."""
+observed then, and is capital-weighted (sum pnl / sum capital). It counts
+resolved signals only; marking open ones to today's price is an estimate and is
+reported separately as mark-to-market, never mixed into realized P&L.
+
+An edge row recorded at or after a market's recorded close time could already
+know the outcome; such rows are excluded (see `resolution_times`)."""
 
 from __future__ import annotations
 
@@ -40,9 +46,15 @@ class BacktestResult:
     skill: float | None
     hit_rate: float | None
     hit_rate_ci: tuple[float, float] | None
-    flat_bet_pnl: float
+    flat_bet_pnl: float  # resolved signals only (realized against the outcome)
     flat_bet_roi: float | None
     signals: list[BacktestSignal] = field(default_factory=list)
+    # Unresolved signals marked to the current price: an estimate, not realized.
+    mtm_pnl: float = 0.0
+    mtm_roi: float | None = None
+    mtm_signals: int = 0
+    excluded_after_resolution: int = 0
+    notes: list[str] = field(default_factory=list)
 
 
 def _first_per_market(rows: list[Row]) -> list[Row]:
@@ -62,12 +74,17 @@ def run_backtest(
     max_price: float,
     category: str | None = None,
     current_prices: dict[str, float] | None = None,
+    resolution_times: dict[str, int] | None = None,
 ) -> BacktestResult:
+    """`resolution_times`: market id → actual close time (from RESOLUTION events).
+    Edge rows at or after it are dropped before the first edge is picked."""
+    closes = resolution_times or {}
+    window = edges_since(db, int(now_sec() - days * 86_400))
+    valid = [r for r in window if r["market_id"] not in closes or r["timestamp"] < closes[r["market_id"]]]
     rows = [
         r
-        for r in _first_per_market(edges_since(db, int(now_sec() - days * 86_400)))
-        if (not category or (r["category"] or "").lower() == category.lower())
-        and min_price <= r["market_prob"] <= max_price
+        for r in _first_per_market(valid)
+        if (not category or (r["category"] or "").lower() == category.lower()) and min_price <= r["market_prob"] <= max_price
     ]
     signals: list[BacktestSignal] = []
     model_f: list[Forecast] = []
@@ -81,11 +98,7 @@ def run_backtest(
             continue
         side = "yes" if r["edge"] > 0 else "no"
         entry = r["market_prob"] if side == "yes" else 1 - r["market_prob"]
-        now: Any = (
-            outcome
-            if outcome is not None
-            else (current_prices or {}).get(r["market_id"])
-        )
+        now: Any = outcome if outcome is not None else (current_prices or {}).get(r["market_id"])
         exit_ = None if now is None else (now if side == "yes" else 1 - now)
         signals.append(
             BacktestSignal(
@@ -103,11 +116,13 @@ def run_backtest(
             )
         )
 
-    scored = [s for s in signals if s.pnl is not None]
     resolved_signals = [s for s in signals if s.outcome is not None]
+    marked = [s for s in signals if s.outcome is None and s.pnl is not None]
     hits = sum(1 for s in resolved_signals if (s.side == "yes") == (s.outcome == 1))
-    pnl = sum(s.pnl or 0 for s in scored)
-    capital = sum(s.capital for s in scored)
+    pnl = sum(s.pnl or 0 for s in resolved_signals)
+    capital = sum(s.capital for s in resolved_signals)
+    mtm = sum(s.pnl or 0 for s in marked)
+    mtm_capital = sum(s.capital for s in marked)
     bm, bk = brier_score(model_f), brier_score(market_f)
     return BacktestResult(
         markets=len(rows),
@@ -121,4 +136,8 @@ def run_backtest(
         flat_bet_pnl=pnl,
         flat_bet_roi=pnl / capital if capital > 0 else None,
         signals=signals,
+        mtm_pnl=mtm,
+        mtm_roi=mtm / mtm_capital if mtm_capital > 0 else None,
+        mtm_signals=len(marked),
+        excluded_after_resolution=len(window) - len(valid),
     )

@@ -1,0 +1,556 @@
+"""Forecast evaluation (`pmbot backtest --mode forecast`): how good are pmbot's
+probabilities, judged only on what was known when each was made?
+
+The unit is a research report: one row of research_reports is one forecast.
+edge_history rows that reuse a report are re-evaluations at a later price, not
+new forecasts, so they are never counted again.
+
+A forecast is scored only when all of these hold:
+- the market has an outcome: a verified RESOLUTION event, else (legacy) the
+  outcome label settle wrote into edge_history;
+- it was made before the market closed (RESOLUTION close time), or, for legacy
+  labels without a close time, before pmbot observed the resolution;
+- it was made before the market's scheduled end. Research after the scheduled
+  end may have seen the result (an in-play match, an announced winner), so such
+  forecasts are reported apart and never scored.
+
+The market baseline is `market_prob_at`, the market price recorded when the
+report was made (before research ran). Forecasts without one are left out of
+the model-vs-market comparison and counted.
+
+This measures forecasting skill, not trading performance: it ignores spreads,
+fees, sizing, fills and exits. Good scores here do not prove the strategy makes
+money, and small samples prove nothing either way."""
+
+from __future__ import annotations
+
+import json
+import random
+import sqlite3
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from ..db import now_sec
+from ..history.store import FORECAST, RESOLUTION, events
+from .brier import Forecast, brier_score, log_loss, skill_score, wilson
+
+MIN_SAMPLE = 30  # below this, no conclusion about overall skill
+MIN_BUCKET = 10  # below this, a calibration bucket or breakdown row is noise
+BOOTSTRAP_ITERATIONS = 1000
+BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
+LOG_LOSS_EPS = 1e-6
+
+STATUSES = ("resolved", "unresolved", "after_resolution", "post_scheduled_end")
+
+
+@dataclass
+class ForecastRecord:
+    report_id: int
+    market_id: str
+    slug: str | None
+    created_at: int
+    p: float
+    p_low: float | None
+    p_high: float | None
+    provider: str
+    model: str
+    confidence: str
+    evidence_grade: str | None
+    category: str | None
+    end_ts: int | None
+    market_prob_at: float | None
+    outcome: int | None  # 1 = YES, 0 = NO
+    closed_ts: int | None  # actual close, when known
+    resolution_observed_at: int | None
+    resolution_source: str | None  # "event" | "legacy_label"
+    status: str = "unresolved"
+
+    @property
+    def horizon_hours(self) -> float | None:
+        return (self.end_ts - self.created_at) / 3600 if self.end_ts is not None else None
+
+
+def _ts(iso: Any) -> int | None:
+    if not iso:
+        return None
+    try:
+        return int(datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return None
+
+
+def classify(r: ForecastRecord) -> str:
+    """Where a forecast stands at evaluation time. Order matters: a forecast made
+    after the close is invalid whatever else is true."""
+    if r.closed_ts is not None and r.created_at >= r.closed_ts:
+        return "after_resolution"
+    if r.closed_ts is None and r.resolution_observed_at is not None and r.created_at >= r.resolution_observed_at:
+        return "after_resolution"
+    if r.end_ts is not None and r.created_at > r.end_ts:
+        return "post_scheduled_end"
+    if r.outcome is None:
+        return "unresolved"
+    return "resolved"
+
+
+def load_forecasts(db: sqlite3.Connection, *, since: int | None = None) -> list[ForecastRecord]:
+    """Every research report (one per forecast), joined with what is known about
+    its market: category and scheduled end (forecast event, else the first edge
+    row), and the outcome (RESOLUTION event, else the legacy edge label)."""
+    meta: dict[int, dict[str, Any]] = {}
+    for e in events(db, FORECAST):
+        rid = e["payload"].get("report_id")
+        if isinstance(rid, int):
+            meta[rid] = e["payload"]
+    edge_meta: dict[int, dict[str, Any]] = {}
+    market_category: dict[str, str] = {}
+    for row in db.execute("SELECT report_id, market_id, category, end_date FROM edge_history ORDER BY timestamp ASC, id ASC").fetchall():
+        if row[0] is not None:
+            edge_meta.setdefault(row[0], {"category": row[2], "end_date": row[3]})
+        if row[2]:
+            market_category.setdefault(row[1], row[2])
+    resolutions: dict[str, dict[str, Any]] = {}
+    for e in events(db, RESOLUTION):
+        if e["market_id"] is not None:
+            resolutions.setdefault(e["market_id"], e["payload"])
+    legacy = {
+        row[0]: (row[1], row[2])
+        for row in db.execute(
+            """SELECT market_id, MAX(resolved_outcome), MIN(resolved_at) FROM edge_history
+               WHERE resolved_outcome IS NOT NULL GROUP BY market_id"""
+        ).fetchall()
+    }
+
+    sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
+                    market_prob_at, raw_json, created_at FROM research_reports"""
+    params: tuple[Any, ...] = ()
+    if since is not None:
+        sql += " WHERE created_at >= ?"
+        params = (since,)
+    out: list[ForecastRecord] = []
+    for r in db.execute(sql + " ORDER BY created_at ASC, id ASC", params).fetchall():
+        rid, mid = int(r[0]), str(r[1])
+        try:
+            raw = json.loads(r[9]) if r[9] else {}
+        except ValueError:
+            raw = {}
+        m = meta.get(rid) or edge_meta.get(rid) or {}
+        res = resolutions.get(mid)
+        if res is not None and res.get("yes_won") is not None:
+            outcome: int | None = 1 if res["yes_won"] else 0
+            closed_ts, observed, source = res.get("closed_ts"), res.get("observed_at"), "event"
+        elif mid in legacy:
+            outcome = int(legacy[mid][0])
+            closed_ts, observed, source = None, legacy[mid][1], "legacy_label"
+        else:
+            outcome, closed_ts, observed, source = None, None, None, None
+        rec = ForecastRecord(
+            report_id=rid,
+            market_id=mid,
+            slug=r[2],
+            created_at=int(r[10]),
+            p=float(r[5]),
+            p_low=raw.get("probability_low"),
+            p_high=raw.get("probability_high"),
+            provider=r[3],
+            model=r[4],
+            confidence=r[6],
+            evidence_grade=r[7],
+            category=m.get("category") or market_category.get(mid),
+            end_ts=_ts(m.get("end_date")),
+            market_prob_at=r[8],
+            outcome=outcome,
+            closed_ts=closed_ts if isinstance(closed_ts, int) else None,
+            resolution_observed_at=observed if isinstance(observed, int) else None,
+            resolution_source=source,
+        )
+        rec.status = classify(rec)
+        out.append(rec)
+    return out
+
+
+# ── Cohorts ──────────────────────────────────────────────────────────────────
+def _per_market(recs: list[ForecastRecord], pick_last: bool) -> list[ForecastRecord]:
+    chosen: dict[str, ForecastRecord] = {}
+    for r in sorted(recs, key=lambda x: (x.created_at, x.report_id)):
+        if pick_last or r.market_id not in chosen:
+            chosen[r.market_id] = r
+    return list(chosen.values())
+
+
+def cohorts(eligible: list[ForecastRecord]) -> dict[str, list[ForecastRecord]]:
+    """first: earliest scored forecast per market; latest: the last one made before
+    the cutoff (close / scheduled end); all: every distinct forecast (repeated
+    markets are handled by market-clustered resampling)."""
+    return {
+        "first": _per_market(eligible, pick_last=False),
+        "latest": _per_market(eligible, pick_last=True),
+        "all": sorted(eligible, key=lambda x: (x.created_at, x.report_id)),
+    }
+
+
+# ── Metrics ──────────────────────────────────────────────────────────────────
+@dataclass
+class CohortMetrics:
+    cohort: str
+    n: int
+    markets: int
+    brier_model: float | None
+    log_loss_model: float | None
+    mean_forecast: float | None
+    observed_rate: float | None
+    brier_model_ci: tuple[float, float] | None
+    # Model vs market on the same (paired) forecasts.
+    n_paired: int
+    excluded_no_baseline: int
+    brier_model_paired: float | None
+    brier_market: float | None
+    skill: float | None
+    skill_ci: tuple[float, float] | None
+    log_loss_model_paired: float | None
+    log_loss_market: float | None
+
+
+def _f(recs: Iterable[ForecastRecord]) -> list[Forecast]:
+    return [Forecast(r.p, r.outcome) for r in recs if r.outcome is not None]
+
+
+def _fm(recs: Iterable[ForecastRecord]) -> list[Forecast]:
+    return [Forecast(r.market_prob_at, r.outcome) for r in recs if r.outcome is not None and r.market_prob_at is not None]
+
+
+def cluster_bootstrap(
+    recs: list[ForecastRecord],
+    stat: Callable[[list[ForecastRecord]], float | None],
+    *,
+    iterations: int = BOOTSTRAP_ITERATIONS,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float, float] | None:
+    """95% percentile interval, resampling whole markets so a market with many
+    forecasts counts as one cluster, not as many independent observations."""
+    groups: dict[str, list[ForecastRecord]] = {}
+    for r in recs:
+        groups.setdefault(r.market_id, []).append(r)
+    keys = sorted(groups)
+    if len(keys) < 2:
+        return None
+    rng = random.Random(seed)
+    vals = []
+    for _ in range(iterations):
+        sample = [r for k in rng.choices(keys, k=len(keys)) for r in groups[k]]
+        v = stat(sample)
+        if v is not None:
+            vals.append(v)
+    if len(vals) < iterations // 2:
+        return None
+    vals.sort()
+    return vals[int(0.025 * len(vals))], vals[min(len(vals) - 1, int(0.975 * len(vals)))]
+
+
+def _skill(recs: list[ForecastRecord]) -> float | None:
+    paired = [r for r in recs if r.market_prob_at is not None]
+    return skill_score(brier_score(_f(paired)), brier_score(_fm(paired)))
+
+
+def score_cohort(name: str, recs: list[ForecastRecord]) -> CohortMetrics:
+    fs = _f(recs)
+    paired = [r for r in recs if r.market_prob_at is not None]
+    bm_p, bk = brier_score(_f(paired)), brier_score(_fm(paired))
+    return CohortMetrics(
+        cohort=name,
+        n=len(fs),
+        markets=len({r.market_id for r in recs}),
+        brier_model=brier_score(fs),
+        log_loss_model=log_loss(fs, LOG_LOSS_EPS),
+        mean_forecast=sum(f.p for f in fs) / len(fs) if fs else None,
+        observed_rate=sum(f.outcome for f in fs) / len(fs) if fs else None,
+        brier_model_ci=cluster_bootstrap(recs, lambda s: brier_score(_f(s))),
+        n_paired=len(paired),
+        excluded_no_baseline=len(recs) - len(paired),
+        brier_model_paired=bm_p,
+        brier_market=bk,
+        skill=skill_score(bm_p, bk),
+        skill_ci=cluster_bootstrap(paired, _skill),
+        log_loss_model_paired=log_loss(_f(paired), LOG_LOSS_EPS),
+        log_loss_market=log_loss(_fm(paired), LOG_LOSS_EPS),
+    )
+
+
+@dataclass
+class CalibrationBucket:
+    lo: float
+    hi: float
+    n: int
+    markets: int
+    mean_forecast: float
+    observed_rate: float
+    abs_error: float
+    observed_ci: tuple[float, float] | None
+    low_n: bool
+
+
+def calibration_table(recs: list[ForecastRecord], buckets: int = 10) -> list[CalibrationBucket]:
+    out = []
+    for i in range(buckets):
+        lo, hi = i / buckets, (i + 1) / buckets
+        inb = [r for r in recs if r.outcome is not None and lo <= r.p and (r.p <= hi if i == buckets - 1 else r.p < hi)]
+        if not inb:
+            continue
+        yes = sum(r.outcome or 0 for r in inb)
+        mean_p = sum(r.p for r in inb) / len(inb)
+        obs = yes / len(inb)
+        out.append(
+            CalibrationBucket(
+                lo=lo,
+                hi=hi,
+                n=len(inb),
+                markets=len({r.market_id for r in inb}),
+                mean_forecast=mean_p,
+                observed_rate=obs,
+                abs_error=abs(mean_p - obs),
+                observed_ci=wilson(yes, len(inb)),
+                low_n=len(inb) < MIN_BUCKET,
+            )
+        )
+    return out
+
+
+@dataclass
+class BreakdownRow:
+    dimension: str
+    key: str
+    n: int
+    markets: int
+    brier_model: float | None
+    log_loss_model: float | None
+    mean_forecast: float | None
+    observed_rate: float | None
+    low_n: bool
+
+
+def horizon_bucket(r: ForecastRecord) -> str:
+    h = r.horizon_hours
+    if h is None:
+        return "unknown"
+    if h < 24:
+        return "<1d"
+    if h < 24 * 7:
+        return "1–7d"
+    if h < 24 * 30:
+        return "7–30d"
+    return ">30d"
+
+
+DIMENSIONS: dict[str, Callable[[ForecastRecord], str]] = {
+    "category": lambda r: r.category or "Uncategorized",
+    "evidence_grade": lambda r: r.evidence_grade or "?",
+    "confidence": lambda r: r.confidence,
+    "provider": lambda r: r.provider,
+    "model": lambda r: r.model,
+    "horizon": horizon_bucket,
+}
+
+
+def breakdowns(recs: list[ForecastRecord]) -> list[BreakdownRow]:
+    out = []
+    for dim, key_of in DIMENSIONS.items():
+        groups: dict[str, list[ForecastRecord]] = {}
+        for r in recs:
+            groups.setdefault(key_of(r), []).append(r)
+        for key, rs in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            fs = _f(rs)
+            out.append(
+                BreakdownRow(
+                    dimension=dim,
+                    key=key,
+                    n=len(fs),
+                    markets=len({r.market_id for r in rs}),
+                    brier_model=brier_score(fs),
+                    log_loss_model=log_loss(fs, LOG_LOSS_EPS),
+                    mean_forecast=sum(f.p for f in fs) / len(fs) if fs else None,
+                    observed_rate=sum(f.outcome for f in fs) / len(fs) if fs else None,
+                    low_n=len(fs) < MIN_BUCKET,
+                )
+            )
+    return out
+
+
+@dataclass
+class RangeCohort:
+    width: str
+    n: int
+    markets: int
+    mean_low: float
+    mean_forecast: float
+    mean_high: float
+    observed_rate: float
+    observed_ci: tuple[float, float] | None
+    observed_within_mean_range: bool
+    low_n: bool
+
+
+@dataclass
+class RangeDiagnostics:
+    with_range: int
+    without_range: int  # legacy reports
+    mean_width: float | None
+    cohorts: list[RangeCohort] = field(default_factory=list)
+    note: str = (
+        "The range is a plausible range, not a calibrated interval: one outcome is never "
+        "checked against one range. Cohorts compare the observed YES rate with the "
+        "average range; this is a diagnostic, not a coverage rate."
+    )
+
+
+def _width_bucket(w: float) -> str:
+    if w < 0.1 - 1e-9:
+        return "<10pp"
+    if w <= 0.2 + 1e-9:
+        return "10–20pp"
+    return ">20pp"
+
+
+def range_diagnostics(recs: list[ForecastRecord]) -> RangeDiagnostics:
+    ranged = [r for r in recs if r.p_low is not None and r.p_high is not None]
+    d = RangeDiagnostics(
+        with_range=len(ranged),
+        without_range=len(recs) - len(ranged),
+        mean_width=(sum((r.p_high or 0) - (r.p_low or 0) for r in ranged) / len(ranged) if ranged else None),
+    )
+    groups: dict[str, list[ForecastRecord]] = {}
+    for r in ranged:
+        groups.setdefault(_width_bucket((r.p_high or 0) - (r.p_low or 0)), []).append(r)
+    for width in ("<10pp", "10–20pp", ">20pp"):
+        rs = [r for r in groups.get(width, []) if r.outcome is not None]
+        if not rs:
+            continue
+        yes = sum(r.outcome or 0 for r in rs)
+        lo = sum(r.p_low or 0 for r in rs) / len(rs)
+        hi = sum(r.p_high or 0 for r in rs) / len(rs)
+        obs = yes / len(rs)
+        d.cohorts.append(
+            RangeCohort(
+                width=width,
+                n=len(rs),
+                markets=len({r.market_id for r in rs}),
+                mean_low=lo,
+                mean_forecast=sum(r.p for r in rs) / len(rs),
+                mean_high=hi,
+                observed_rate=obs,
+                observed_ci=wilson(yes, len(rs)),
+                observed_within_mean_range=lo <= obs <= hi,
+                low_n=len(rs) < MIN_BUCKET,
+            )
+        )
+    return d
+
+
+@dataclass
+class Overview:
+    window_days: float
+    total_forecasts: int
+    unique_markets: int
+    resolved: int
+    unresolved: int
+    excluded_after_resolution: int
+    excluded_post_scheduled_end: int
+    legacy_outcome_labels: int  # outcome from edge history, no recorded close time
+    without_market_baseline: int
+
+
+@dataclass
+class ForecastEvaluation:
+    overview: Overview
+    metrics: list[CohortMetrics]
+    calibration_cohort: str
+    calibration: list[CalibrationBucket]
+    breakdowns: list[BreakdownRow]
+    ranges: RangeDiagnostics
+    warnings: list[str]
+    records: list[ForecastRecord] = field(default_factory=list)
+
+
+def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvaluation:
+    recs = load_forecasts(db, since=int(now_sec() - days * 86_400))
+    eligible = [r for r in recs if r.status == "resolved"]
+    groups = cohorts(eligible)
+    first = groups["first"]
+    count = {s: sum(1 for r in recs if r.status == s) for s in STATUSES}
+    overview = Overview(
+        window_days=days,
+        total_forecasts=len(recs),
+        unique_markets=len({r.market_id for r in recs}),
+        resolved=count["resolved"],
+        unresolved=count["unresolved"],
+        excluded_after_resolution=count["after_resolution"],
+        excluded_post_scheduled_end=count["post_scheduled_end"],
+        legacy_outcome_labels=sum(1 for r in eligible if r.resolution_source == "legacy_label"),
+        without_market_baseline=sum(1 for r in eligible if r.market_prob_at is None),
+    )
+    cal = calibration_table(first)
+    warnings: list[str] = []
+    if len(first) < MIN_SAMPLE:
+        warnings.append(
+            f"Only {len(first)} resolved market(s): too few to judge skill (need {MIN_SAMPLE}+). Treat every number below as anecdotal."
+        )
+    if any(b.low_n for b in cal):
+        warnings.append(f"Calibration buckets with fewer than {MIN_BUCKET} forecasts are noise.")
+    if overview.excluded_post_scheduled_end:
+        warnings.append(
+            f"{overview.excluded_post_scheduled_end} forecast(s) made after the market's scheduled end "
+            "were not scored: research may have seen the result."
+        )
+    if overview.excluded_after_resolution:
+        warnings.append(f"{overview.excluded_after_resolution} forecast(s) made after the market closed were not scored.")
+    if overview.legacy_outcome_labels:
+        warnings.append(
+            f"{overview.legacy_outcome_labels} outcome(s) come from legacy edge labels without a recorded "
+            "close time; `pmbot settle` records verified outcomes from now on."
+        )
+    if overview.without_market_baseline:
+        warnings.append(
+            f"{overview.without_market_baseline} scored forecast(s) have no market price at forecast time "
+            "and are left out of the model-vs-market comparison."
+        )
+    return ForecastEvaluation(
+        overview=overview,
+        metrics=[score_cohort(name, rs) for name, rs in groups.items()],
+        calibration_cohort="first",
+        calibration=cal,
+        breakdowns=breakdowns(first),
+        ranges=range_diagnostics(first),
+        warnings=warnings,
+        records=recs,
+    )
+
+
+CSV_COLUMNS = (
+    "report_id",
+    "market_id",
+    "slug",
+    "created_at",
+    "status",
+    "p",
+    "p_low",
+    "p_high",
+    "market_prob_at",
+    "outcome",
+    "closed_ts",
+    "resolution_source",
+    "category",
+    "evidence_grade",
+    "confidence",
+    "provider",
+    "model",
+    "horizon_hours",
+)
+
+
+def csv_rows(ev: ForecastEvaluation) -> list[list[Any]]:
+    rows = []
+    for r in ev.records:
+        vals = {c: getattr(r, c) for c in CSV_COLUMNS}
+        rows.append(["" if vals[c] is None else vals[c] for c in CSV_COLUMNS])
+    return rows

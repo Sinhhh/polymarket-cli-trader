@@ -64,3 +64,15 @@ def wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float] | Non
     centre = p + z * z / (2 * n)
     margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
     return ((centre - margin) / denom, (centre + margin) / denom)
+
+
+def log_loss(fs: list[Forecast], eps: float = 1e-6) -> float | None:
+    """Binary log loss, −mean(y·log p + (1−y)·log(1−p)). Probabilities are clipped
+    to [eps, 1 − eps] for the computation only; the forecasts are not changed."""
+    if not fs:
+        return None
+    total = 0.0
+    for f in fs:
+        p = min(1 - eps, max(eps, f.p))
+        total += math.log(p) if f.outcome == 1 else math.log(1 - p)
+    return -total / len(fs)
