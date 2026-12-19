@@ -59,7 +59,9 @@ def observe(
 
 
 def resolve(db: Any, market: str, yes: bool, closed: int = NOW - HOUR) -> None:
-    store.record_event(db, store.RESOLUTION, market, {"yes_won": yes, "closed_ts": closed})
+    store.record_event(
+        db, store.RESOLUTION, market, {"yes_won": yes, "closed_ts": closed}
+    )
 
 
 def rules(bt: Any, source: str = "shadow") -> dict[str, Any]:
@@ -95,11 +97,22 @@ class TestReplay:
         observe(db, "m1", at=NOW - 8 * HOUR, action="EXIT", edge=-0.08, vwap=0.55)
         resolve(db, "m1", True)
         r = rules(run_exit_backtest(db))["pmbot"]
-        assert r.vs_hold == pytest.approx(100 * (0.55 - 1.0)) and (r.helped, r.hurt) == (0, 1)
+        assert r.vs_hold == pytest.approx(100 * (0.55 - 1.0)) and (
+            r.helped,
+            r.hurt,
+        ) == (0, 1)
 
     def test_thin_bids_sell_part_and_hold_the_rest(self) -> None:
         db = create_db(":memory:")
-        observe(db, "m1", at=NOW - 8 * HOUR, action="EXIT", edge=-0.08, vwap=0.60, liquidatable=40)
+        observe(
+            db,
+            "m1",
+            at=NOW - 8 * HOUR,
+            action="EXIT",
+            edge=-0.08,
+            vwap=0.60,
+            liquidatable=40,
+        )
         resolve(db, "m1", True)
         [o] = rules(run_exit_backtest(db))["pmbot"].outcomes
         assert o.exit_shares == 40
@@ -107,24 +120,67 @@ class TestReplay:
 
     def test_edge_rules_skip_observations_without_an_edge(self) -> None:
         db = create_db(":memory:")
-        observe(db, "m1", at=NOW - 9 * HOUR, action="REFRESH", edge=None, edge_low=None, vwap=0.30)
-        observe(db, "m1", at=NOW - 8 * HOUR, action="REASSESS", edge=-0.01, edge_low=-0.06, vwap=0.45)
-        observe(db, "m1", at=NOW - 7 * HOUR, action="EXIT", edge=-0.07, edge_low=-0.12, vwap=0.41)
+        observe(
+            db,
+            "m1",
+            at=NOW - 9 * HOUR,
+            action="REFRESH",
+            edge=None,
+            edge_low=None,
+            vwap=0.30,
+        )
+        observe(
+            db,
+            "m1",
+            at=NOW - 8 * HOUR,
+            action="REASSESS",
+            edge=-0.01,
+            edge_low=-0.06,
+            vwap=0.45,
+        )
+        observe(
+            db,
+            "m1",
+            at=NOW - 7 * HOUR,
+            action="EXIT",
+            edge=-0.07,
+            edge_low=-0.12,
+            vwap=0.41,
+        )
         resolve(db, "m1", False)
         r = rules(run_exit_backtest(db))
-        price = {n: r[n].outcomes[0].exit_price for n in ("edge<0", "edge<-5pp", "range-low<0", "pmbot", "pmbot+reassess")}
-        assert price == {"edge<0": 0.45, "edge<-5pp": 0.41, "range-low<0": 0.45, "pmbot": 0.41, "pmbot+reassess": 0.45}
+        price = {
+            n: r[n].outcomes[0].exit_price
+            for n in ("edge<0", "edge<-5pp", "range-low<0", "pmbot", "pmbot+reassess")
+        }
+        assert price == {
+            "edge<0": 0.45,
+            "edge<-5pp": 0.41,
+            "range-low<0": 0.45,
+            "pmbot": 0.41,
+            "pmbot+reassess": 0.45,
+        }
 
     def test_no_bids_cannot_exit(self) -> None:
         db = create_db(":memory:")
-        observe(db, "m1", at=NOW - 8 * HOUR, action="EXIT", edge=-0.08, vwap=None, liquidatable=0)
+        observe(
+            db,
+            "m1",
+            at=NOW - 8 * HOUR,
+            action="EXIT",
+            edge=-0.08,
+            vwap=None,
+            liquidatable=0,
+        )
         resolve(db, "m1", False)
         assert rules(run_exit_backtest(db))["pmbot"].exits == 0
 
     def test_first_observed_position_is_replayed(self) -> None:
         db = create_db(":memory:")
         observe(db, "m1", at=NOW - 9 * HOUR, shares=100)
-        observe(db, "m1", at=NOW - 8 * HOUR, shares=30, action="EXIT", edge=-0.1, vwap=0.6)
+        observe(
+            db, "m1", at=NOW - 8 * HOUR, shares=30, action="EXIT", edge=-0.1, vwap=0.6
+        )
         resolve(db, "m1", False)
         [o] = rules(run_exit_backtest(db))["pmbot"].outcomes
         assert o.position.shares == 100 and o.exit_shares == 30
@@ -137,7 +193,14 @@ class TestReplay:
         assert rules(run_exit_backtest(db))["hold"].pnl == pytest.approx(100 * 0.70)
 
     def test_rules_list(self) -> None:
-        assert [r.name for r in RULES] == ["hold", "pmbot", "pmbot+reassess", "edge<0", "edge<-5pp", "range-low<0"]
+        assert [r.name for r in RULES] == [
+            "hold",
+            "pmbot",
+            "pmbot+reassess",
+            "edge<0",
+            "edge<-5pp",
+            "range-low<0",
+        ]
 
 
 class TestSourcesAndData:
@@ -154,9 +217,24 @@ class TestSourcesAndData:
     def test_exclusions(self) -> None:
         db = create_db(":memory:")
         observe(db, "m1", at=NOW - 8 * HOUR)
-        observe(db, "m1", at=NOW - HOUR + 60, action="EXIT", edge=-0.5, vwap=0.99)  # after the close
-        observe(db, "m1", at=NOW - 7 * HOUR, pit_ok=False, action="EXIT", edge=-0.5, vwap=0.99)
-        store.record_event(db, store.REVIEW_OBSERVATION, "m1", {"mode": "paper", "position_id": None, "market_id": "m1"})
+        observe(
+            db, "m1", at=NOW - HOUR + 60, action="EXIT", edge=-0.5, vwap=0.99
+        )  # after the close
+        observe(
+            db,
+            "m1",
+            at=NOW - 7 * HOUR,
+            pit_ok=False,
+            action="EXIT",
+            edge=-0.5,
+            vwap=0.99,
+        )
+        store.record_event(
+            db,
+            store.REVIEW_OBSERVATION,
+            "m1",
+            {"mode": "paper", "position_id": None, "market_id": "m1"},
+        )
         observe(db, "m1", at=NOW - 7 * HOUR, pid=2, shares=0)
         resolve(db, "m1", False)
         positions, excluded = load_positions(db)
@@ -183,7 +261,10 @@ class TestSourcesAndData:
             m = f"m{i}"
             observe(db, m, at=NOW - 8 * HOUR, pid=i, action="EXIT", edge=-0.1, vwap=0.5)
             resolve(db, m, i % 2 == 0)
-        a, b = rules(run_exit_backtest(db))["pmbot"], rules(run_exit_backtest(db))["pmbot"]
+        a, b = (
+            rules(run_exit_backtest(db))["pmbot"],
+            rules(run_exit_backtest(db))["pmbot"],
+        )
         assert a.ci == b.ci and a.ci is not None and a.ci[0] <= a.vs_hold <= a.ci[1]
         assert rules(run_exit_backtest(db))["hold"].ci is None
 
@@ -205,9 +286,16 @@ class TestCommand:
         observe(db, "m1", at=NOW - 8 * HOUR, action="EXIT", edge=-0.08, vwap=0.70)
         resolve(db, "m1", False)
         out = tmp_path / "x.csv"
-        res = handle_backtest(parse_args(["backtest", "--mode", "exits", "--export", str(out)]), db)
-        assert "Exit backtest — last 180 days" in res.human and "shadow: 1 resolved position(s)" in res.human
-        assert "range-low<0" in res.human and "Could not refresh resolutions" in res.human
+        res = handle_backtest(
+            parse_args(["backtest", "--mode", "exits", "--export", str(out)]), db
+        )
+        assert (
+            "Exit backtest — last 180 days" in res.human
+            and "shadow: 1 resolved position(s)" in res.human
+        )
+        assert (
+            "range-low<0" in res.human and "Could not refresh resolutions" in res.human
+        )
         rows = list(csv.DictReader(out.open()))
         assert len(rows) == len(RULES)
         pm = next(r for r in rows if r["rule"] == "pmbot")
@@ -216,5 +304,7 @@ class TestCommand:
     def test_empty(self) -> None:
         from pmbot.commands.misc import handle_backtest
 
-        res = handle_backtest(parse_args(["backtest", "--mode", "exits"]), create_db(":memory:"))
+        res = handle_backtest(
+            parse_args(["backtest", "--mode", "exits"]), create_db(":memory:")
+        )
         assert "No recorded review observations yet" in res.human

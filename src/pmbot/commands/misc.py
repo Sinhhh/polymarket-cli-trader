@@ -726,11 +726,20 @@ def handle_exit_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult
 
 def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
     lines = [
-        c.bold(f"Exit backtest — last {days} days (each rule vs. holding to resolution)"),
-        c.dim("Sells the liquidatable shares at the recorded bid VWAP, holds the rest; gross of fees."),
+        c.bold(
+            f"Exit backtest — last {days} days (each rule vs. holding to resolution)"
+        ),
+        c.dim(
+            "Sells the liquidatable shares at the recorded bid VWAP, holds the rest; gross of fees."
+        ),
     ]
     if bt.excluded:
-        lines.append(c.dim("Observations left out: " + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))))
+        lines.append(
+            c.dim(
+                "Observations left out: "
+                + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))
+            )
+        )
     if not bt.sources:
         lines += [
             "",
@@ -742,14 +751,24 @@ def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
     for s in bt.sources:
         lines += [
             "",
-            c.bold(f"{s.source}: {s.positions} resolved position(s), {s.observations} observation(s)")
-            + (c.dim(f" · {s.open_positions} still open, left out") if s.open_positions else ""),
+            c.bold(
+                f"{s.source}: {s.positions} resolved position(s), {s.observations} observation(s)"
+            )
+            + (
+                c.dim(f" · {s.open_positions} still open, left out")
+                if s.open_positions
+                else ""
+            ),
         ]
         if not s.positions:
             continue
         rows = []
         for r in s.results:
-            ci = "—" if r.ci is None else f"{fmt_signed_usd(r.ci[0])} to {fmt_signed_usd(r.ci[1])}"
+            ci = (
+                "—"
+                if r.ci is None
+                else f"{fmt_signed_usd(r.ci[0])} to {fmt_signed_usd(r.ci[1])}"
+            )
             hold = r.rule.name == "hold"
             rows.append(
                 [
@@ -777,7 +796,10 @@ def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
             )
         )
     lines.append("")
-    lines += [c.dim(f"  {r.rule.name:<15} {r.rule.description}") for r in bt.sources[0].results]
+    lines += [
+        c.dim(f"  {r.rule.name:<15} {r.rule.description}")
+        for r in bt.sources[0].results
+    ]
     lines.append(
         c.dim(
             "* bootstrap over positions, of the total difference vs. holding. Not modelled: fees, "
@@ -786,4 +808,3 @@ def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
     )
     lines += [c.yellow(w) for w in bt.warnings]
     return "\n".join(lines)
-

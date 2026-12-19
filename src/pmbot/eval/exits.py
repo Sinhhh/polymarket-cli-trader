@@ -68,7 +68,9 @@ def _edge_below(x: float) -> Callable[[Observation], bool]:
 
 RULES = (
     Rule("hold", "hold every position to resolution", lambda o: False),
-    Rule("pmbot", "sell at the first EXIT review recorded", lambda o: o.action == "EXIT"),
+    Rule(
+        "pmbot", "sell at the first EXIT review recorded", lambda o: o.action == "EXIT"
+    ),
     Rule(
         "pmbot+reassess",
         "sell at the first EXIT or REASSESS",
@@ -195,14 +197,19 @@ def _num(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def load_positions(db: sqlite3.Connection, *, since: int | None = None) -> tuple[list[Position], dict[str, int]]:
+def load_positions(
+    db: sqlite3.Connection, *, since: int | None = None
+) -> tuple[list[Position], dict[str, int]]:
     """Positions with their usable observations, and observations left out, by reason."""
     resolved: dict[str, tuple[bool, int]] = {}
     for e in events(db, RESOLUTION):
         p = e["payload"]
         if e["market_id"] is not None and isinstance(p.get("yes_won"), bool):
             closed = _num(p.get("closed_ts"))
-            resolved.setdefault(e["market_id"], (p["yes_won"], int(closed) if closed is not None else e["timestamp"]))
+            resolved.setdefault(
+                e["market_id"],
+                (p["yes_won"], int(closed) if closed is not None else e["timestamp"]),
+            )
     excluded: dict[str, int] = {}
 
     def skip(reason: str) -> None:
@@ -216,7 +223,12 @@ def load_positions(db: sqlite3.Connection, *, since: int | None = None) -> tuple
         if source not in SOURCES or not isinstance(pid, int) or not p.get("market_id"):
             skip("not linked to a position")
             continue
-        if shares is None or shares <= 0 or entry is None or p.get("side") not in ("yes", "no"):
+        if (
+            shares is None
+            or shares <= 0
+            or entry is None
+            or p.get("side") not in ("yes", "no")
+        ):
             skip("no shares or entry price")
             continue
         if not p.get("pit_ok", True):
@@ -265,11 +277,19 @@ def _bootstrap(diffs: list[float]) -> tuple[float, float] | None:
         return None
     rng = random.Random(BOOTSTRAP_SEED)
     n = len(diffs)
-    totals = sorted(sum(diffs[rng.randrange(n)] for _ in range(n)) for _ in range(BOOTSTRAP_ITERATIONS))
-    return totals[int(0.025 * BOOTSTRAP_ITERATIONS)], totals[int(0.975 * BOOTSTRAP_ITERATIONS) - 1]
+    totals = sorted(
+        sum(diffs[rng.randrange(n)] for _ in range(n))
+        for _ in range(BOOTSTRAP_ITERATIONS)
+    )
+    return (
+        totals[int(0.025 * BOOTSTRAP_ITERATIONS)],
+        totals[int(0.975 * BOOTSTRAP_ITERATIONS) - 1],
+    )
 
 
-def run_exit_backtest(db: sqlite3.Connection, *, since: int | None = None, rules: tuple[Rule, ...] = RULES) -> ExitBacktest:
+def run_exit_backtest(
+    db: sqlite3.Connection, *, since: int | None = None, rules: tuple[Rule, ...] = RULES
+) -> ExitBacktest:
     positions, excluded = load_positions(db, since=since)
     bt = ExitBacktest(sources=[], excluded=excluded)
     for source in SOURCES:
@@ -302,7 +322,9 @@ def run_exit_backtest(db: sqlite3.Connection, *, since: int | None = None, rules
             bt.warnings.append(
                 f"{source}: {len(mine) - len(done)} position(s) not resolved yet are left out. Run `pmbot settle` after they resolve."
             )
-    if any(s.source == "paper" for s in bt.sources) and any(s.source == "shadow" for s in bt.sources):
+    if any(s.source == "paper" for s in bt.sources) and any(
+        s.source == "shadow" for s in bt.sources
+    ):
         bt.warnings.append(
             "Paper positions are the signals someone chose to buy; shadow positions are every gate-passing signal. "
             "Read shadow first: paper results also measure that choice."
