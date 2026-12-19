@@ -54,6 +54,7 @@ def wrap_error(command: str, code: str, message: str) -> dict[str, Any]:
 _CODES = {
     "ArgError": "INVALID_ARGS",
     "MarketNotFoundError": "NOT_FOUND",
+    "MarketLookupError": "UPSTREAM_UNAVAILABLE",
     "OrderRejectedError": "ORDER_REJECTED",
     "TradingNotConfiguredError": "NOT_CONFIGURED",
     "ResearchBudgetExceededError": "BUDGET_EXCEEDED",

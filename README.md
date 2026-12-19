@@ -468,7 +468,7 @@ All responses follow the same envelope (keys inside `data` are snake_case):
 }
 ```
 
-Errors return `"ok": false` with an `error` object containing `code` (`INVALID_ARGS`, `NOT_FOUND`, `ORDER_REJECTED`, `NOT_CONFIGURED`, `BUDGET_EXCEEDED`, `ERROR`) and `message`. Exit code is 0 for success, 1 for failure.
+Errors return `"ok": false` with an `error` object containing `code` (`INVALID_ARGS`, `NOT_FOUND`, `UPSTREAM_UNAVAILABLE`, `ORDER_REJECTED`, `NOT_CONFIGURED`, `BUDGET_EXCEEDED`, `RESEARCH_BLOCKED`, `ERROR`) and `message`. Exit code is 0 for success, 1 for failure.
 
 ### Example Orchestration Flow
 

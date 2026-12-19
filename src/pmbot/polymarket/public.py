@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
 from polymarket import PublicClient
+from polymarket.errors import RequestRejectedError, UserInputError
 
 from .input import parse_market_ref
 from .normalize import (
@@ -45,10 +46,57 @@ class MarketNotFoundError(Exception):
         )
 
 
+class MarketLookupError(Exception):
+    """Polymarket could not be asked, so whether the market exists is unknown."""
+
+    def __init__(self, user_input: str, cause: BaseException) -> None:
+        detail = str(cause).strip() or type(cause).__name__
+        super().__init__(
+            f'Could not look up "{user_input}": Polymarket did not answer ({detail}). '
+            "This is not a missing market: try again in a moment."
+        )
+
+
 MIN_PREFIX = 8  # shorter prefixes match too much to be useful
 
 
-def _prefix_candidates(prefix: str) -> tuple[list[str], list[PmEvent]]:
+def _is_not_found(err: BaseException) -> bool:
+    """A definite "no such market" answer, as opposed to a failure to get one.
+    The SDK rejects unknown slugs and ids with a 4xx; 429 and 5xx are transient."""
+    if isinstance(err, UserInputError):
+        return True
+    if isinstance(err, RequestRejectedError):
+        return err.status < 500 and err.status != 429
+    return False
+
+
+class _Lookup:
+    """Tries lookups, retrying transient failures once, and remembers the
+    transient failures so a final "not found" can say Polymarket did not answer."""
+
+    def __init__(self) -> None:
+        self.failures: list[BaseException] = []
+
+    def __call__(self, fn: Callable[[], T]) -> T | None:
+        for _ in range(2):
+            try:
+                return fn()
+            except Exception as err:  # noqa: BLE001 — classified below
+                if _is_not_found(err):
+                    return None
+                last = err
+        self.failures.append(last)
+        return None
+
+    def not_found(self, user_input: str) -> Exception:
+        if self.failures:
+            return MarketLookupError(user_input, self.failures[-1])
+        return MarketNotFoundError(user_input)
+
+
+def _prefix_candidates(
+    prefix: str, attempt: _Lookup | None = None
+) -> tuple[list[str], list[PmEvent]]:
     """Events whose slug, or one of whose market slugs, starts with `prefix`.
     Returns (matching market slugs, matching events). Uses the search endpoint, so it
     finds open events only — which is what a truncated slug from our own tables is."""
@@ -56,7 +104,7 @@ def _prefix_candidates(prefix: str) -> tuple[list[str], list[PmEvent]]:
     q = " ".join(
         words[:-1] if len(words) > 2 else words
     )  # the last word may itself be cut off
-    found = _attempt(lambda: search_events(q, limit=50)) or []
+    found = (attempt or _attempt)(lambda: search_events(q, limit=50)) or []
     events = [e for e in found if (e.slug or "").startswith(prefix)]
     market_slugs = [
         m.slug for e in found for m in e.markets if m.slug and m.slug.startswith(prefix)
@@ -97,45 +145,46 @@ def resolve_market(user_input: str) -> PmMarket:
     Event references resolve to the event's most liquid open market."""
     pc = public_client()
     ref = parse_market_ref(user_input)
+    attempt = _Lookup()
 
     if ref.kind == "url":
         if ref.market_slug:
-            m = _attempt(lambda: pc.get_market(slug=ref.market_slug))
+            m = attempt(lambda: pc.get_market(slug=ref.market_slug))
             if m is not None:
                 return normalize_market(m)
-        pick = _event_pick(_attempt(lambda: pc.get_event(url=ref.url)))
+        pick = _event_pick(attempt(lambda: pc.get_event(url=ref.url)))
         if pick:
             return pick
-        m = _attempt(lambda: pc.get_market(url=ref.url))
+        m = attempt(lambda: pc.get_market(url=ref.url))
         if m is not None:
             return normalize_market(m)
-        raise MarketNotFoundError(user_input)
+        raise attempt.not_found(user_input)
 
     if ref.kind == "id":
-        m = _attempt(lambda: pc.get_market(id=ref.value))
+        m = attempt(lambda: pc.get_market(id=ref.value))
         if m is not None:
             return normalize_market(m)
-        pick = _event_pick(_attempt(lambda: pc.get_event(id=ref.value)))
+        pick = _event_pick(attempt(lambda: pc.get_event(id=ref.value)))
         if pick:
             return pick
-        raise MarketNotFoundError(user_input)
+        raise attempt.not_found(user_input)
 
     if ref.kind == "conditionId":
-        page = _attempt(
+        page = attempt(
             lambda: pc.list_markets(condition_ids=[ref.value], page_size=1).first_page()
         )
         if page is not None and page.items:
             return normalize_market(page.items[0])
-        raise MarketNotFoundError(user_input)
+        raise attempt.not_found(user_input)
 
-    m = _attempt(lambda: pc.get_market(slug=ref.value))
+    m = attempt(lambda: pc.get_market(slug=ref.value))
     if m is not None:
         return normalize_market(m)
-    pick = _event_pick(_attempt(lambda: pc.get_event(slug=ref.value)))
+    pick = _event_pick(attempt(lambda: pc.get_event(slug=ref.value)))
     if pick:
         return pick
     if ref.value and len(ref.value) >= MIN_PREFIX:
-        market_slugs, events = _prefix_candidates(ref.value)
+        market_slugs, events = _prefix_candidates(ref.value, attempt)
         if len(market_slugs) == 1:
             return resolve_market(market_slugs[0])
         if not market_slugs and len(events) == 1:
@@ -146,36 +195,37 @@ def resolve_market(user_input: str) -> PmMarket:
             raise _ambiguous(
                 user_input, market_slugs + [e.slug or e.id for e in events]
             )
-    raise MarketNotFoundError(user_input)
+    raise attempt.not_found(user_input)
 
 
 def resolve_event(user_input: str) -> PmEvent:
     """Resolve input to a whole event (for `events <slug>` and `search <event>`)."""
     pc = public_client()
     ref = parse_market_ref(user_input)
+    attempt = _Lookup()
     ev: Any = None
     if ref.kind == "url":
-        ev = _attempt(lambda: pc.get_event(url=ref.url))
+        ev = attempt(lambda: pc.get_event(url=ref.url))
     elif ref.kind == "id":
-        ev = _attempt(lambda: pc.get_event(id=ref.value))
+        ev = attempt(lambda: pc.get_event(id=ref.value))
     elif ref.kind == "slug":
-        ev = _attempt(lambda: pc.get_event(slug=ref.value))
+        ev = attempt(lambda: pc.get_event(slug=ref.value))
     if ev is not None:
         return normalize_event(ev)
     if ref.kind == "slug" and ref.value and len(ref.value) >= MIN_PREFIX:
-        market_slugs, events = _prefix_candidates(ref.value)
+        market_slugs, events = _prefix_candidates(ref.value, attempt)
         if len(events) == 1:
-            full = _attempt(lambda: pc.get_event(slug=events[0].slug))
+            full = attempt(lambda: pc.get_event(slug=events[0].slug))
             return normalize_event(full) if full is not None else events[0]
         if len(events) > 1:
             raise _ambiguous(user_input, [e.slug or e.id for e in events])
     # A market reference: return its parent event.
     market = resolve_market(user_input)
     if market.event_slug:
-        parent = _attempt(lambda: pc.get_event(slug=market.event_slug))
+        parent = attempt(lambda: pc.get_event(slug=market.event_slug))
         if parent is not None:
             return normalize_event(parent)
-    raise MarketNotFoundError(user_input)
+    raise attempt.not_found(user_input)
 
 
 def search_events(q: str, limit: int = 20, closed: bool = False) -> list[PmEvent]:

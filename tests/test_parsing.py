@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace as NS
 
 import pytest
+from polymarket.errors import RequestRejectedError, TransportError
 
 from conftest import make_market
 from pmbot.cli.parse_args import (
@@ -61,9 +62,7 @@ class TestParseArgs:
 
 class TestMarketRef:
     def test_event_and_market_url(self) -> None:
-        r = parse_market_ref(
-            "https://polymarket.com/event/fed-decision/fed-cuts-25bps?tid=1"
-        )
+        r = parse_market_ref("https://polymarket.com/event/fed-decision/fed-cuts-25bps?tid=1")
         assert r == MarketRef(
             "url",
             url="https://polymarket.com/event/fed-decision/fed-cuts-25bps",
@@ -78,9 +77,7 @@ class TestMarketRef:
     def test_condition_id_numeric_id_slug(self) -> None:
         assert parse_market_ref("0x" + "A" * 64).kind == "conditionId"
         assert parse_market_ref("12345") == MarketRef("id", value="12345")
-        assert parse_market_ref("Will-BTC-Hit-100k") == MarketRef(
-            "slug", value="will-btc-hit-100k"
-        )
+        assert parse_market_ref("Will-BTC-Hit-100k") == MarketRef("slug", value="will-btc-hit-100k")
 
     def test_search_heuristics(self) -> None:
         assert not looks_like_market_ref("crypto")
@@ -106,12 +103,7 @@ class TestNormalize:
 
     def test_market_probability(self) -> None:
         assert market_probability(make_market(best_bid=0.4, best_ask=0.44)) == 0.42
-        assert (
-            market_probability(
-                make_market(best_bid=0.2, best_ask=0.6, last_trade_price=0.33)
-            )
-            == 0.33
-        )
+        assert market_probability(make_market(best_bid=0.2, best_ask=0.6, last_trade_price=0.33)) == 0.33
 
 
 VALID = {
@@ -129,26 +121,11 @@ VALID = {
 
 class TestResearchParse:
     def test_fenced_json(self) -> None:
-        assert (
-            parse_research_json(
-                f"Here:\n```json\n{json.dumps(VALID)}\n```"
-            ).probability_yes
-            == 0.62
-        )
+        assert parse_research_json(f"Here:\n```json\n{json.dumps(VALID)}\n```").probability_yes == 0.62
 
     def test_percent_and_clamp(self) -> None:
-        assert (
-            parse_research_json(
-                json.dumps({**VALID, "probability_yes": 62})
-            ).probability_yes
-            == 0.62
-        )
-        assert (
-            parse_research_json(
-                json.dumps({**VALID, "probability_yes": 1})
-            ).probability_yes
-            == 0.99
-        )
+        assert parse_research_json(json.dumps({**VALID, "probability_yes": 62})).probability_yes == 0.62
+        assert parse_research_json(json.dumps({**VALID, "probability_yes": 1})).probability_yes == 0.99
 
     def test_invalid_shape_rejected(self) -> None:
         with pytest.raises(ValueError):
@@ -164,34 +141,87 @@ def test_provider_routing() -> None:
     assert resolve_provider("ollama:qwen3").model == "qwen3"
 
 
+class TestLookupFailures:
+    """A network failure must not read as "no such market"."""
+
+    def _stub(self, get_market: object) -> None:
+        from pmbot.polymarket import public
+
+        def missing(**_: object) -> object:
+            raise RequestRejectedError("slug not found", status=404)
+
+        public.set_public_client_for_tests(NS(get_market=get_market, get_event=missing))
+
+    @pytest.fixture(autouse=True)
+    def _no_search(self, monkeypatch: pytest.MonkeyPatch) -> object:
+        from pmbot.polymarket import public
+
+        monkeypatch.setattr(public, "search_events", lambda q, limit=20, closed=False: [])
+        yield
+        public.set_public_client_for_tests(None)
+
+    def test_transient_failure_is_retried(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from pmbot.polymarket import public
+
+        calls: list[int] = []
+        raw, m = NS(), make_market(slug="val-game2")
+
+        def flaky(**_: object) -> object:
+            calls.append(1)
+            if len(calls) == 1:
+                raise TransportError("connection reset")
+            return raw
+
+        self._stub(flaky)
+        monkeypatch.setattr(public, "normalize_market", lambda x: m)
+        assert public.resolve_market("val-game2") is m
+        assert len(calls) == 2
+
+    @pytest.mark.parametrize(
+        "err",
+        [TransportError("connection reset"), RequestRejectedError("bad gateway", status=502), TimeoutError("read timed out")],
+    )
+    def test_persistent_failure_is_not_not_found(self, err: Exception) -> None:
+        from pmbot.cli.json_out import error_code
+        from pmbot.polymarket import public
+
+        def down(**_: object) -> object:
+            raise err
+
+        self._stub(down)
+        with pytest.raises(public.MarketLookupError, match="did not answer") as info:
+            public.resolve_market("val-tl1-gm-2026-12-19-game2")
+        assert error_code(info.value) == "UPSTREAM_UNAVAILABLE"
+
+    def test_real_not_found_stays_not_found(self) -> None:
+        from pmbot.polymarket import public
+
+        def missing(**_: object) -> object:
+            raise RequestRejectedError("slug not found", status=404)
+
+        self._stub(missing)
+        with pytest.raises(public.MarketNotFoundError, match="No Polymarket"):
+            public.resolve_market("val-tl1-gm-2026-12-19-game9")
+
+
 class TestPrivateKeyValidation:
-    def test_placeholder_or_malformed_key_disables_live(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_placeholder_or_malformed_key_disables_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from pmbot.utils.env import has_trading_keys, private_key_problem
 
         monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0xyour-private-key")
         assert not has_trading_keys()
         problem = private_key_problem()
-        assert (
-            problem and "placeholder" in problem and "your-private-key" not in problem
-        )
-        monkeypatch.setenv(
-            "POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 31
-        )  # 62 hex chars: too short
+        assert problem and "placeholder" in problem and "your-private-key" not in problem
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 31)  # 62 hex chars: too short
         assert not has_trading_keys()
         monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
         assert has_trading_keys() and private_key_problem() is None
-        monkeypatch.setenv(
-            "POLYMARKET_PRIVATE_KEY", "ab" * 32
-        )  # without 0x is accepted
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "ab" * 32)  # without 0x is accepted
         assert has_trading_keys()
         monkeypatch.delenv("POLYMARKET_PRIVATE_KEY")
         assert not has_trading_keys() and private_key_problem() is None
 
-    def test_invalid_key_gives_hypothetical_bankroll(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_invalid_key_gives_hypothetical_bankroll(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from pmbot.db import create_db
         from pmbot.trading.bankroll import get_bankroll
 
@@ -203,15 +233,10 @@ class TestPrefixSlugs:
     def test_ellipsis_is_stripped(self) -> None:
         from pmbot.polymarket.input import parse_market_ref
 
-        assert (
-            parse_market_ref("what-price-will-bitcoin-hit-in-dece…").value
-            == "what-price-will-bitcoin-hit-in-dece"
-        )
+        assert parse_market_ref("what-price-will-bitcoin-hit-in-dece…").value == "what-price-will-bitcoin-hit-in-dece"
         assert parse_market_ref("will-x-hap...").value == "will-x-hap"
 
-    def test_prefix_resolves_unique_event_and_reports_ambiguity(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_prefix_resolves_unique_event_and_reports_ambiguity(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from types import SimpleNamespace
 
         from conftest import make_market
@@ -219,7 +244,7 @@ class TestPrefixSlugs:
         from pmbot.polymarket.types import PmEvent
 
         def missing(**_: object) -> object:
-            raise LookupError("404")
+            raise RequestRejectedError("slug not found", status=404)
 
         def ev(slug: str, market_slug: str) -> PmEvent:
             return PmEvent(
@@ -241,21 +266,11 @@ class TestPrefixSlugs:
             ev("what-price-will-bitcoin-hit-in-december-2026", "bitcoin-150k-dec"),
             ev("what-price-will-bitcoin-hit-in-2026", "bitcoin-200k-2026"),
         ]
-        public.set_public_client_for_tests(
-            SimpleNamespace(get_market=missing, get_event=missing)
-        )
-        monkeypatch.setattr(
-            public, "search_events", lambda q, limit=20, closed=False: events
-        )
+        public.set_public_client_for_tests(SimpleNamespace(get_market=missing, get_event=missing))
+        monkeypatch.setattr(public, "search_events", lambda q, limit=20, closed=False: events)
         try:
-            assert (
-                public.resolve_event("what-price-will-bitcoin-hit-in-dece…").slug
-                == "what-price-will-bitcoin-hit-in-december-2026"
-            )
-            assert (
-                public.resolve_market("what-price-will-bitcoin-hit-in-dec").slug
-                == "bitcoin-150k-dec"
-            )
+            assert public.resolve_event("what-price-will-bitcoin-hit-in-dece…").slug == "what-price-will-bitcoin-hit-in-december-2026"
+            assert public.resolve_market("what-price-will-bitcoin-hit-in-dec").slug == "bitcoin-150k-dec"
             with pytest.raises(public.MarketNotFoundError, match="several"):
                 public.resolve_event("what-price-will-bitcoin-hit-in")
             with pytest.raises(public.MarketNotFoundError, match="No Polymarket"):
