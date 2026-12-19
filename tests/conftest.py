@@ -64,8 +64,36 @@ def _fresh_settings() -> Any:
 
     for k, v in DEFAULT_SETTINGS.items():
         set_bot_setting(k, v)
-    # No order-book snapshots unless a test asks for them: analyze would otherwise
-    # fetch real books over the network.
+    # No order-book snapshot files unless a test asks for them.
     set_bot_setting("history.book_levels", 0)
     yield
     reset_bot_config_cache()
+
+
+def flat_book(m: PmMarket, asset_id: str) -> Any:
+    """A deep one-level book at the market's Gamma quote: YES asks at best_ask,
+    NO asks at 1 − best_bid. On it, CLOB sizing equals the old Gamma formula."""
+    from pmbot.polymarket.types import BookLevel, PmOrderBook
+
+    yes = asset_id == m.yes.asset_id
+    ask = m.best_ask if yes else (1 - m.best_bid if m.best_bid is not None else None)
+    bid = m.best_bid if yes else (1 - m.best_ask if m.best_ask is not None else None)
+    asks = [BookLevel(round(ask, 4), 1e7)] if ask is not None and 0 < ask < 1 else []
+    bids = [BookLevel(round(bid, 4), 1e7)] if bid is not None and 0 < bid < 1 else []
+    return PmOrderBook(asset_id, bids, asks, bids[0].price if bids else None, asks[0].price if asks else None, None, None, None)
+
+
+@pytest.fixture(autouse=True)
+def _no_network_books(monkeypatch: pytest.MonkeyPatch) -> None:
+    """analyze prices on CLOB books. Unless a test passes its own book_fetcher,
+    serve flat_book() instead of calling the network."""
+    import pmbot.commands.analyze as analyze_mod
+
+    real = analyze_mod.fetch_books
+
+    def fake(m: PmMarket, fetcher: Any, **kw: Any) -> Any:
+        if fetcher is analyze_mod.fetch_order_book:
+            fetcher = lambda asset: flat_book(m, asset)  # noqa: E731
+        return real(m, fetcher, **kw)
+
+    monkeypatch.setattr(analyze_mod, "fetch_books", fake)

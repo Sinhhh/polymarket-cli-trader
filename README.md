@@ -281,7 +281,14 @@ Research runs with web search, so once a match has started or a result has been 
 
 Every AI-originated trade (`analyze`, the chat agent) must pass all six checks in `src/pmbot/risk/gate.py`:
 
-1. **Kelly** — `f* = (q − c)/(1 − c)` on the side with the larger executable edge (NO ask = 1 − YES bid), × `risk.kelly_multiplier` (0.5), capped at `risk.max_position_pct` (10%), haircut on thin books. The multiplier drops to `risk.kelly_multiplier_uncertain` (0.25) when the report has low confidence, evidence grade C/D, possible market-price anchoring, a plausible range wider than `research.max_range_width` or no range at all, or method estimates that disagree or are missing; `kelly.multiplier_reasons` says which. `kelly.conservative_edge` (the edge at the unfavourable end of the range) only raises a warning.
+1. **Kelly** — sized on the **CLOB order books** of both outcome tokens, fetched just before the decision. The side is the one with the larger edge at its best ask. YES buys walk the YES asks and NO buys walk the NO asks.
+   - **Full-Kelly count:** the share count that maximizes expected log wealth over the real book, solved level by level with no iteration. On a single-level book this is `f* = (q − c)/(1 − c)`.
+   - **Fractional Kelly:** `risk.kelly_multiplier` (0.5) × that count, capped at `risk.max_position_pct` (10%) of the bankroll and haircut on thin books. Every share is bought at a level whose own edge clears `risk.min_edge_threshold`.
+   - **One execution price:** the edge, the size and `kelly.conservative_edge` all use the VWAP of the shares sized. `kelly.limit_price` is the marginal price, i.e. the limit the trade offer uses.
+   - **No silent fallback:** if either book is missing, failed or older than `risk.max_book_age_seconds` (30s), no size is given. Gamma-quote figures are shown as informational only.
+   - **Warnings:** a Gamma/CLOB gap above `risk.max_quote_gap` (2¢) is warned, and so is a book too thin for the target.
+   - **Uncertain estimates:** the multiplier drops to `risk.kelly_multiplier_uncertain` (0.25) when the report has low confidence, evidence grade C/D, possible market-price anchoring, a plausible range wider than `research.max_range_width` or no range at all, or method estimates that disagree or are missing. `kelly.multiplier_reasons` says which.
+   - `kelly.conservative_edge` (the edge at the unfavourable end of the range) only raises a warning.
 2. **Liquidity** — spread ≤ `risk.max_spread`, 24h volume ≥ `risk.min_volume_24h`.
 3. **Correlation** — ≤ `risk.max_per_category` per category; at most one leg per neg-risk event.
 4. **Concentration** — ≤ `risk.max_positions` open positions.
@@ -299,7 +306,8 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 - The circuit breaker reads the latest stored risk snapshot, which can be old.
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
-- Sizing prices from the Gamma quote (`best_bid`/`best_ask`), which can lag the CLOB order book. In one recorded snapshot the Gamma quote was 34¢/35¢ while the CLOB book was 43¢/44¢ in the same second; Kelly saw a 20pp edge, the paper fill came at 44¢. The order books now recorded with each `analyze` make this gap measurable.
+- The book can move between `analyze` and the order. `execute_order` re-reads the book and the slippage cap bounds the price, but not whether the recommended size is still optimal.
+- With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
 ### Backtesting
@@ -376,7 +384,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
 | `REVIEW_OBSERVATION` | `review --record` | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
 
-- **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing still prices from the Gamma quote, as before.
+- **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing prices on these same books. With `history.book_levels 0` they are still fetched for sizing, and only the snapshot file is skipped.
 - **Time stamps:** every event carries `decision_at` and `data_at` (newest local fetch it used) and `pit_ok = data_at ≤ decision_at`. The exchange's own book time is kept separately (`exchange_ts`), since it can run ahead of the local clock.
 - **Storage:** nothing is written outside `PM_BOT_HOME` and no credential is recorded. Files are never deleted automatically: each day is one file, so archive or delete old days by hand. Recording failures show as warnings and never stop a command.
 
@@ -537,6 +545,8 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
+| `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
+| `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
 | `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |
 | `research.max_range_width` | `0.2` | A plausible range wider than this sizes at the uncertain Kelly multiplier |
 | `research.max_method_spread` | `0.25` | Method estimates further apart than this → "methods disagree" |

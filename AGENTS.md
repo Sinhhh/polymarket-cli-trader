@@ -125,9 +125,9 @@ around silently:
 5. Live partial fills: `orders.py` updates the ledger only when the order
    reports `matched`. Do not rely on live `review` exit suggestions until this
    is fixed.
-6. Kelly sizing prices from the Gamma quote, which can lag the CLOB book (a
-   recorded snapshot showed 34¢/35¢ on Gamma vs 43¢/44¢ on the CLOB in the same
-   second). `DECISION` events record both, so the gap can be measured.
+6. Sizing uses the CLOB books at analyze time. The book can move before the
+   order; `execute_order` re-reads it and the slippage cap bounds the price,
+   not the size.
 7. The pre-event gate (`research/eligibility.py`) knows an event's start only
    for sports markets (`sports.game_start_time`). Elsewhere it relies on the
    scheduled end, so an event that happens early in a "by <date>" market is
@@ -146,6 +146,10 @@ around silently:
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
 - History code never imports or calls `execute_order()`.
+- Sizing: `analyze` sizes only on the CLOB books (`kelly_on_books`, walking
+  `trading/execution.py`). Never fall back to the Gamma quote for a size:
+  without both fresh books the size is zero and the Gamma figures are labelled
+  informational. Edge, Kelly and conservative edge use the same VWAP.
 - Pre-event gate: `get_research()` refuses a new run (`ResearchBlockedError`)
   unless `market_timing()` allows it; `analyze_market()` also refuses to reuse
   a cached report; `scan` filters before research. Any new path to a provider

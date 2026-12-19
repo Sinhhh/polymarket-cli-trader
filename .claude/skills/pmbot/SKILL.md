@@ -130,6 +130,8 @@ From the `analyze` JSON, always report:
 - `report.invalidation` — observable events that would make the estimate wrong; repeat them to the user as the thesis to watch
 - `kelly.multiplier` and `kelly.multiplier_reasons` — half-Kelly by default, quarter-Kelly when the estimate is uncertain (and why)
 - `kelly.conservative_edge` — the edge at the unfavourable end of the range; a warning input, never a reason to size up
+- `kelly.pricing_source` — `clob` means sized on the order book. Then `entry_price` is the VWAP and `limit_price` the limit to use. Anything else, or `shares` 0 with "No CLOB sizing", means there is no actionable size; never size from the Gamma quote yourself
+- `Gamma quote and CLOB book disagree` in `warnings`: quote both prices, and use the CLOB one
 
 Red flags that downgrade an edge:
 - `market_odds_mentions` is non-empty (`*` in `scan`): the report quotes Polymarket, Kalshi or bookmaker odds — the model may have anchored on the market.

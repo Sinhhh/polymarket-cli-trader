@@ -12,6 +12,7 @@ what point-in-time checks use; the exchange's own book timestamp is kept as
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from ..db import now_sec
@@ -69,7 +70,7 @@ def book_record(
     return {
         "asset_id": asset_id or book.asset_id,
         "source": "polymarket-clob",
-        "status": "ok" if (bids or asks) else "empty",
+        "status": "ok" if (book.bids or book.asks) else "empty",  # the book, not the kept levels
         "error": None,
         "fetched_at": fetched_at,
         "exchange_ts": book.timestamp,
@@ -84,6 +85,39 @@ def book_record(
     }
 
 
+@dataclass(frozen=True)
+class BookFetch:
+    asset_id: str | None
+    book: PmOrderBook | None
+    fetched_at: int  # local time the fetch returned
+    error: str | None = None
+
+
+def fetch_books(
+    m: PmMarket, fetcher: BookFetcher, *, sides: tuple[str, ...] = ("yes", "no")
+) -> dict[str, BookFetch]:
+    """Fetch the order books of the given outcome tokens. Errors are kept, never raised."""
+    out: dict[str, BookFetch] = {}
+    for side in sides:
+        asset = (m.yes if side == "yes" else m.no).asset_id
+        if not asset:
+            out[side] = BookFetch(None, None, now_sec(), "no asset id")
+            continue
+        try:
+            out[side] = BookFetch(asset, fetcher(asset), now_sec())
+        except Exception as err:  # noqa: BLE001 — kept in the result, not raised
+            out[side] = BookFetch(asset, None, now_sec(), f"{type(err).__name__}: {err}"[:160])
+    return out
+
+
+def book_records(fetched: dict[str, BookFetch], levels: int | None = None) -> dict[str, dict[str, Any]]:
+    n = book_levels() if levels is None else levels
+    return {
+        side: book_record(f.asset_id, f.book, levels=n, fetched_at=f.fetched_at, error=f.error)
+        for side, f in fetched.items()
+    }
+
+
 def capture_books(
     m: PmMarket,
     fetcher: BookFetcher,
@@ -91,27 +125,8 @@ def capture_books(
     sides: tuple[str, ...] = ("yes", "no"),
     levels: int | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Fetch and summarize the books of the given outcome tokens. Errors are kept
-    in the record, never raised."""
-    n = book_levels() if levels is None else levels
-    out: dict[str, dict[str, Any]] = {}
-    for side in sides:
-        asset = (m.yes if side == "yes" else m.no).asset_id
-        if not asset:
-            out[side] = book_record(None, None, levels=n, fetched_at=now_sec(), error="no asset id")
-            continue
-        try:
-            book = fetcher(asset)
-            out[side] = book_record(asset, book, levels=n, fetched_at=now_sec())
-        except Exception as err:  # noqa: BLE001 — recorded, not raised
-            out[side] = book_record(
-                asset,
-                None,
-                levels=n,
-                fetched_at=now_sec(),
-                error=f"{type(err).__name__}: {err}"[:160],
-            )
-    return out
+    """Fetch and summarize the books of the given outcome tokens."""
+    return book_records(fetch_books(m, fetcher, sides=sides), levels)
 
 
 def write_market_snapshot(

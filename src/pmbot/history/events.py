@@ -86,6 +86,17 @@ def _kelly_view(d: AnalyzeData) -> dict[str, Any] | None:
     return {
         "side": k.side,
         "entry_price": k.entry_price,
+        "pricing_source": k.pricing_source,
+        "best_ask": k.best_ask,
+        "execution_vwap": k.entry_price if k.pricing_source == "clob" else None,
+        "limit_price": k.limit_price,
+        "gamma_ask": k.gamma_ask,
+        "gamma_clob_gap": (
+            round(k.best_ask - k.gamma_ask, 6) if k.best_ask is not None and k.gamma_ask is not None else None
+        ),
+        "full_kelly_shares": k.full_kelly_shares,
+        "levels_used": k.levels_used,
+        "depth_limited": k.depth_limited,
         "executable_edge": k.executable_edge,
         "raw_fraction": k.fraction,
         "multiplier": k.multiplier,

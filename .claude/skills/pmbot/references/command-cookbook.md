@@ -22,7 +22,7 @@ A copied slug ending in `…`, or a unique prefix of 8+ characters, resolves; an
 
 ## Research 💲
 
-```
+```bash
 pmbot analyze <ref> [--refresh] [--paper] [--model <id>]
 pmbot scan [--limit 15] [--min-edge 5] [--min-liquidity 10000] [--closing-within 7] [--category X]
 pmbot watch --scan [--interval 30]                   # recurring scan, minutes; runs until stopped
@@ -30,7 +30,7 @@ pmbot watch --scan [--interval 30]                   # recurring scan, minutes; 
 
 Free variants 🟢:
 
-```
+```bash
 pmbot scan --dry-run                                 # cached research only
 pmbot watch --scan --dry-run
 pmbot edges [--min-edge 5] [--limit 20]
@@ -39,7 +39,7 @@ pmbot alerts
 
 ## Monitoring 🟢
 
-```
+```bash
 pmbot watch <ref> [--interval 10] [--side no]        # seconds; runs until stopped
 pmbot portfolio [--paper] [--verbose]                # aliases: status, positions
 pmbot orders                                         # live resting orders
@@ -52,7 +52,7 @@ pmbot review [--paper|--live]                        # hold / exit per open posi
 
 ## Learning Loop 🟡
 
-```
+```bash
 pmbot settle
 pmbot calibration [--paper]
 pmbot backtest [--days 15] [--min-edge 0.5] [--min-price 5] [--max-price 95] [--category X] [--export results.csv]
@@ -63,18 +63,18 @@ pmbot backtest --mode forecast [--days 180] [--export forecasts.csv]   # researc
 
 ## Trading
 
-```
+```bash
 pmbot buy  <ref> <shares> [price] [yes|no] [--side yes|no] [--price p] [--slippage c] --paper --yes   # 🟡 paper
-pmbot sell <ref> <shares> [price] [yes|no] [--slippage c] --paper --yes                                 # 🟡 paper
-pmbot buy  <ref> <shares> <price> <yes|no> --live --yes                                                 # 🔴 live
-pmbot cancel <order_id>                                                                                  # 🔴 live, no prompt
+pmbot sell <ref> <shares> [price] [yes|no] [--slippage c] --paper --yes                               # 🟡 paper
+pmbot buy  <ref> <shares> <price> <yes|no> --live --yes                                               # 🔴 live
+pmbot cancel <order_id>                                                                               # 🔴 live, no prompt
 ```
 
 Without `--yes`, pmbot refuses to place an order when it is not running in an interactive terminal.
 
 ## Controls 🟡
 
-```
+```bash
 pmbot kill "reason"                                  # refuse all new orders
 pmbot resume
 pmbot config                                         # list settings

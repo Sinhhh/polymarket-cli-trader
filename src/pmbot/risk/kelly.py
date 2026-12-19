@@ -9,6 +9,14 @@ is one we can actually get.
 On Polymarket a NO buy fills against the NO book, whose best ask mirrors the YES
 best bid (NO ask ≈ 1 − YES bid) because the matching engine crosses
 complementary orders.
+
+`kelly_on_books` is the sizing `analyze` uses: it prices on the CLOB books of
+both outcome tokens, walks the asks for the full-Kelly share count
+(`trading.execution.kelly_optimal_shares`), applies the multiplier to that count,
+and reports the VWAP and the marginal (limit) price. On a book with a single
+deep level it gives exactly what `kelly_core` gives at that price. The
+fractional rule (multiplier × full-Kelly shares) is a convention: with depth,
+fractional Kelly has no single canonical definition.
 """
 
 from __future__ import annotations
@@ -17,8 +25,9 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from ..polymarket.types import PmMarket, Side
+from ..polymarket.types import BookLevel, PmMarket, PmOrderBook, Side
 from ..research.types import ResearchOutput, method_status, range_width
+from ..trading.execution import kelly_walk, walk_buy
 from ..utils.bot_config import num_setting
 
 
@@ -42,6 +51,15 @@ class KellyResult:
     # range (YES: low, NO: 1 − high). A warning input only — the range is not
     # calibrated, so it never replaces the point estimate in sizing.
     conservative_edge: float | None = None
+    # Where the price came from. "clob": walked the order book of the side bought
+    # (entry_price is then the VWAP); "gamma": the Gamma quote, informational only.
+    pricing_source: Literal["clob", "gamma"] = "gamma"
+    best_ask: float | None = None  # first ask level of the side bought
+    limit_price: float | None = None  # marginal price: the limit that fills every share
+    full_kelly_shares: float | None = None  # log-optimal shares before the multiplier
+    levels_used: int = 0
+    depth_limited: bool = False  # the book holds fewer shares than the target
+    gamma_ask: float | None = None  # the Gamma quote for the same side, for comparison
 
 
 def _floor2(n: float) -> float:
@@ -125,6 +143,111 @@ def kelly_core(
     )
 
 
+def _best(asks: list[BookLevel] | None) -> float | None:
+    prices = [lv.price for lv in asks or [] if 0 < lv.price < 1 and lv.size > 0]
+    return min(prices) if prices else None
+
+
+def kelly_on_books(
+    *,
+    model_prob: float,
+    yes_asks: list[BookLevel] | None,
+    no_asks: list[BookLevel] | None,
+    bankroll: float,
+    multiplier: float,
+    max_position_pct: float,
+    min_edge: float,
+    liquidity_haircut: float = 1.0,
+    min_order_size: float | None = None,
+    multiplier_reasons: list[str] | None = None,
+    prob_range: tuple[float, float] | None = None,
+    gamma_asks: tuple[float | None, float | None] = (None, None),
+) -> KellyResult:
+    """Depth-aware sizing. The side is chosen on the best asks; edge, Kelly and the
+    conservative edge all use the same execution price (the VWAP of the shares
+    sized). No share is bought at a level whose own edge is below `min_edge`."""
+    q = model_prob
+    yes_best, no_best = _best(yes_asks), _best(no_asks)
+    yes_edge = q - yes_best if yes_best is not None else -math.inf
+    no_edge = 1 - q - no_best if no_best is not None else -math.inf
+    side: Side = "yes" if yes_edge >= no_edge else "no"
+    asks = (yes_asks if side == "yes" else no_asks) or []
+    best = yes_best if side == "yes" else no_best
+    win = q if side == "yes" else 1 - q
+    top_edge = yes_edge if side == "yes" else no_edge
+
+    def cons(price: float | None) -> float | None:
+        if prob_range is None or price is None:
+            return None
+        low, high = prob_range
+        return (low if side == "yes" else 1 - high) - price
+
+    base = KellyResult(
+        side=side,
+        entry_price=best,
+        executable_edge=top_edge if math.isfinite(top_edge) else 0.0,
+        fraction=0.0,
+        adjusted_fraction=0.0,
+        shares=0.0,
+        dollars=0.0,
+        bankroll=bankroll,
+        liquidity_adjusted=liquidity_haircut < 1,
+        multiplier=multiplier,
+        multiplier_reasons=list(multiplier_reasons or []),
+        conservative_edge=cons(best),
+        pricing_source="clob",
+        best_ask=best,
+        gamma_ask=gamma_asks[0] if side == "yes" else gamma_asks[1],
+    )
+    if best is None:
+        return replace(base, skipped_reason="No asks on either CLOB book")
+    if top_edge < min_edge:
+        return replace(
+            base,
+            skipped_reason=f"Executable edge {top_edge * 100:.1f}pp at the best ask, below {min_edge * 100:.0f}pp threshold",
+        )
+    if bankroll <= 0:
+        return replace(base, skipped_reason="No available bankroll")
+
+    worst = win - min_edge  # the dearest level still worth buying
+    eligible = [lv for lv in asks if lv.price <= worst + 1e-9]
+    n_full, exhausted = kelly_walk(win, eligible, bankroll)
+    fraction = walk_buy(asks, n_full).gross_cost / bankroll
+    adjusted = fraction * multiplier * liquidity_haircut
+    target = n_full * multiplier * liquidity_haircut
+    depth_limited = exhausted
+    capped = walk_buy(asks, target, max_price=worst, max_cost=max_position_pct * bankroll)
+    shares = _floor2(capped.fillable_shares)
+    est = walk_buy(asks, shares, max_price=worst)
+    sized = replace(
+        base,
+        fraction=fraction,
+        adjusted_fraction=adjusted,
+        full_kelly_shares=round(n_full, 6),
+        depth_limited=depth_limited,
+    )
+    min_size = min_order_size or 0
+    if shares <= 0 or shares < min_size:
+        reason = (
+            f"Size {shares:g} shares below market minimum {min_size:g}"
+            if shares > 0
+            else "Position too small for bankroll size"
+        )
+        return replace(sized, skipped_reason=reason)
+    vwap = est.gross_vwap
+    assert vwap is not None
+    return replace(
+        sized,
+        entry_price=vwap,
+        executable_edge=win - vwap,
+        conservative_edge=cons(vwap),
+        limit_price=est.marginal_price,
+        levels_used=est.levels_used,
+        shares=shares,
+        dollars=round(est.gross_cost, 2),
+    )
+
+
 def kelly_multiplier_for(
     report: ResearchOutput, market_odds_mentions: list[str]
 ) -> tuple[float, list[str]]:
@@ -185,9 +308,16 @@ def liquidity_grade(m: PmMarket) -> Literal["Excellent", "Good", "Poor"]:
 
 
 def kelly_for_market(
-    m: PmMarket, model_prob: float, bankroll: float, **overrides: Any
+    m: PmMarket,
+    model_prob: float,
+    bankroll: float,
+    *,
+    books: dict[str, PmOrderBook] | None = None,
+    **overrides: Any,
 ) -> KellyResult:
-    """Size a position on a live market using bot settings."""
+    """Size a position on a live market using bot settings. With `books` (the YES
+    and NO CLOB books) it sizes on the order books; without, on the Gamma quote,
+    which callers must treat as informational."""
     thin = get_spread(m) > num_setting(
         "risk.liquidity_spread_threshold"
     ) or m.volume_24h < num_setting("risk.liquidity_volume_threshold")
@@ -203,4 +333,13 @@ def kelly_for_market(
         "min_order_size": m.min_order_size,
         **overrides,
     }
+    if books is not None:
+        params.pop("yes_ask")
+        params.pop("no_ask")
+        return kelly_on_books(
+            **params,
+            yes_asks=books["yes"].asks if books.get("yes") else None,
+            no_asks=books["no"].asks if books.get("no") else None,
+            gamma_asks=(m.best_ask, implied_no_ask(m.best_bid)),
+        )
     return kelly_core(**params)

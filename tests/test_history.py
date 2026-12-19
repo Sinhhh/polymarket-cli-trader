@@ -234,13 +234,23 @@ class TestBookSnapshots:
         snap = store.find_snapshot(d["payload"]["snapshot_id"])
         assert snap and "clob down" in snap["books"]["yes"]["error"]
 
-    def test_no_books_for_untradable_markets_or_when_disabled(self, home: Path, prov: Prov) -> None:
+    def test_books_priced_but_not_written_when_levels_is_zero(self, home: Path, prov: Prov) -> None:
         db = create_db(":memory:")
         calls: list[str] = []
-        analyze(db, book_fetcher=lambda a: calls.append(a) or BOOKS[a])  # levels = 0
+        d = analyze(db, book_fetcher=lambda a: calls.append(a) or BOOKS[a])  # levels = 0
+        assert calls == ["yes-asset", "no-asset"]  # sizing needs them
+        assert d.kelly is not None and d.kelly.pricing_source == "clob"
+        payload = all_events(db, store.DECISION)[0]["payload"]
+        assert payload["snapshot_id"] is None and payload["book_status"] == {"yes": "ok", "no": "ok"}
+        assert not (home / "snapshots").exists()
+
+    def test_no_books_for_untradable_markets(self, home: Path, prov: Prov) -> None:
+        db = create_db(":memory:")
+        calls: list[str] = []
         set_bot_setting("history.book_levels", 5)
-        analyze(db, market=make_market(accepting_orders=False), book_fetcher=lambda a: calls.append(a) or BOOKS[a])
+        d = analyze(db, market=make_market(accepting_orders=False), book_fetcher=lambda a: calls.append(a) or BOOKS[a])
         assert calls == []
+        assert d.kelly is not None and d.kelly.shares == 0 and "not accepting orders" in (d.kelly.skipped_reason or "")
         assert all(e["payload"]["snapshot_id"] is None for e in all_events(db, store.DECISION))
 
     def test_sizing_is_unchanged_by_recording(self, home: Path, prov: Prov) -> None:

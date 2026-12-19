@@ -143,7 +143,10 @@ def _offer_analyze_trade(
         or d.edge.low_evidence
     ):
         return
-    entry = f"{k.entry_price:.3f}" if k.entry_price is not None else "?"
+    # The limit is the marginal price (last level sized), not the VWAP: a limit at
+    # the VWAP would leave the deeper levels unfilled.
+    limit = k.limit_price if k.limit_price is not None else k.entry_price
+    entry = f"{limit:.3f}" if limit is not None else "?"
     label = f"{'[PAPER]' if paper else '[LIVE]'} BUY {k.shares:g} {k.side.upper()} at ≤ ${entry} (${k.dollars:.2f})"
     if not confirm(f"\n{label} — place it?"):
         return
@@ -154,7 +157,7 @@ def _offer_analyze_trade(
             side=k.side,
             action="buy",
             shares=k.shares,
-            limit_price=k.entry_price,
+            limit_price=limit,
             paper=paper,
             model_prob=d.report.probability_yes,
             market_prob=market_probability(d.market),

@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import sqlite3
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..cli.parse_args import ArgError, ParsedArgs
 from ..db import now_sec
 from ..history.events import record_decision
 from ..history.snapshots import (
+    BookFetch,
     BookFetcher,
     book_levels,
-    capture_books,
+    book_records,
+    fetch_books,
     market_quote,
     write_market_snapshot,
 )
@@ -77,15 +79,13 @@ def analyze_market(
     )
     if not report:
         raise RuntimeError("No research available for this market")
-    # Order books for both outcome tokens, fetched BEFORE the decision so the
-    # snapshot is information the decision could have used. Sizing still prices
-    # from the Gamma quote, exactly as before; the books are recorded only.
+    # Order books for both outcome tokens, fetched BEFORE the decision: sizing
+    # prices on them, and the snapshot records exactly what sizing saw.
     record = history_enabled()
-    books = (
-        capture_books(market, book_fetcher or fetch_order_book)
-        if record and book_levels() > 0 and is_tradable(market)
-        else {}
+    fetched = (
+        fetch_books(market, book_fetcher or fetch_order_book) if is_tradable(market) else {}
     )
+    books = book_records(fetched) if record else {}
     edge = compute_edge(market, report.probability_yes, report.evidence_grade)
     # Record every evaluation — a cached report re-marked to today's price is a new data point.
     if edge:
@@ -99,14 +99,8 @@ def analyze_market(
         else None
     )
     kelly = (
-        kelly_for_market(
-            market,
-            report.probability_yes,
-            bankroll.available,
-            multiplier=multiplier,
-            multiplier_reasons=reasons,
-            prob_range=prob_range,
-        )
+        _size(market, report.probability_yes, bankroll.available, fetched,
+              multiplier=multiplier, multiplier_reasons=reasons, prob_range=prob_range)
         if edge
         else None
     )
@@ -146,6 +140,40 @@ def analyze_market(
     return data
 
 
+def _size(
+    market: PmMarket,
+    model_prob: float,
+    bankroll: float,
+    fetched: dict[str, BookFetch],
+    **kw: Any,
+) -> KellyResult:
+    """Size on the CLOB books. Without both books, or with a stale one, the Gamma
+    quote is priced for information only and the size is zero: a CLOB-looking
+    recommendation is never built on the Gamma quote."""
+    problems = []
+    if not fetched:
+        problems.append("the market is not accepting orders")
+    max_age = num_setting("risk.max_book_age_seconds")
+    for side in ("yes", "no"):
+        f = fetched.get(side)
+        if f is None:
+            continue
+        if f.book is None:
+            problems.append(f"{side.upper()} book unavailable ({f.error or 'no data'})")
+        elif now_sec() - f.fetched_at > max_age:
+            problems.append(f"{side.upper()} book is {now_sec() - f.fetched_at}s old (max {max_age:g}s)")
+    if problems:
+        info = kelly_for_market(market, model_prob, bankroll, **kw)
+        return replace(
+            info,
+            shares=0.0,
+            dollars=0.0,
+            skipped_reason="No CLOB sizing: " + "; ".join(problems) + ". Gamma-quote figures are informational only.",
+        )
+    books = {side: f.book for side, f in fetched.items() if f.book is not None}
+    return kelly_for_market(market, model_prob, bankroll, books=books, **kw)
+
+
 def _record_decision(
     db: sqlite3.Connection,
     d: AnalyzeData,
@@ -160,7 +188,9 @@ def _record_decision(
     problems: list[str] = []
     quote = market_quote(d.market, observed_by)
     snapshot_id = None
-    if books:
+    # Book summaries always go into the decision (status, fetch time); the
+    # snapshot file with the levels only when history.book_levels > 0.
+    if books and book_levels() > 0:
         snapshot_id, err = write_market_snapshot(
             d.market, context="analyze", books=books, quote=quote
         )
@@ -216,6 +246,29 @@ def _warnings(d: AnalyzeData) -> list[str]:
     ):
         out.append(
             f"Edge does not hold at the unfavourable end of the range (conservative edge {k.conservative_edge * 100:+.1f}pp) — not a robust trade."
+        )
+    out += _pricing_warnings(k)
+    return out
+
+
+def _pricing_warnings(k: KellyResult | None) -> list[str]:
+    if k is None or k.pricing_source != "clob":
+        return []
+    out = []
+    gap = (
+        k.best_ask - k.gamma_ask
+        if k.best_ask is not None and k.gamma_ask is not None
+        else None
+    )
+    if gap is not None and abs(gap) > num_setting("risk.max_quote_gap") + 1e-9:
+        out.append(
+            f"Gamma quote and CLOB book disagree: Gamma {k.side.upper()} ask {fmt_price(k.gamma_ask)}, "
+            f"CLOB best ask {fmt_price(k.best_ask)} ({gap * 100:+.1f}¢). Sized on the CLOB book."
+        )
+    if k.depth_limited:
+        out.append(
+            "The order book holds fewer shares than the Kelly target at prices that still clear "
+            "the minimum edge: the size is capped by depth."
         )
     return out
 
@@ -333,6 +386,13 @@ def render_analyze(d: AnalyzeData) -> str:
             lines.append(
                 f"  {'Blocked by risk gates (size would be)' if gate and not gate.passed else 'Recommended'}: {kelly.shares:g} {kelly.side.upper()} shares at {fmt_price(kelly.entry_price)} = ${kelly.dollars:.2f}  {c.dim(detail)}"
             )
+            if kelly.pricing_source == "clob":
+                lines.append(
+                    c.dim(
+                        f"  CLOB: best ask {fmt_price(kelly.best_ask)} · VWAP {fmt_price(kelly.entry_price)} over "
+                        f"{kelly.levels_used} level(s) · limit {fmt_price(kelly.limit_price)} · gross of fees"
+                    )
+                )
         else:
             lines.append(f"  No trade: {kelly.skipped_reason or 'size is zero'}")
     if gate:

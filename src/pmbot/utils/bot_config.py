@@ -31,6 +31,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.liquidity_spread_threshold": 0.03,
     "risk.liquidity_volume_threshold": 5000,
     "risk.liquidity_haircut": 0.5,
+    "risk.max_book_age_seconds": 30,  # an order book older than this is not used to size
+    "risk.max_quote_gap": 0.02,  # warn when the Gamma quote and the CLOB best ask differ by more
     "mandate.kill_switch": False,
     "mandate.max_shares_per_order": 500,
     "mandate.max_notional_per_order": 100,  # dollars at risk per order
@@ -63,6 +65,7 @@ FRACTION_SETTINGS = frozenset(
         "research.max_method_spread",
         "review.min_hold_edge",
         "review.exit_edge_buffer",
+        "risk.max_quote_gap",
     }
 )
 
