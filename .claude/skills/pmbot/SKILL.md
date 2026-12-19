@@ -36,7 +36,7 @@ Never read, print or paste `.env` values, private keys, API keys or credential f
 
 ## Two facts that change how you run commands
 
-1. **Live is the default.** When `PM_BOT_PAPER` is not `true` and `--paper` is not passed, `buy`/`sell` go to the real exchange. Always pass `--paper` explicitly unless the user has confirmed a live order.
+1. **Live is the default when a valid private key is configured.** When `PM_BOT_PAPER` is not `true`, `--paper` is not passed and the key is usable, `buy`/`sell` go to the real exchange. Without a usable key everything defaults to paper. Always pass `--paper` explicitly unless the user has confirmed a live order.
 2. **You run non-interactively.** Called from a shell tool, pmbot refuses `buy`/`sell` without `--yes`, and `analyze` never offers its own trade prompt. `--yes` skips pmbot's only confirmation, so **you** are the confirmation gate: apply [references/safety-checklist.md](references/safety-checklist.md) before adding `--yes` to any order.
 
 `cancel` has no confirmation prompt at all and always acts on live orders.

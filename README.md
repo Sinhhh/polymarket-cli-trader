@@ -203,7 +203,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 |------|-------------|
 | `--json` | JSON output for scripts and agents |
 | `--refresh` | Force a fresh research run (analyze) |
-| `--paper` / `--live` | Use the paper ledger / force live (default follows `PM_BOT_PAPER`) |
+| `--paper` / `--live` | Use the paper ledger / force live (default: paper when `PM_BOT_PAPER` is set or there is no usable private key, live otherwise) |
 | `--yes`, `-y` | Skip confirmation prompts (required for orders in `--json` mode) |
 | `--verbose` | Verbose output (market description, performance in portfolio) |
 | `--dry-run` | Cached research only — no new research runs (scan, watch --scan) |
@@ -420,7 +420,7 @@ Shadow positions still cover only markets someone analyzed. Their sizes follow t
 
 ### Paper Mode
 
-Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a configured private key the bot sizes against a hypothetical `paper.bankroll`.
+Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) every command defaults to paper, as if `PM_BOT_PAPER=true`, and sizes against a hypothetical `paper.bankroll`; only an explicit `--live` asks for live, and that is refused.
 
 ## Scripting & Parallel Use
 
@@ -529,7 +529,7 @@ chmod 600 ~/.polymarket-bot/.env
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
 | `TAVILY_API_KEY` | Tavily web search for non-Claude research and the agent |
 
-> **Note:** With a valid private key and `PM_BOT_PAPER` unset, orders are **live** (each still asks for confirmation unless `--yes`).
+> **Note:** With a valid private key and `PM_BOT_PAPER` unset, orders are **live**. Without a usable key they default to paper (each still asks for confirmation unless `--yes`).
 
 ### Research Budget
 

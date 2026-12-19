@@ -172,7 +172,9 @@ around silently:
   placeholder key disables live trading), `POLYMARKET_WALLET` (proxy/safe
   funder address; empty = Deposit Wallet), optional `POLYMARKET_API_KEY`,
   `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`.
-- Mode: `PM_BOT_PAPER=true` routes orders to the paper ledger; `PM_BOT_HOME`
+- Mode: `PM_BOT_PAPER=true` routes orders to the paper ledger, and so does
+  having no usable private key (`utils/env.default_paper_mode()`; only an
+  explicit `--live` overrides it); `PM_BOT_HOME`
   moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
 - LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
   `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`,

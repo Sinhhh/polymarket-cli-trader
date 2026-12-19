@@ -66,7 +66,7 @@ For development:
 | `PM_BOT_HOME` | No | Data directory (default `~/.polymarket-bot`) |
 | `TAVILY_API_KEY` | No | Web search for non-Claude research and the agent |
 
-*With a valid `POLYMARKET_PRIVATE_KEY` and `PM_BOT_PAPER` unset, orders are **live**. A placeholder or malformed key disables live trading and prints a warning.*
+*With a valid `POLYMARKET_PRIVATE_KEY` and `PM_BOT_PAPER` unset, orders are **live**. With no key, a placeholder or a malformed key, live trading is disabled (with a warning) and every command, including the trade `analyze` offers, defaults to paper.*
 
 ---
 

@@ -261,6 +261,30 @@ class TestPrivateKeyValidation:
         monkeypatch.delenv("POLYMARKET_PRIVATE_KEY")
         assert not has_trading_keys() and private_key_problem() is None
 
+    def test_no_usable_key_defaults_to_paper(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without a wallet the bot is research + paper only: commands, the
+        analyze trade offer and the agent must not default to LIVE."""
+        from pmbot.cli.dispatch import paper_for
+        from pmbot.utils.env import default_paper_mode
+
+        monkeypatch.delenv("PM_BOT_PAPER", raising=False)
+        for key in ("0xyour-private-key", None):
+            if key is None:
+                monkeypatch.delenv("POLYMARKET_PRIVATE_KEY", raising=False)
+            else:
+                monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", key)
+            assert default_paper_mode()
+            assert paper_for(parse_args(["analyze", "some-market"])) is True
+            # An explicit --live is still honoured (and then refused by the key check).
+            assert paper_for(parse_args(["buy", "m", "1", "--live"])) is False
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
+        assert not default_paper_mode()
+        assert paper_for(parse_args(["analyze", "some-market"])) is False
+        monkeypatch.setenv("PM_BOT_PAPER", "true")
+        assert paper_for(parse_args(["analyze", "some-market"])) is True
+
     def test_invalid_key_gives_hypothetical_bankroll(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

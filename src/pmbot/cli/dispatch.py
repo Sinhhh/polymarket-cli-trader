@@ -38,7 +38,7 @@ from ..commands.watch import handle_watch
 from ..db import get_db
 from ..polymarket.normalize import market_probability
 from ..trading.orders import OrderRequest, execute_order
-from ..utils.env import is_paper_mode
+from ..utils.env import default_paper_mode
 from ..utils.fmt import c
 from .help import build_help
 from .json_out import error_code, to_json, wrap_error, wrap_success
@@ -54,7 +54,7 @@ class RunContext:
 
 
 def paper_for(a: ParsedArgs) -> bool:
-    return a.paper if a.paper is not None else is_paper_mode()
+    return a.paper if a.paper is not None else default_paper_mode()
 
 
 def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
