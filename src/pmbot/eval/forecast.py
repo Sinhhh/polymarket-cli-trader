@@ -495,6 +495,13 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         warnings.append(
             f"Only {len(first)} resolved market(s): too few to judge skill (need {MIN_SAMPLE}+). Treat every number below as anecdotal."
         )
+    first_metrics = score_cohort("first", first)
+    ci = first_metrics.skill_ci
+    if ci is not None and ci[0] <= 0 <= ci[1]:
+        warnings.append(
+            f"Skill vs the market is not distinguishable from zero (95% CI {ci[0] * 100:+.0f}% to "
+            f"{ci[1] * 100:+.0f}%): no evidence yet that the model beats the market."
+        )
     if any(b.low_n for b in cal):
         warnings.append(f"Calibration buckets with fewer than {MIN_BUCKET} forecasts are noise.")
     if overview.excluded_post_scheduled_end:
@@ -516,7 +523,7 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         )
     return ForecastEvaluation(
         overview=overview,
-        metrics=[score_cohort(name, rs) for name, rs in groups.items()],
+        metrics=[first_metrics if name == "first" else score_cohort(name, rs) for name, rs in groups.items()],
         calibration_cohort="first",
         calibration=cal,
         breakdowns=breakdowns(first),

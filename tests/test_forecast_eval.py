@@ -288,6 +288,16 @@ class TestDataset:
         assert "not a coverage rate" in rg.note
 
 
+def test_warns_when_skill_is_indistinguishable_from_zero() -> None:
+    db = create_db(":memory:")
+    for i, yes in enumerate([True, False, True]):
+        add_report(db, f"m{i}", 0.6, created=NOW - 5 * DAY, market_prob_at=0.6)
+        resolve(db, f"m{i}", yes, closed=NOW - DAY)
+    ev = evaluate_forecasts(db, days=30)
+    assert ev.metrics[0].skill == 0
+    assert any("not distinguishable from zero" in w for w in ev.warnings)
+
+
 class TestCommand:
     def seed(self) -> Any:
         db = create_db(":memory:")
