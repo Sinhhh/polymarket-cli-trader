@@ -37,7 +37,14 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/trading/` — `orders.py` (`execute_order`, the single order
   chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
   used by `review`).
-- Also: `src/pmbot/eval/` (settlement, Brier, backtest, calibration),
+- `src/pmbot/history/` — point-in-time data for backtesting: `store.py`
+  (events in `audit_log`, order-book snapshots in
+  `PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl`), `events.py` (forecast, decision,
+  scan-signal and resolution payloads), `snapshots.py`, `review.py` (shadow
+  review), `versions.py` (strategy version, prompt/schema hashes, settings).
+  Payloads are built from explicit fields only; never dump config or env.
+- Also: `src/pmbot/eval/` (settlement, Brier and log loss, signals backtest,
+  `forecast.py` for `backtest --mode forecast`, calibration),
   `src/pmbot/llm/providers.py` (model prefix → provider), `src/pmbot/setup/wizard.py`,
   `src/pmbot/utils/` (paths, env, settings, formatting).
 - User data lives under `~/.polymarket-bot/` (override with `PM_BOT_HOME`; see
@@ -118,6 +125,26 @@ around silently:
 5. Live partial fills: `orders.py` updates the ledger only when the order
    reports `matched`. Do not rely on live `review` exit suggestions until this
    is fixed.
+6. Kelly sizing prices from the Gamma quote, which can lag the CLOB book (a
+   recorded snapshot showed 34¢/35¢ on Gamma vs 43¢/44¢ on the CLOB in the same
+   second). `DECISION` events record both, so the gap can be measured.
+7. `analyze` runs research on markets past their scheduled end, where web
+   search may already show the result. `backtest --mode forecast` never scores
+   such forecasts; `analyze` itself does not block them.
+
+## Historical Data Invariants
+
+- Recording never changes a decision: the order books `analyze` fetches are
+  recorded only; sizing uses the same inputs as before.
+- A forecast is a `research_reports` row. Cache hits write no `RESEARCH` event,
+  and evaluation never counts edge rows that reuse a report as new forecasts.
+- Point-in-time: events carry `decision_at`, `data_at` (local fetch times) and
+  `pit_ok`. Evaluation uses only data at or before the forecast/decision time:
+  the market baseline is `research_reports.market_prob_at`, and forecasts made
+  after the close or the scheduled end are not scored.
+- `RESOLUTION` events are written only for outcomes the exchange marks
+  resolved, once per market, keeping the close time apart from `observed_at`.
+- History code never imports or calls `execute_order()`.
 
 ## Environment Variables
 

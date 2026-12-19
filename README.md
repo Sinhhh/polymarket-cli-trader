@@ -44,6 +44,7 @@ Research and paper trading need no wallet:
 ### Where things live
 
 - **Config, research cache, SQLite DB, REPL history:** `~/.polymarket-bot/` (override with `PM_BOT_HOME`)
+- **Order-book snapshots for backtesting:** `~/.polymarket-bot/snapshots/YYYY-MM-DD.jsonl` (one file per UTC day, mode 0600)
 - **API keys (`.env`):** `~/.polymarket-bot/.env` — written by the setup wizard with mode 0600. A `.env` in the current directory takes precedence (handy for dev).
 - **First run** with no `.env` triggers the setup wizard automatically.
 
@@ -171,11 +172,11 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 | `cancel <order_id>` | Cancel a resting order |
 | `orders` | Open (resting) orders on the exchange |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
-| `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell` |
+| `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests |
 | `trades` | Local trade ledger |
-| `settle` | Sync resolutions: settle local/paper positions and label edge history with outcomes |
+| `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
-| `backtest` | Score this bot's own recorded edges: resolved vs. outcome, unresolved marked to market |
+| `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss) enforced at order placement, plus an instant halt |
 | `config [key] [value]` | List, read or change runtime settings |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -191,6 +192,8 @@ pmbot settle                             # settle resolved positions, label edge
 pmbot calibration --paper                # Brier/skill per category from settled paper positions
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
+pmbot backtest --mode forecast --days 180  # forecast quality of every research report
+pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 ```
 
 ### Flags
@@ -208,7 +211,9 @@ pmbot backtest --export results.csv      # per-market detail
 | `--min-edge <pp>` | Minimum edge in percentage points (scan, edges, backtest) |
 | `--min-liquidity <usd>` | Liquidity floor (search without a query, scan) |
 | `--min-price <c>` / `--max-price <c>` | Price band in cents (backtest, default 5–95) |
-| `--days <n>` | Lookback period in days (backtest, default 15) |
+| `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`) |
+| `--mode signals\|forecast` | What `backtest` scores: recorded edges (default) or research reports as forecasts |
+| `--record` | Record one shadow observation per position (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10) or minutes between scans (watch --scan) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest) |
@@ -217,7 +222,7 @@ pmbot backtest --export results.csv      # per-market detail
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
 | `--slippage <c>` | Slippage cap for marketable orders (buy, sell; default 2¢) |
 | `--model <id>` | LLM for research and chat, e.g. `claude-opus-5-5`, `gpt-…`, `ollama:llama3` |
-| `--export <path>` | Export per-market CSV (backtest) |
+| `--export <path>` | Export CSV (backtest: per market; with `--mode forecast`: per forecast) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the help overview |
 
 ### Discovery & Research
@@ -270,37 +275,95 @@ The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `an
 - The circuit breaker reads the latest stored risk snapshot, which can be old.
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
+- Sizing prices from the Gamma quote (`best_bid`/`best_ask`), which can lag the CLOB order book. In one recorded snapshot the Gamma quote was 34¢/35¢ while the CLOB book was 43¢/44¢ in the same second; Kelly saw a 20pp edge, the paper fill came at 44¢. The order books now recorded with each `analyze` make this gap measurable.
+- Research can run on a market past its scheduled end (an in-play match, say), when web search may already show the result. `analyze` does not block it; `backtest --mode forecast` refuses to score such forecasts.
 
 ### Backtesting
 
-Does the model find real edge? Look back N days at the edges this bot recorded (`analyze`, `scan`, `watch --scan`), and compare what the model said then to what happened.
+`pmbot backtest` scores pmbot's own records. Two modes:
 
-- **Resolved** — scored against Polymarket resolution (YES = 100%, NO = 0%)
-- **Unresolved** — mark-to-market vs the current market probability
+| Mode | Unit | Answers |
+|---|---|---|
+| `signals` (default) | the first edge recorded per market in the window | Did the edges `analyze`/`scan` found pay off? |
+| `forecast` | each research report (one report = one forecast) | Are pmbot's probabilities any good, and better than the market's? |
 
-**Methodology:**
-- The **first** edge recorded per market inside the window is used — what we knew then.
+**Signals** (15-day default lookback):
+- Resolved markets are scored against Polymarket resolution (YES = 100%, NO = 0%).
 - `--min-edge` filters on |edge| in percentage points (default 0.5pp); `--min-price`/`--max-price` keep tradeable prices only (default 5–95¢).
-- Brier scores for model and market, skill score, hit rate with a Wilson 95% CI, and flat-bet P&L per share.
+- Brier scores for model and market, skill score, hit rate with a Wilson 95% CI.
+- **Flat-bet P&L** buys one share per resolved signal at the price seen then. Open signals marked to today's price are shown on their own line as an estimate; they are never added to realized P&L.
+- Edge rows recorded at or after a market's recorded close are left out.
+
+**Forecast** (180-day default lookback) — what each metric means:
+- **Brier score:** mean squared error of the YES probability; 0 is perfect, 0.25 is a coin flip.
+- **Log loss:** punishes confident misses much harder than Brier. Probabilities are clipped to [1e-6, 1 − 1e-6] inside the metric only.
+- **Skill:** `1 − Brier(model) / Brier(market)` on the same forecasts. The market baseline is the price recorded when the report was made, never a later price. Forecasts without one are counted and left out of this comparison.
+- **Cohorts:** `first` and `latest` take one forecast per market (so a market researched ten times does not count ten times); `all` takes every distinct report. The 95% intervals come from a market-clustered bootstrap with a fixed seed.
+- **Calibration:** forecasts bucketed by probability, with unique-market counts, observed YES rate, absolute error and a Wilson interval. Buckets under 10 forecasts are marked `low n`.
+- **Breakdowns:** by category, evidence grade, research confidence, provider, model and horizon (time to scheduled end).
+- **Ranges:** aggregate only. Forecasts are grouped by range width, and the observed YES rate is compared with the average range. This is a diagnostic, not a coverage rate, because the range is not a calibrated interval.
+- **Not scored:** forecasts made after the market closed, or after its scheduled end (the research may have seen the result). Both are counted.
 
 ```bash
-pmbot backtest                              # 15-day lookback (default)
-pmbot backtest --days 30                    # 30-day lookback
-pmbot backtest --min-edge 10                # 10pp threshold
+pmbot backtest                              # signals, 15-day lookback
+pmbot backtest --days 30 --min-edge 10      # signals with a 10pp threshold
 pmbot backtest --category Crypto            # filter by category
-pmbot backtest --min-price 5 --max-price 95 # tradeable prices only
 pmbot backtest --export results.csv         # per-market detail
+pmbot backtest --mode forecast              # forecasts, 180-day lookback
+pmbot backtest --mode forecast --json       # the full evaluation as JSON
+pmbot backtest --mode forecast --export forecasts.csv   # one row per forecast
 ```
 
+Example `--mode forecast` output (**synthetic data**, only to show the layout):
+
 ```text
-Backtest — 15-day lookback over this bot's own edge history
-  Markets        0 (0 resolved, 0 unresolved)
-  Brier (model)  --
-  Brier (market) --
-  Skill score    --
-  Hit rate       --
-  Flat-bet P&L   +$0.00 per-share sum (ROI --)
+Forecast evaluation — 180-day lookback (each research report is one forecast)
+  Forecasts      56 over 49 market(s) · 48 scored · 7 unresolved
+  Not scored     0 made after the close · 1 made after the scheduled end
+  ⚠ Skill vs the market is not distinguishable from zero (95% CI -6% to +30%): no evidence yet that the model beats the market.
+  ⚠ Calibration buckets with fewer than 10 forecasts are noise.
+
+Scores (lower Brier / log loss is better; skill > 0 beats the market)
+┌────────┬────┬──────┬───────┬─────────────┬──────────┬────────┬───────────┬───────┬────────────┬────────┐
+│ Cohort │  n │ Mkts │ Brier │     95% CI* │ Log loss │ Paired │ Brier mkt │ Skill │    95% CI* │ LL mkt │
+├────────┼────┼──────┼───────┼─────────────┼──────────┼────────┼───────────┼───────┼────────────┼────────┤
+│ first  │ 42 │   42 │ 0.150 │ 0.108–0.197 │    0.463 │     42 │     0.176 │ 14.9% │ -0.06–0.30 │  0.534 │
+│ latest │ 42 │   42 │ 0.150 │ 0.108–0.197 │    0.463 │     42 │     0.176 │ 14.9% │ -0.06–0.30 │  0.534 │
+│ all    │ 48 │   42 │ 0.147 │ 0.103–0.194 │    0.453 │     48 │     0.177 │ 16.7% │ -0.08–0.35 │  0.536 │
+└────────┴────┴──────┴───────┴─────────────┴──────────┴────────┴───────────┴───────┴────────────┴────────┘
+  …calibration table, breakdowns and range diagnostics follow
 ```
+
+**Forecast skill is not trading performance.** The forecast mode ignores spreads, fees, sizing, fills and exits. A good score does not prove the strategy makes money, and small samples prove nothing either way. Keep three P&L figures apart:
+- **realized:** settled or sold, in the ledger;
+- **unrealized (mark-to-market):** open positions at today's price;
+- **estimated liquidation (`review`):** what the bids would pay now, gross of fees, with no fill guaranteed.
+
+### Historical Data
+
+Order books cannot be reconstructed afterwards, so pmbot records point-in-time data as it runs (`history.enabled`, on by default):
+
+| Event (`audit_log` type) | Written when | Holds |
+|---|---|---|
+| `RESEARCH` | a new research report is made (never for a cache hit) | report id, probability, range, method estimates, confidence, grade, category, horizon, market price at the time, normalization notes, prompt/schema hashes |
+| `DECISION` | `analyze` (CLI or agent) | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
+| `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
+| `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
+| `REVIEW_OBSERVATION` | `review --record` | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
+
+- **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing still prices from the Gamma quote, as before.
+- **Time stamps:** every event carries `decision_at` and `data_at` (newest local fetch it used) and `pit_ok = data_at ≤ decision_at`. The exchange's own book time is kept separately (`exchange_ts`), since it can run ahead of the local clock.
+- **Storage:** nothing is written outside `PM_BOT_HOME` and no credential is recorded. Files are never deleted automatically: each day is one file, so archive or delete old days by hand. Recording failures show as warnings and never stop a command.
+
+Shadow review, by hand or on a schedule (pmbot has no scheduler of its own):
+
+```bash
+pmbot review --paper --record
+# crontab -e — every 30 minutes, paper account
+*/30 * * * * cd /path/to/repo && .venv/bin/pmbot review --paper --record --json >> ~/.polymarket-bot/review-cron.log 2>&1
+```
+
+Each run records one observation per position, linked to the previous one; `unchanged_since_prev` marks a repeat where nothing moved. These observations, together with the `RESOLUTION` events, are the inputs a later exit-policy backtest needs (exit on signal vs. hold to resolution).
 
 ### Paper Mode
 
@@ -448,6 +511,8 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.daily_limit` | `50` | Research runs per UTC day |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
+| `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
+| `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |
 | `research.max_range_width` | `0.2` | A plausible range wider than this sizes at the uncertain Kelly multiplier |
 | `research.max_method_spread` | `0.25` | Method estimates further apart than this → "methods disagree" |
 | `risk.kelly_multiplier_uncertain` | `0.25` | Kelly fraction for uncertain estimates (never above `risk.kelly_multiplier`) |
@@ -496,7 +561,7 @@ Default model is `claude-opus-5-5`. Switch with `--model`, `DEFAULT_MODEL`, or `
 .venv/bin/mypy src                 # Type checking
 ```
 
-Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `eval` (settlement, Brier, backtest, calibration), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
+Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `eval` (settlement, Brier, log loss, backtest, forecast evaluation, calibration), `history` (point-in-time events and order-book snapshots), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
 
 ## Telemetry
 

@@ -48,7 +48,7 @@ pmbot mandate
 pmbot review [--paper|--live]                        # hold / exit per open position, cached reports only
 ```
 
-`pmbot review --refresh` 💲 researches the positions whose reports are missing or stale (fresh ones stay cached).
+`pmbot review --refresh` 💲 researches the positions whose reports are missing or stale (fresh ones stay cached). `pmbot review --record` 🟡 also records one shadow observation per position (no orders).
 
 ## Learning Loop 🟡
 
@@ -56,7 +56,10 @@ pmbot review [--paper|--live]                        # hold / exit per open posi
 pmbot settle
 pmbot calibration [--paper]
 pmbot backtest [--days 15] [--min-edge 0.5] [--min-price 5] [--max-price 95] [--category X] [--export results.csv]
+pmbot backtest --mode forecast [--days 180] [--export forecasts.csv]   # research reports as forecasts
 ```
+
+`backtest --mode forecast` measures forecast quality (Brier, log loss, skill vs. the market price at forecast time, calibration). It is not trading P&L. Below about 30 resolved markets its numbers are anecdotal, and the report says so.
 
 ## Trading
 
@@ -79,7 +82,7 @@ pmbot config <key>                                   # read one
 pmbot config <key> <value>                           # change one — only on explicit request
 ```
 
-Key settings: `risk.kelly_multiplier` (0.5), `risk.kelly_multiplier_uncertain` (0.25), `research.max_range_width` (0.2), `research.max_method_spread` (0.25), `review.min_hold_edge` (0.02), `review.exit_edge_buffer` (0.01), `review.ending_soon_hours` (24), `risk.min_edge_threshold` (0.05), `risk.max_edge` (0.3), `risk.max_spread` (0.05), `risk.max_positions` (10), `risk.max_per_category` (3), `mandate.max_shares_per_order` (500), `mandate.max_notional_per_order` (100), `mandate.max_daily_loss` (50), `research.daily_limit` (50), `research.max_price_move` (0.05), `paper.bankroll` (1000).
+Key settings: `risk.kelly_multiplier` (0.5), `risk.kelly_multiplier_uncertain` (0.25), `research.max_range_width` (0.2), `research.max_method_spread` (0.25), `review.min_hold_edge` (0.02), `review.exit_edge_buffer` (0.01), `review.ending_soon_hours` (24), `history.enabled` (true), `history.book_levels` (5), `risk.min_edge_threshold` (0.05), `risk.max_edge` (0.3), `risk.max_spread` (0.05), `risk.max_positions` (10), `risk.max_per_category` (3), `mandate.max_shares_per_order` (500), `mandate.max_notional_per_order` (100), `mandate.max_daily_loss` (50), `research.daily_limit` (50), `research.max_price_move` (0.05), `paper.bankroll` (1000).
 
 ## Useful jq Extracts (needs `jq` installed)
 
@@ -90,4 +93,5 @@ pmbot analyze <ref> --paper --json | jq '.data.risk_gate.checks[] | select(.pass
 pmbot analyze <ref> --paper --json | jq '.data | {warnings, market_odds_mentions, refresh: .report.refresh_reason, stale: .report.stale_reason}'
 pmbot analyze <ref> --paper --json | jq '.data | {range: [.report.probability_low, .report.probability_high], methods: .report.method_estimates, multiplier: .kelly.multiplier, why: .kelly.multiplier_reasons}'
 pmbot review --paper --json | jq -r '.data.rows[] | [.slug, .side, .action, .hold_edge, .suggested_command] | @tsv'
+pmbot backtest --mode forecast --json | jq '.data | {overview, first: (.metrics[] | select(.cohort == "first") | {n, brier_model, log_loss_model, skill, skill_ci}), warnings}'
 ```

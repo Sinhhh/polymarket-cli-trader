@@ -113,7 +113,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
-| `backtest` | Score the bot's own recorded edges | `/backtest --days 30` |
+| `backtest` | Score the bot's own recorded edges, or (`--mode forecast`) its research reports as forecasts | `/backtest --mode forecast` |
 | `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
 | `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
 | `init` / `setup` | Setup wizard | `/setup` |
@@ -214,6 +214,7 @@ pmbot watch <ref> --json                 # NDJSON, one object per tick
 pmbot review --paper          # free: cached reports only
 pmbot review --paper --refresh   # research the positions whose report is missing or stale
 pmbot review --live --json
+pmbot review --paper --record    # also record a shadow observation per position
 ```
 
 For each open position in pmbot's local ledger, `review` compares the model's probability for the side you hold with what the bids would pay now: the order-book VWAP for as many shares as the bids can absorb (`fills 30/100` when they cannot take it all). Holding is worth the model probability per share at resolution; selling is worth the VWAP. The first matching action wins:
@@ -232,15 +233,31 @@ For each open position in pmbot's local ledger, `review` compares the model's pr
 
 `review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and live partial fills, are not in the ledger — check `pmbot portfolio` before acting on a live suggestion.
 
+`--record` turns a review into a **shadow review**. It records one observation per position: the report, probability and range for the side held, hold edge, action, how many shares the bids absorb, the 2¢ slippage assumption and any data problems. It also writes the book it used to the day's snapshot file. It still never trades, and without `--record` nothing is written. Repeated runs are kept and linked; a run where nothing moved is marked `unchanged_since_prev`. Run it by hand, or from cron (see README, "Historical Data"): it is the raw material for comparing exit rules with holding to resolution later.
+
 ### Learning loop
 
 ```bash
-pmbot settle                  # settle resolved positions and label edge history
+pmbot settle                  # settle resolved positions, label edge history, record verified outcomes
 pmbot calibration --paper     # Brier (model vs market), skill, reliability buckets
 pmbot backtest --days 30 --min-edge 5 --export results.csv
+pmbot backtest --mode forecast            # forecast quality over 180 days
+pmbot backtest --mode forecast --export forecasts.csv
 ```
 
-The backtest uses the **first** edge recorded per market in the window (what the bot knew then): resolved markets score against the outcome, unresolved ones mark to the current price.
+- **`backtest` (signals):** uses the **first** edge recorded per market in the window, i.e. what the bot knew then. Resolved markets score against the outcome. Flat-bet P&L counts resolved signals only; open ones marked to today's price are shown separately, as an estimate.
+- **`backtest --mode forecast`:** treats each research report as one forecast, so reuse by `analyze`/`scan` does not count twice. It reports:
+  - Brier and log loss;
+  - the model against the market price at the time of the report;
+  - a calibration table and breakdowns (category, evidence grade, confidence, provider, model, horizon);
+  - range diagnostics (aggregate, not a coverage rate).
+
+  It refuses to score forecasts made after the market closed or after its scheduled end, since research then may have seen the result, and it warns when the sample is too small to mean anything.
+- **Not trading performance:** none of these figures include spreads, fees, sizing, fills or exits. A good score is not proof of profit.
+
+Data for later backtests is collected as you go (`config history.enabled false` turns it off):
+- research, `analyze` decisions, scan signals and verified resolutions go to the local database;
+- order books from `analyze` and `review --record` go to `~/.polymarket-bot/snapshots/` (one JSONL file per UTC day; delete old days by hand).
 
 ---
 
@@ -388,4 +405,5 @@ Polymarket identifies markets by slug rather than by ticker. Anywhere a command 
 - **Live games move fast**: the model cannot see in-play scores, so research on a match already in progress is unreliable
 - **Be specific**: "BTC markets ending this week" works better than "crypto"; copy slugs from the tables (they are never truncated)
 - **Trade safely**: every order requires explicit confirmation, and the mandate caps (500 shares, $100 per order, $50 daily loss by default) apply to manual and agent orders alike
+- **Let data accumulate**: run `pmbot settle` now and then so outcomes get recorded; `backtest --mode forecast` means little before about 30 resolved markets
 - **Save research budget**: `scan --dry-run`, `edges` and `alerts` reuse stored results for free
