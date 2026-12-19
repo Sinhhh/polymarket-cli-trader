@@ -172,6 +172,7 @@ class KellyBacktest:
     start_bankroll: float
     decisions: int  # replayed
     resolved_markets: int
+    markets: int  # distinct markets among the replayed decisions
     excluded: dict[str, int]
     results: list[PolicyResult]
     warnings: list[str] = field(default_factory=list)
@@ -463,6 +464,7 @@ def run_kelly_backtest(
         start_bankroll=bankroll,
         decisions=len(decisions),
         resolved_markets=resolved_markets,
+        markets=len({d.market_id for d in decisions}),
         excluded=excluded,
         results=results,
     )

@@ -286,6 +286,7 @@ class TestCommand:
         res = handle_backtest(parse_args(["backtest", "--mode", "kelly", "--export", str(out)]), db)
         assert "Kelly backtest — last 180 days" in res.human and "range-low" in res.human
         assert "gross of fees" in res.human and "Could not refresh resolutions" in res.human
+        assert "1 decision(s) replayed on 1 market(s) (1 resolved)" in res.human
         rows = list(csv.DictReader(out.open()))
         assert len(rows) == 6 and {r["policy"] for r in rows} == {p.name for p in POLICIES}
         assert all(r["outcome"] == "YES" for r in rows)

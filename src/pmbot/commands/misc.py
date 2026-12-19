@@ -582,7 +582,7 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
     lines = [
         c.bold(f"Kelly backtest — last {days} days, ${bt.start_bankroll:,.2f} per policy"),
         c.dim(
-            f"{bt.decisions} decision(s) replayed on {bt.resolved_markets} resolved market(s); "
+            f"{bt.decisions} decision(s) replayed on {bt.markets} market(s) ({bt.resolved_markets} resolved); "
             "held to resolution, gross of fees, on the recorded books."
         ),
     ]
