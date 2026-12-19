@@ -160,14 +160,27 @@ class TestMarketOddsMentions:
     @pytest.mark.parametrize(
         "over",
         [
-            {"sources": [{"title": "Polymarket Documentation", "url": "https://docs.polymarket.com/x"}]},
-            {"sources": [{"title": "Odds tracker", "url": "https://www.oddschecker.com/x"}]},
+            {
+                "sources": [
+                    {
+                        "title": "Polymarket Documentation",
+                        "url": "https://docs.polymarket.com/x",
+                    }
+                ]
+            },
+            {
+                "sources": [
+                    {"title": "Odds tracker", "url": "https://www.oddschecker.com/x"}
+                ]
+            },
             {"summary": "The question resolves under Polymarket rules."},
             {"summary": "The Kalshi CEO said the exchange will list more markets."},
             {"base_rate": "Prediction markets have grown fast since 2024."},
         ],
     )
-    def test_platform_mention_without_price_is_not_anchoring(self, over: dict[str, Any]) -> None:
+    def test_platform_mention_without_price_is_not_anchoring(
+        self, over: dict[str, Any]
+    ) -> None:
         assert market_odds_mentions(make_output(**over)) == []
 
     @pytest.mark.parametrize(
@@ -183,7 +196,9 @@ class TestMarketOddsMentions:
         assert label in market_odds_mentions(make_output(summary=text))
 
     def test_price_in_another_sentence_does_not_count(self) -> None:
-        r = make_output(summary="Kalshi lists this question. Turnout was 64% last time.")
+        r = make_output(
+            summary="Kalshi lists this question. Turnout was 64% last time."
+        )
         assert market_odds_mentions(r) == []
 
     def test_warning_names_the_sources(self) -> None:

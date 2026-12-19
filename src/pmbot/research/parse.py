@@ -16,11 +16,15 @@ def _prob(v: Any, field: str) -> float | None:
     if v is None:
         return None
     if isinstance(v, bool) or not isinstance(v, int | float):
-        raise ValueError(f"Research output failed validation: {field} is not a number ({v!r})")
+        raise ValueError(
+            f"Research output failed validation: {field} is not a number ({v!r})"
+        )
     if 1 < v <= 100:
         return v / 100
     if v < 0 or v > 100:
-        raise ValueError(f"Research output failed validation: {field} out of range ({v!r})")
+        raise ValueError(
+            f"Research output failed validation: {field} out of range ({v!r})"
+        )
     return float(v)
 
 
@@ -41,7 +45,12 @@ def normalize_research_raw(raw: dict[str, Any]) -> dict[str, Any]:
         fixed = []
         for m in out["method_estimates"]:
             if isinstance(m, dict) and "probability" in m:
-                m = {**m, "probability": _prob(m["probability"], "method_estimates.probability")}
+                m = {
+                    **m,
+                    "probability": _prob(
+                        m["probability"], "method_estimates.probability"
+                    ),
+                }
             fixed.append(m)
         out["method_estimates"] = fixed
 
@@ -57,7 +66,9 @@ def normalize_research_raw(raw: dict[str, Any]) -> dict[str, Any]:
         p_now = out.get("probability_yes")
         if isinstance(p_now, float) and not (low <= p_now <= high):
             low, high = min(low, p_now), max(high, p_now)
-            notes.append("Probability range did not contain the estimate — widened to include it")
+            notes.append(
+                "Probability range did not contain the estimate — widened to include it"
+            )
     out["probability_low"], out["probability_high"] = low, high
     out["normalization_notes"] = notes
     return out

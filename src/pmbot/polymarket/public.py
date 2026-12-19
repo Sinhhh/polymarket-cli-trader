@@ -266,7 +266,9 @@ def list_events(
 class MarketFetch:
     markets: dict[str, PmMarket] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)  # asked for, not returned
-    error: str | None = None  # an API failure: `missing` then says nothing about the markets
+    error: str | None = (
+        None  # an API failure: `missing` then says nothing about the markets
+    )
 
 
 def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:

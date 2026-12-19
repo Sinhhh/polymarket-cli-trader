@@ -152,7 +152,10 @@ def _structure_warnings(r: ResearchReport) -> list[str]:
         out.append(
             f"Insufficient method estimates (missing {', '.join(ms.missing)}) — cannot tell whether the methods agree."
         )
-    elif ms.spread is not None and ms.spread > num_setting("research.max_method_spread") + 1e-9:
+    elif (
+        ms.spread is not None
+        and ms.spread > num_setting("research.max_method_spread") + 1e-9
+    ):
         out.append(
             f"Methods disagree ({ms.spread * 100:.0f}pp apart) — the estimate is fragile."
         )

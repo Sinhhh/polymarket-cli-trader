@@ -23,7 +23,11 @@ from pmbot.research.types import (
 
 METHODS = [
     {"method": "base_rate", "probability": 0.55, "note": "Incumbents win ~55%."},
-    {"method": "decomposition", "probability": 0.58, "note": "Nominated 0.9 × wins 0.65."},
+    {
+        "method": "decomposition",
+        "probability": 0.58,
+        "note": "Nominated 0.9 × wins 0.65.",
+    },
     {"method": "evidence", "probability": 0.62, "note": "Polling lead of 4 points."},
 ]
 
@@ -57,14 +61,26 @@ class TestParse:
         r = parse()
         assert (r.probability_low, r.probability_high) == (0.5, 0.7)
         assert range_width(r) == pytest.approx(0.2)
-        assert [m.method for m in r.method_estimates] == ["base_rate", "decomposition", "evidence"]
+        assert [m.method for m in r.method_estimates] == [
+            "base_rate",
+            "decomposition",
+            "evidence",
+        ]
         assert r.invalidation and r.normalization_notes == []
 
     def test_percentages_converted_everywhere(self) -> None:
         methods = [{**m, "probability": m["probability"] * 100} for m in METHODS]
-        r = parse(probability_yes=60, probability_low=50, probability_high=70, method_estimates=methods)
+        r = parse(
+            probability_yes=60,
+            probability_low=50,
+            probability_high=70,
+            method_estimates=methods,
+        )
         assert r.probability_yes == pytest.approx(0.6)
-        assert (r.probability_low, r.probability_high) == (pytest.approx(0.5), pytest.approx(0.7))
+        assert (r.probability_low, r.probability_high) == (
+            pytest.approx(0.5),
+            pytest.approx(0.7),
+        )
         assert r.method_estimates[0].probability == pytest.approx(0.55)
 
     def test_endpoints_zero_and_one_kept(self) -> None:
@@ -110,7 +126,9 @@ class TestParse:
 
     def test_json_mode_answer_in_prose(self) -> None:
         """OpenAI-compatible providers without strict mode may wrap the JSON."""
-        r = parse_research_json("Here you go:\n```json\n" + json.dumps(answer()) + "\n```")
+        r = parse_research_json(
+            "Here you go:\n```json\n" + json.dumps(answer()) + "\n```"
+        )
         assert r.probability_yes == 0.6
 
 
@@ -161,7 +179,11 @@ class TestSchema:
         props = RESEARCH_JSON_SCHEMA["properties"]
         assert props["probability_low"]["type"] == ["number", "null"]
         item = props["method_estimates"]["items"]
-        assert item["properties"]["method"]["enum"] == ["base_rate", "decomposition", "evidence"]
+        assert item["properties"]["method"]["enum"] == [
+            "base_rate",
+            "decomposition",
+            "evidence",
+        ]
 
 
 class TestPromptHasNoPrice:
@@ -188,7 +210,11 @@ class FakeProvider:
 class TestStorage:
     def test_round_trip_through_sqlite(self) -> None:
         db = create_db(":memory:")
-        get_research(db, make_market(), provider=FakeProvider(answer(probability_low=0.7, probability_high=0.5)))
+        get_research(
+            db,
+            make_market(),
+            provider=FakeProvider(answer(probability_low=0.7, probability_high=0.5)),
+        )
         r = latest_report(db, make_market().id)
         assert r is not None and r.from_cache
         assert (r.probability_low, r.probability_high) == (0.5, 0.7)
@@ -198,12 +224,26 @@ class TestStorage:
     def test_legacy_report_without_structured_fields(self) -> None:
         """A report cached before this change has none of the new keys in raw_json."""
         db = create_db(":memory:")
-        legacy = {k: v for k, v in answer().items() if k not in {"probability_low", "probability_high", "method_estimates", "invalidation"}}
+        legacy = {
+            k: v
+            for k, v in answer().items()
+            if k
+            not in {
+                "probability_low",
+                "probability_high",
+                "method_estimates",
+                "invalidation",
+            }
+        }
         get_research(db, make_market(), provider=FakeProvider(legacy))
         db.execute("UPDATE research_reports SET raw_json = ?", (json.dumps(legacy),))
         r = latest_report(db, make_market().id)
         assert r is not None
-        assert r.probability_low is None and r.method_estimates == [] and r.invalidation == []
+        assert (
+            r.probability_low is None
+            and r.method_estimates == []
+            and r.invalidation == []
+        )
         assert not method_status(r).complete
 
 
@@ -220,7 +260,11 @@ class TestAnalyzeWarnings:
         assert self._warnings(answer()) == []
 
     def test_methods_disagree(self) -> None:
-        methods = [{**METHODS[0], "probability": 0.2}, METHODS[1], {**METHODS[2], "probability": 0.7}]
+        methods = [
+            {**METHODS[0], "probability": 0.2},
+            METHODS[1],
+            {**METHODS[2], "probability": 0.7},
+        ]
         w = self._warnings(answer(method_estimates=methods))
         assert any("Methods disagree (50pp" in x for x in w)
 
@@ -231,6 +275,12 @@ class TestAnalyzeWarnings:
         assert any("Methods disagree" in x for x in self._warnings(answer()))
 
     def test_missing_methods_and_range(self) -> None:
-        w = self._warnings(answer(method_estimates=METHODS[:1], probability_low=None, probability_high=None))
+        w = self._warnings(
+            answer(
+                method_estimates=METHODS[:1],
+                probability_low=None,
+                probability_high=None,
+            )
+        )
         assert any("Insufficient method estimates" in x for x in w)
         assert any("No probability range" in x for x in w)

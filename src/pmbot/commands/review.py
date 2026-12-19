@@ -34,7 +34,15 @@ from ..research import (
 from ..research.types import ResearchReport
 from ..trading.liquidation import LiquidationEstimate, estimate_liquidation
 from ..utils.bot_config import bool_setting, num_setting
-from ..utils.fmt import Column, c, fmt_pct, fmt_price, fmt_signed_usd, format_age, format_table
+from ..utils.fmt import (
+    Column,
+    c,
+    fmt_pct,
+    fmt_price,
+    fmt_signed_usd,
+    format_age,
+    format_table,
+)
 from .types import CommandResult
 
 Action = Literal[
@@ -94,12 +102,18 @@ def _hours_to(end_date: str | None, now: float) -> float | None:
     return (end - now) / 3600
 
 
-def _held_view(report: ResearchReport, side: str) -> tuple[float, float | None, float | None]:
+def _held_view(
+    report: ResearchReport, side: str
+) -> tuple[float, float | None, float | None]:
     """(q, low, high) for the side held: YES as reported, NO mirrored."""
     p, lo, hi = report.probability_yes, report.probability_low, report.probability_high
     if side == "yes":
         return p, lo, hi
-    return 1 - p, (1 - hi) if hi is not None else None, (1 - lo) if lo is not None else None
+    return (
+        1 - p,
+        (1 - hi) if hi is not None else None,
+        (1 - lo) if lo is not None else None,
+    )
 
 
 def _floor2(n: float) -> float:
@@ -144,28 +158,40 @@ def review_position(
 
     # 1–3: what state is the market in?
     if market is None:
-        why = f"market data unavailable ({market_error})" if market_error else "market not found"
+        why = (
+            f"market data unavailable ({market_error})"
+            if market_error
+            else "market not found"
+        )
         return done("UNKNOWN", why)
     row.expected_end = market.end_date
     row.hours_to_end = _hours_to(market.end_date, now)
     outcome = resolved_yes(market)
     if outcome is not None:
         won = outcome == (side == "yes")
-        return done("SETTLE", f"resolved {'YES' if outcome else 'NO'} ({'won' if won else 'lost'}) — run `pmbot settle`")
+        return done(
+            "SETTLE",
+            f"resolved {'YES' if outcome else 'NO'} ({'won' if won else 'lost'}) — run `pmbot settle`",
+        )
     if market.closed:
         return done("WAIT RESOLUTION", "market closed, outcome not final yet")
 
     # Liquidation numbers are shown whenever there is a book, whatever the action.
     if liq is not None:
         row.best_bid, row.gross_vwap = liq.best_bid, liq.gross_vwap
-        row.liquidatable_shares, row.unliquidated_shares = liq.liquidatable_shares, liq.unliquidated_shares
+        row.liquidatable_shares, row.unliquidated_shares = (
+            liq.liquidatable_shares,
+            liq.unliquidated_shares,
+        )
         row.book_at = liq.book_at
         if liq.liquidatable_shares > 0:
             row.est_pnl = liq.gross_proceeds - liq.liquidatable_shares * row.avg_price
 
     # 4–5: is there a trustworthy model view?
     if report is None:
-        return done("RESEARCH", "no research report — `pmbot analyze` (costs one research run)")
+        return done(
+            "RESEARCH", "no research report — `pmbot analyze` (costs one research run)"
+        )
     row.report_created_at = report.created_at
     row.report_stale_reason = report.stale_reason
     row.invalidation = list(report.invalidation)
@@ -179,11 +205,19 @@ def review_position(
 
     # 6: can it be sold at all?
     if liq is None or row.hold_edge is None:
-        why = f"order book unavailable ({book_error})" if book_error else "no bids for this side"
+        why = (
+            f"order book unavailable ({book_error})"
+            if book_error
+            else "no bids for this side"
+        )
         return done("NO EXIT LIQUIDITY", why)
 
     edge = row.hold_edge
-    range_txt = f", range {lo * 100:.0f}–{hi * 100:.0f}%" if lo is not None and hi is not None else ""
+    range_txt = (
+        f", range {lo * 100:.0f}–{hi * 100:.0f}%"
+        if lo is not None and hi is not None
+        else ""
+    )
     value_txt = f"model {q * 100:.0f}%{range_txt} vs sell ~{fmt_price(liq.gross_vwap)}"
 
     # 7–8: exit, or reassess a thin edge. Not called "take profit": the position
@@ -195,9 +229,13 @@ def review_position(
         else:
             done("REASSESS", f"only {edge * 100:+.1f}pp left for holding ({value_txt})")
         ref = row.slug or row.market_id
-        row.suggested_command = suggested_sell(ref, liq.liquidatable_shares, side, paper)
+        row.suggested_command = suggested_sell(
+            ref, liq.liquidatable_shares, side, paper
+        )
         if kill_switch:
-            row.suggestion_blocked = "kill switch is on — sells are blocked too (`pmbot resume` to release)"
+            row.suggestion_blocked = (
+                "kill switch is on — sells are blocked too (`pmbot resume` to release)"
+            )
         return row
 
     # 9: hold, but flag when the edge is gone at the unfavourable end of the range.
@@ -205,10 +243,14 @@ def review_position(
         row.uncertain = True
     note = f"{edge * 100:+.1f}pp for holding ({value_txt})"
     if row.uncertain and row.hold_edge_low is not None:
-        note += f"; uncertain: {row.hold_edge_low * 100:+.1f}pp at the low end of the range"
+        note += (
+            f"; uncertain: {row.hold_edge_low * 100:+.1f}pp at the low end of the range"
+        )
 
     # 10: close to the expected end.
-    if row.hours_to_end is not None and 0 <= row.hours_to_end < num_setting("review.ending_soon_hours"):
+    if row.hours_to_end is not None and 0 <= row.hours_to_end < num_setting(
+        "review.ending_soon_hours"
+    ):
         return done("WATCH", f"expected end in {row.hours_to_end:.0f}h; {note}")
     return done("HOLD", note)
 
@@ -225,7 +267,9 @@ def _needs_research(r: ResearchReport | None) -> bool:
     return r is None or r.stale_reason is not None
 
 
-def build_review(db: sqlite3.Connection, *, paper: bool, refresh: bool = False) -> ReviewData:
+def build_review(
+    db: sqlite3.Connection, *, paper: bool, refresh: bool = False
+) -> ReviewData:
     positions = get_open_positions(db, paper)
     data = ReviewData(
         mode="paper" if paper else "live",
@@ -253,24 +297,38 @@ def build_review(db: sqlite3.Connection, *, paper: bool, refresh: bool = False) 
     # missing or stale ones, and only with --refresh.
     reports: dict[str, ResearchReport | None] = {}
     for mid, m in open_markets.items():
-        reports[mid] = get_research(db, m, cache_only=True, market_prob=market_probability(m))
+        reports[mid] = get_research(
+            db, m, cache_only=True, market_prob=market_probability(m)
+        )
     need = [mid for mid, r in reports.items() if _needs_research(r)]
     if refresh and need:
-        left = max(0, int(num_setting("research.daily_limit")) - research_runs_today(db))
-        data.notes.append(f"Refresh: {len(need)} market(s) need research, {left} research run(s) left today.")
+        left = max(
+            0, int(num_setting("research.daily_limit")) - research_runs_today(db)
+        )
+        data.notes.append(
+            f"Refresh: {len(need)} market(s) need research, {left} research run(s) left today."
+        )
         for mid in need:
             m = open_markets[mid]
             try:
                 reports[mid] = get_research(db, m, market_prob=market_probability(m))
             except ResearchBudgetExceededError:
-                data.notes.append(f"Research budget used up before {m.slug or mid} could be researched.")
-            except Exception as err:  # noqa: BLE001 — one failed provider call should not hide the rest
+                data.notes.append(
+                    f"Research budget used up before {m.slug or mid} could be researched."
+                )
+            except (
+                Exception
+            ) as err:  # noqa: BLE001 — one failed provider call should not hide the rest
                 data.notes.append(f"Research failed for {m.slug or mid}: {err}")
         still = [mid for mid in need if _needs_research(reports.get(mid))]
         if still:
-            data.notes.append(f"{len(still)} market(s) still lack a fresh report (budget or provider error).")
+            data.notes.append(
+                f"{len(still)} market(s) still lack a fresh report (budget or provider error)."
+            )
     elif need:
-        data.notes.append(f"{len(need)} market(s) lack a fresh report; `pmbot review --refresh` researches them (costs research runs).")
+        data.notes.append(
+            f"{len(need)} market(s) lack a fresh report; `pmbot review --refresh` researches them (costs research runs)."
+        )
 
     # One book per held token.
     books: dict[str, PmOrderBook | None] = {}
@@ -331,7 +389,9 @@ def _vwap_cell(r: ReviewRow) -> str:
     if r.gross_vwap is None:
         return "--"
     if r.unliquidated_shares:
-        return f"{fmt_price(r.gross_vwap)} (fills {r.liquidatable_shares:g}/{r.shares:g})"
+        return (
+            f"{fmt_price(r.gross_vwap)} (fills {r.liquidatable_shares:g}/{r.shares:g})"
+        )
     return fmt_price(r.gross_vwap)
 
 
@@ -362,7 +422,9 @@ def render_review(d: ReviewData) -> str:
                 _vwap_cell(r),
                 fmt_signed_usd(r.est_pnl),
                 _model_cell(r),
-                _ACTION_COLOR.get(r.action, str)(r.action + (" ⚠" if r.uncertain else "")),
+                _ACTION_COLOR.get(r.action, str)(
+                    r.action + (" ⚠" if r.uncertain else "")
+                ),
                 r.reason,
             ]
             for r in d.rows
@@ -371,20 +433,41 @@ def render_review(d: ReviewData) -> str:
     lines = [title, "", table]
     suggestions = [r for r in d.rows if r.suggested_command]
     if suggestions:
-        lines += ["", c.bold("Suggested (not placed — suggestion only, fill not guaranteed):")]
+        lines += [
+            "",
+            c.bold("Suggested (not placed — suggestion only, fill not guaranteed):"),
+        ]
         for r in suggestions:
             lines.append(f"  {r.suggested_command}")
             if r.suggestion_blocked:
                 lines.append(f"    {c.red('blocked: ' + r.suggestion_blocked)}")
-    theses = [r for r in d.rows if r.invalidation and r.action in ("HOLD", "WATCH", "REASSESS")]
+    theses = [
+        r
+        for r in d.rows
+        if r.invalidation and r.action in ("HOLD", "WATCH", "REASSESS")
+    ]
     if theses:
-        lines += ["", c.bold("Check thesis (would change the model's mind — check these yourself):")]
+        lines += [
+            "",
+            c.bold(
+                "Check thesis (would change the model's mind — check these yourself):"
+            ),
+        ]
         for r in theses:
             lines.append(f"  {r.slug or r.market_id}:")
             lines += [f"    • {x.rstrip('.')}" for x in r.invalidation[:3]]
     ages = [r for r in d.rows if r.report_created_at]
     if ages:
-        lines += ["", c.dim("Reports: " + ", ".join(f"{r.slug or r.market_id} {format_age(r.report_created_at or 0)}" for r in ages))]
+        lines += [
+            "",
+            c.dim(
+                "Reports: "
+                + ", ".join(
+                    f"{r.slug or r.market_id} {format_age(r.report_created_at or 0)}"
+                    for r in ages
+                )
+            ),
+        ]
     lines += ["", *(c.yellow(n) for n in d.notes), *(c.dim(x) for x in d.limitations)]
     return "\n".join(lines).rstrip()
 

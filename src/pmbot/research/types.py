@@ -63,11 +63,15 @@ class ResearchOutput(BaseModel):
     @model_validator(mode="after")
     def _check_structure(self) -> ResearchOutput:
         if (self.probability_low is None) != (self.probability_high is None):
-            raise ValueError("probability_low and probability_high must both be set or both be null")
+            raise ValueError(
+                "probability_low and probability_high must both be set or both be null"
+            )
         if (
             self.probability_low is not None
             and self.probability_high is not None
-            and not (self.probability_low <= self.probability_yes <= self.probability_high)
+            and not (
+                self.probability_low <= self.probability_yes <= self.probability_high
+            )
         ):
             raise ValueError("probability range must contain probability_yes")
         seen = [m.method for m in self.method_estimates]

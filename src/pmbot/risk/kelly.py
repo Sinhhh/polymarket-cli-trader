@@ -147,7 +147,10 @@ def kelly_multiplier_for(
     ms = method_status(report)
     if not ms.complete:
         reasons.append("insufficient method estimates")
-    elif ms.spread is not None and ms.spread > num_setting("research.max_method_spread") + 1e-9:
+    elif (
+        ms.spread is not None
+        and ms.spread > num_setting("research.max_method_spread") + 1e-9
+    ):
         reasons.append("methods disagree")
     if not reasons:
         return base, []

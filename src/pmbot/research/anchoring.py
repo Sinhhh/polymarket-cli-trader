@@ -54,7 +54,9 @@ _PRICE_CUE = re.compile(
     r"|\b(?:odds|priced?|pricing|implie[sd]|trading at|trades at|favou?rites?|underdogs?)\b",
     re.IGNORECASE,
 )
-_URL = re.compile(r"https?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|org|net|io|co)(?:/\S*)?", re.IGNORECASE)
+_URL = re.compile(
+    r"https?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|org|net|io|co)(?:/\S*)?", re.IGNORECASE
+)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|[;\n]")
 
 
