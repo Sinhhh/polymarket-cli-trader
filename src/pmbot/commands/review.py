@@ -472,7 +472,9 @@ def render_review(d: ReviewData) -> str:
     title = c.bold(f"Position review ({d.mode}) — {len(d.rows)} open")
     if not d.rows:
         empty = (
-            "No open shadow positions." if d.mode == "shadow" else "No open positions in the local ledger."
+            "No open shadow positions."
+            if d.mode == "shadow"
+            else "No open positions in the local ledger."
         )
         return "\n".join([title, "", empty, *(c.yellow(n) for n in d.notes)])
     table = format_table(

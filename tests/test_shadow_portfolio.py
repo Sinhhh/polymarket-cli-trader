@@ -50,17 +50,24 @@ def no_orders(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def opened(db: Any) -> list[dict[str, Any]]:
-    return [e["payload"] | {"_id": e["id"]} for e in store.events(db, store.SHADOW_OPEN)]
+    return [
+        e["payload"] | {"_id": e["id"]} for e in store.events(db, store.SHADOW_OPEN)
+    ]
 
 
 class TestOpening:
-    def test_passing_decision_opens_one_linked_position(self, home: Path, prov: Prov, no_orders: list[Any]) -> None:
+    def test_passing_decision_opens_one_linked_position(
+        self, home: Path, prov: Prov, no_orders: list[Any]
+    ) -> None:
         db = create_db(":memory:")
         d = analyze(db)
         assert d.risk_gate is not None and d.risk_gate.passed and d.kelly is not None
         [s] = opened(db)
         decision = store.events(db, store.DECISION)[0]
-        assert d.shadow_position_id == s["_id"] and s["decision_event_id"] == decision["id"]
+        assert (
+            d.shadow_position_id == s["_id"]
+            and s["decision_event_id"] == decision["id"]
+        )
         assert s["side"] == d.kelly.side and s["shares"] == d.kelly.shares
         assert s["entry_vwap"] == d.kelly.entry_price and s["cost"] == d.kelly.dollars
         assert s["report_id"] == d.report.id and s["asset_id"] == "yes-asset"
@@ -93,7 +100,9 @@ class TestOpening:
     def test_failed_gates_open_nothing(self, home: Path, prov: Prov) -> None:
         db = create_db(":memory:")
         # Market at 99%: the sanity gate fails.
-        d = analyze(db, market=make_market(best_bid=0.98, best_ask=0.99, last_trade_price=0.99))
+        d = analyze(
+            db, market=make_market(best_bid=0.98, best_ask=0.99, last_trade_price=0.99)
+        )
         assert d.risk_gate is not None and not d.risk_gate.passed
         assert opened(db) == []
 
@@ -105,7 +114,9 @@ class TestOpening:
         analyze(db, book_fetcher=broken)
         assert opened(db) == []
 
-    def test_grade_d_opens_nothing(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_grade_d_opens_nothing(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import pmbot.research as research
 
         p = Prov(output(evidence_grade="D"))
@@ -116,11 +127,18 @@ class TestOpening:
 
 
 def resolve(db: Any, market_id: str, yes: bool) -> None:
-    store.record_event(db, store.RESOLUTION, market_id, {"yes_won": yes, "outcome": "YES" if yes else "NO"})
+    store.record_event(
+        db,
+        store.RESOLUTION,
+        market_id,
+        {"yes_won": yes, "outcome": "YES" if yes else "NO"},
+    )
 
 
 class TestPositions:
-    def test_resolution_closes_with_hold_to_resolution_pnl(self, home: Path, prov: Prov) -> None:
+    def test_resolution_closes_with_hold_to_resolution_pnl(
+        self, home: Path, prov: Prov
+    ) -> None:
         db = create_db(":memory:")
         a = analyze(db).kelly
         b = analyze(db, market=make_market(id="502", slug="other")).kelly
@@ -146,9 +164,15 @@ def market_feed(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"bid": 0.6}
     markets = {m.id: m for m in (make_market(), make_market(id="502", slug="other"))}
     monkeypatch.setattr(
-        review_mod, "fetch_markets_by_ids", lambda ids, *, closed: MarketFetch({i: markets[i] for i in ids if i in markets}, [])
+        review_mod,
+        "fetch_markets_by_ids",
+        lambda ids, *, closed: MarketFetch(
+            {i: markets[i] for i in ids if i in markets}, []
+        ),
     )
-    monkeypatch.setattr(review_mod, "fetch_order_book", lambda a: book([(state["bid"], 1000)], a))
+    monkeypatch.setattr(
+        review_mod, "fetch_order_book", lambda a: book([(state["bid"], 1000)], a)
+    )
     return state
 
 
@@ -173,19 +197,29 @@ class TestShadowReview:
         # The paper ledger is untouched and still empty.
         assert run(db).data.rows == []
 
-    def test_record_links_shadow_observations_apart_from_the_ledger(self, home: Path, prov: Prov, market_feed: dict[str, Any]) -> None:
+    def test_record_links_shadow_observations_apart_from_the_ledger(
+        self, home: Path, prov: Prov, market_feed: dict[str, Any]
+    ) -> None:
         set_bot_setting("history.book_levels", 5)
         db = create_db(":memory:")
         analyze(db)
         run(db, "--shadow", "--record")
         run(db, "--shadow", "--record")
-        obs = [e["payload"] | {"_id": e["id"]} for e in store.events(db, store.REVIEW_OBSERVATION)]
+        obs = [
+            e["payload"] | {"_id": e["id"]}
+            for e in store.events(db, store.REVIEW_OBSERVATION)
+        ]
         assert [o["mode"] for o in obs] == ["shadow", "shadow"]
-        assert obs[1]["prev_event_id"] == obs[0]["_id"] and obs[1]["unchanged_since_prev"] is True
+        assert (
+            obs[1]["prev_event_id"] == obs[0]["_id"]
+            and obs[1]["unchanged_since_prev"] is True
+        )
         assert obs[0]["asset_id"] == "yes-asset" and obs[0]["snapshot_id"] is not None
         assert obs[0]["position_id"] == opened(db)[0]["_id"]
 
-    def test_resolved_positions_leave_the_review(self, home: Path, prov: Prov, market_feed: dict[str, Any]) -> None:
+    def test_resolved_positions_leave_the_review(
+        self, home: Path, prov: Prov, market_feed: dict[str, Any]
+    ) -> None:
         db = create_db(":memory:")
         analyze(db)
         resolve(db, "501", True)

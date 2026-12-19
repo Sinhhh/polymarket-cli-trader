@@ -34,9 +34,7 @@ from .versions import version_info
 if TYPE_CHECKING:
     from ..commands.analyze import AnalyzeData
 
-SIZING_POLICY = (
-    "analyze recommendation: multiplier × full-Kelly on the CLOB book, risk.max_position_pct and mandate caps, at the decision's bankroll"
-)
+SIZING_POLICY = "analyze recommendation: multiplier × full-Kelly on the CLOB book, risk.max_position_pct and mandate caps, at the decision's bankroll"
 
 
 def shadow_enabled() -> bool:
@@ -104,7 +102,10 @@ def shadow_positions(db: sqlite3.Connection) -> list[ShadowPosition]:
     resolved: dict[str, dict[str, Any]] = {}
     for e in events(db, RESOLUTION):
         if e["market_id"] is not None and e["payload"].get("yes_won") is not None:
-            resolved.setdefault(e["market_id"], {"yes_won": e["payload"]["yes_won"], "at": e["timestamp"]})
+            resolved.setdefault(
+                e["market_id"],
+                {"yes_won": e["payload"]["yes_won"], "at": e["timestamp"]},
+            )
     out = []
     for e in events(db, SHADOW_OPEN):
         p = e["payload"]
@@ -205,7 +206,11 @@ class ShadowSummary:
     def line(self) -> str:
         s = f"Shadow portfolio: {self.open} open (${self.open_cost:.2f} at entry), {self.resolved} resolved"
         if self.resolved:
-            roi = f", ROI {self.hold_roi * 100:+.1f}%" if self.hold_roi is not None else ""
+            roi = (
+                f", ROI {self.hold_roi * 100:+.1f}%"
+                if self.hold_roi is not None
+                else ""
+            )
             s += f" — {self.wins} won, hold-to-resolution P&L ${self.hold_pnl:+.2f}{roi}, gross of fees"
         return s + "."
 

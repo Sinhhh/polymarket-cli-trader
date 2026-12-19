@@ -37,7 +37,12 @@ class TestParseArgs:
 
     def test_review_shadow_and_record(self) -> None:
         a = parse_args(["review", "--shadow", "--record", "--refresh"])
-        assert (a.command, a.shadow, a.record, a.refresh) == ("review", True, True, True)
+        assert (a.command, a.shadow, a.record, a.refresh) == (
+            "review",
+            True,
+            True,
+            True,
+        )
         assert parse_args(["review", "--paper"]).shadow is False
 
     def test_trade_args_any_order(self) -> None:
