@@ -1,0 +1,51 @@
+# Forecasting Method
+
+pmbot's research follows this method, and so should you when the user brings their own estimate. Adapted from the `prediction-markets` skill in ai-trader-skills (see "Not taken over" below for what was left out).
+
+## Three Ways to Estimate
+
+Estimate each one separately, then combine them. A single number from a single method is the most common forecasting error.
+
+| Method | What it is | Trap |
+|---|---|---|
+| **Base rate** (outside view) | Pick the narrowest reference class that still has enough history, and use its frequency. This is the prior. | A reference class picked to fit the answer you want |
+| **Decomposition** | List the conditions YES needs, then multiply each one's probability *given the ones before it*. Use it as a cross-check. | Treating linked steps as independent; too few steps, so the product comes out too high |
+| **Evidence** (inside view) | Start from the prior and update on specific, recent, reliable evidence. | Counting the same fact again in another method; a vivid story standing in for evidence |
+
+Combine them in odds, not by adding percentage points. Move off the prior only by an amount you can justify. If you cannot justify a likelihood ratio, the honest update is small. Shifting a 20% prior "up by 10 points" for each news item is not a method.
+
+Example of an update in odds: prior 20%, which is odds of 1:4. Evidence that is twice as likely if YES is true (likelihood ratio 2) gives odds of 2:4, which is 33%. It does not give 40%.
+
+## Plausible Range
+
+`probability_low` to `probability_high` is a judgement of uncertainty, not a calibrated confidence interval. It is wide when evidence is thin or the methods disagree. pmbot uses it in two ways:
+- quarter-Kelly when the range is wider than `research.max_range_width`, or when there is no range;
+- a warning when the edge disappears at the unfavourable end of the range.
+
+Neither use makes the range a guarantee. Until coverage has been measured on resolved markets, do not treat the low end as the "real" probability.
+
+## Bias Checklist
+
+Before trusting an estimate (pmbot's or the user's), check for:
+- **Recency:** would dropping the newest data point move the estimate a lot?
+- **Narrative:** is a compelling story doing the work that evidence should do?
+- **Conjunction:** does "X and then Y and then Z" really have a high probability?
+- **Availability:** is the evidence important, or just easy to recall?
+- **Anchoring:** has the estimate absorbed the market price or bookmaker odds? Check `market_odds_mentions`; a hit there is *possible* anchoring.
+
+## When the User Brings a Number
+
+"I think it's 80%." Do not size on it straight away:
+1. Ask what they know that the market does not. "It feels likely" is not an edge.
+2. Ask for their base rate, and whether the 80% survives a decomposition into the steps YES needs.
+3. Name any bias from the checklist that fits their reasoning.
+4. Run `pmbot analyze <ref> --paper --json` and compare the range and the three method estimates with their number.
+5. If they still want to trade on their own number, size it at quarter-Kelly at most, state that the size rests on their estimate rather than pmbot's, and follow the safety checklist.
+
+## Not Taken Over from the Source Skill
+
+- **"Polymarket charges 0% fees":** not assumed. pmbot has no fee model, so liquidation figures are gross.
+- **"Buy near-certain favourites" (the favourite–longshot bias):** this conflicts with pmbot's sanity gate (3–97%). Revisit only if `pmbot calibration` shows skill at the extremes.
+- **A Fermi example that raised its own result from 14% to "about 30%" without a reason:** this is exactly the unjustified adjustment the method warns against.
+- **Adding percentage points to a base rate:** replaced by updating in odds.
+- **Stop-losses, R:R ratios, leverage:** a binary contract's maximum loss is its cost. The useful exit signal is `pmbot review`, which compares the model value with what the bids pay.

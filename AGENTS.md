@@ -12,7 +12,8 @@ backtesting, and a conversational agent. Python 3.11+.
   `src/pmbot/cli/dispatch.py`, the interactive REPL through
   `src/pmbot/cli/repl.py` (prompt_toolkit).
 - `src/pmbot/commands/` — one module per command group (`discovery.py`,
-  `analyze.py`, `scan.py`, `trade.py`, `portfolio.py`, `watch.py`, `misc.py`),
+  `analyze.py`, `scan.py`, `trade.py`, `portfolio.py`, `review.py`, `watch.py`,
+  `misc.py`),
   plus `types.py` (`CommandResult`). Help topics are in `src/pmbot/cli/help.py`;
   shared table rendering is `format_table` in `src/pmbot/utils/fmt.py`.
 - `src/pmbot/agent/` — the conversational agent: `tools.py` defines the tools
@@ -25,13 +26,17 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/research/` — LLM research and the edge pipeline: `__init__.py`
   (provider choice, cache, daily budget), `anthropic_research.py`,
   `openai_research.py`, `web_search.py` (Tavily + page fetch), `prompt.py`,
-  `parse.py`, `types.py`, `edge.py`.
+  `parse.py` (normalizes the answer before validation), `types.py` (output model,
+  range and method helpers, JSON Schema), `anchoring.py` (possible market-price
+  anchoring), `edge.py`.
 - `src/pmbot/db/` — local SQLite (stdlib `sqlite3`): `schema.py` (DDL),
   `__init__.py` (`get_db`/`create_db`), `repo.py` (queries).
-- `src/pmbot/risk/` — Kelly sizing (`kelly.py`), the six-check gate
+- `src/pmbot/risk/` — Kelly sizing (`kelly.py`, including the multiplier that
+  drops to quarter-Kelly for uncertain research), the six-check gate
   (`gate.py`), mandate caps and kill switch (`mandate.py`), circuit breaker.
 - `src/pmbot/trading/` — `orders.py` (`execute_order`, the single order
-  chokepoint) and `bankroll.py`.
+  chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
+  used by `review`).
 - Also: `src/pmbot/eval/` (settlement, Brier, backtest, calibration),
   `src/pmbot/llm/providers.py` (model prefix → provider), `src/pmbot/setup/wizard.py`,
   `src/pmbot/utils/` (paths, env, settings, formatting).
@@ -93,9 +98,26 @@ Update every one of these together, or the CLI, REPL, agent and docs drift apart
 
 Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,
 `get_market`, `get_order_book`, `analyze_market`, `recent_edges`, `portfolio`,
-`place_order` (always asks the user to approve). Claude uses Anthropic's
+`review_positions` (read-only, cached reports only), `place_order` (always asks
+the user to approve). Claude uses Anthropic's
 server-side `web_search`/`web_fetch`; other providers get the client-side
 `web_search` (only with `TAVILY_API_KEY`) and `web_fetch` tools instead.
+
+## Known Limitations
+
+Recorded, not yet fixed — each is a separate change, and none may be worked
+around silently:
+
+1. Direct `buy`/`sell` and the agent's `place_order` do not run the six risk
+   gates; only `analyze` does. Adaptive Kelly is a recommended size, not a cap.
+2. The kill switch (`check_mandate`) is checked before the sell branch, so it
+   blocks sells too and cannot be used to wind down exposure.
+3. The circuit breaker reads the latest stored risk snapshot, which can be old.
+4. Live positions not opened through pmbot are missing from the local ledger:
+   the concentration gate and `review` do not see them.
+5. Live partial fills: `orders.py` updates the ledger only when the order
+   reports `matched`. Do not rely on live `review` exit suggestions until this
+   is fixed.
 
 ## Environment Variables
 

@@ -45,7 +45,9 @@ The research model never sees the market price; the edge is computed afterwards 
 | `edge.confidence`, `report.evidence_grade` | How much to trust it (D = mostly a prior) |
 | `report.drivers`, `report.catalysts` | Why, and what could flip it before resolution |
 | `risk_gate.checks` | Which of the six gates passed or failed |
-| `kelly` | Side, shares and entry price at half-Kelly |
+| `report.probability_low/high`, `report.method_estimates` | How uncertain the estimate is, and whether the three methods agree |
+| `report.invalidation` | What would make the estimate wrong — the thesis to watch |
+| `kelly` | Side, shares, entry price; `multiplier` is 0.5 (half-Kelly) or 0.25 when the estimate is uncertain (`multiplier_reasons`) |
 
 Decision matrix (a guide, never an order):
 
@@ -84,11 +86,14 @@ pmbot buy <market-slug> <shares> <price> <side> --live --yes --json
 ## 6. Monitor and Learn
 
 ```bash
+pmbot review --paper --json            # hold / exit / reassess per open position (free)
 pmbot portfolio --paper --json
 pmbot orders --json                    # live resting orders
 pmbot settle                           # after markets resolve
 pmbot calibration --paper              # is the model better than the market?
 pmbot backtest --days 30 --min-edge 5
 ```
+
+`review` never sells. An EXIT or REASSESS row carries a `suggested_command` (a marketable sell with an explicit `--paper`/`--live` and a slippage cap); treat it as a new sell order and run the safety checklist. It reviews positions in pmbot's local ledger only.
 
 Close the loop: if calibration shows the model has no skill in a category, raise `risk.min_edge_threshold` or stop trading that category.

@@ -1,6 +1,6 @@
 ---
 name: pmbot
-description: Operate the Polymarket Trading Bot CLI (pmbot) for prediction-market discovery, LLM research and edge analysis, half-Kelly sizing, scans, backtests, portfolio monitoring, and guarded paper or live trade execution. Use when the user mentions pmbot, polymarket-bot, Polymarket CLI trading, analyzing or scanning Polymarket markets, finding edge, or placing, selling or cancelling Polymarket orders from the terminal.
+description: Operate the Polymarket Trading Bot CLI (pmbot) for prediction-market discovery, LLM research and edge analysis, uncertainty-adjusted Kelly sizing, scans, backtests, portfolio monitoring, open-position review, and guarded paper or live trade execution. Use when the user mentions pmbot, polymarket-bot, Polymarket CLI trading, analyzing or scanning Polymarket markets, finding edge, or placing, selling or cancelling Polymarket orders from the terminal.
 ---
 
 # pmbot — Polymarket Trading Bot CLI
@@ -66,6 +66,7 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 - `pmbot portfolio --paper --json` (or without `--paper` for the live wallet)
 - `pmbot orders --json`, `pmbot trades --paper --json`
 - `pmbot mandate --json` — caps, kill switch, today's realized loss
+- `pmbot review --paper --json` (or `--live`) — hold / exit / reassess for each open position in the local ledger; free (cached reports only) unless `--refresh`
 
 `watch` runs until interrupted; only start it with a timeout or in the background, and stop it yourself.
 
@@ -122,6 +123,11 @@ From the `analyze` JSON, always report:
 - `warnings` — every `⚠` line of the text output (evidence grade D, sanity failure, drivers contradicting the probability, market odds cited, stale report not refreshed)
 - `market_odds_mentions` — market or bookmaker odds the report cites; non-empty means the estimate may be anchored
 - `report.refresh_reason` / `report.stale_reason` — why a cached report was replaced, or why a stale one was used anyway
+- `report.probability_low` / `report.probability_high` — the plausible range (a judgement, not a calibrated interval); null on reports made before ranges existed
+- `report.method_estimates` — the base-rate, decomposition and evidence estimates, each with a note on its prior, evidence and limits
+- `report.invalidation` — observable events that would make the estimate wrong; repeat them to the user as the thesis to watch
+- `kelly.multiplier` and `kelly.multiplier_reasons` — half-Kelly by default, quarter-Kelly when the estimate is uncertain (and why)
+- `kelly.conservative_edge` — the edge at the unfavourable end of the range; a warning input, never a reason to size up
 
 Red flags that downgrade an edge:
 - `market_odds_mentions` is non-empty (`*` in `scan`): the report quotes Polymarket, Kalshi or bookmaker odds — the model may have anchored on the market.
@@ -129,6 +135,11 @@ Red flags that downgrade an edge:
 - `report.stale_reason` is set: the report is older than its TTL or the market moved more than 5pp since it, and the daily budget prevented a refresh. pmbot re-researches moved markets on its own while budget remains.
 - A match or event already in progress — research cannot see live scores.
 - An edge above `risk.max_edge` (30pp) — almost always a model error; the sanity gate blocks it.
+- `Methods disagree` or `Insufficient method estimates` in `warnings`: the methods do not support one number, or some are missing — missing methods are never agreement.
+- `Edge does not hold at the unfavourable end of the range`: the trade is not robust; say so even if the gates pass.
+- `kelly.multiplier_reasons` is non-empty: quote the reasons when you quote the size.
+
+When the user offers their own probability ("I think it's 80%"), challenge it with [references/forecasting.md](references/forecasting.md) before sizing anything on it.
 
 ### Phase 4: Size and Validate
 
@@ -156,8 +167,17 @@ pmbot independently enforces the mandate, kill switch and circuit breaker on eve
 ```
 1. Capture the order ID and whether it matched or is resting.
 2. For resting orders, state when to cancel or revise.
-3. Summarize open risk, the next catalysts, and what would invalidate the thesis.
+3. Run pmbot review --paper --json (or --live) to see each open position's action.
+4. Summarize open risk, the next catalysts, and each position's invalidation list.
 ```
+
+Reading `review` rows:
+- `action` is one of UNKNOWN, SETTLE, WAIT RESOLUTION, RESEARCH, REFRESH, NO EXIT LIQUIDITY, EXIT, REASSESS, WATCH, HOLD; `uncertain: true` on a HOLD means the edge is gone at the low end of the range.
+- `hold_edge` = model value of the side held − gross liquidation VWAP. REASSESS is not "take profit": the position may be at a loss.
+- `liquidatable_shares` / `unliquidated_shares`: what the bids can absorb now. Never quote a VWAP as the price for the whole position.
+- `suggested_command` is a suggestion, not an order. Treat it like any sell: run the safety checklist and, for live, wait for explicit confirmation of that exact command. If `suggestion_blocked` is set (kill switch), say the sell will be rejected.
+- RESEARCH / REFRESH: `pmbot review --refresh` (or `analyze`) costs research runs — ask before running it.
+- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) partial fills may be missing.
 
 ## Output Specifications
 

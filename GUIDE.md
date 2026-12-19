@@ -98,7 +98,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `market <ref>` | Market detail card | `/market cfb-uconn-flatl-2026-12-18-total-67pt5` |
 | `book <ref>` | Order book depth (best first) | `/book <slug> --side no --limit 5` |
 | `history <ref> [interval]` | YES price sparkline (`1h 6h 1d 1w 1m max`) | `/history <slug> 1w` |
-| `analyze <ref>` | Research → edge → half-Kelly → 6 risk gates; offers the trade if all pass | `/analyze <slug> --refresh` |
+| `analyze <ref>` | Research → range and method estimates → edge → half- or quarter-Kelly → 6 risk gates; offers the trade if all pass | `/analyze <slug> --refresh` |
 | `scan` | Research the most active markets and rank by edge | `/scan --limit 15 --min-edge 5` |
 | `edges` | Stored edges, no research | `/edges --min-edge 5` |
 | `watch <ref>` | Live order-book ticker (Ctrl+C stops) | `/watch <slug> --interval 5` |
@@ -109,6 +109,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `cancel <order_id>` | Cancel a resting order | `/cancel 0xabc…` |
 | `orders` | Resting (open) orders on the exchange | `/orders` |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker | `/portfolio --paper` |
+| `review` | Hold / exit / reassess for each open position (free; never trades) | `/review --paper` |
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
@@ -177,7 +178,7 @@ pmbot analyze <ref> --paper
 pmbot analyze https://polymarket.com/event/<event-slug>/<market-slug> --refresh
 ```
 
-The report shows the model probability (with confidence and evidence grade A–D), the market price, the edge in percentage points, a summary, base rate, top drivers, catalysts, resolution notes and sources. Then it sizes the trade with half-Kelly on the executable ask (NO ask = 1 − YES bid) and runs six risk gates:
+The report shows the model probability with its plausible range (a judgement of uncertainty, not a calibrated interval), confidence and evidence grade A–D, the market price, the edge in percentage points, a summary, the three method estimates (base rate, decomposition, evidence), what would change the model's mind, base rate, top drivers, catalysts, resolution notes and sources. Then it sizes the trade on the executable ask (NO ask = 1 − YES bid) — half-Kelly, or quarter-Kelly when the estimate is uncertain (low confidence, evidence C/D, possible anchoring, a range wider than 20pp or none, methods that disagree or are missing; the `Multiplier` line says which) — and runs six risk gates:
 
 1. **kelly** — the size is positive and within `risk.max_position_pct` of the bankroll
 2. **liquidity** — spread and 24h volume
@@ -186,7 +187,7 @@ The report shows the model probability (with confidence and evidence grade A–D
 5. **drawdown** — latest snapshot below `risk.max_drawdown`
 6. **sanity** — the market is not near-certain (3–97%), and the model's gap to the market is not above `risk.max_edge` (30pp), which is usually a model error
 
-Warnings appear when the evidence grade is D (the estimate is mostly a prior), when the sanity gate fails, when the probability contradicts the report's own drivers, when the report cites market or bookmaker odds (possible anchoring), or when a stale report could not be refreshed because the daily budget is used up. With `--json` they are in `data.warnings`. When a cached report was replaced because the market moved, the `Report` line says so (`fresh (re-researched: market moved +7.0pp …)`). In the REPL, `analyze` offers to place the recommended trade only when every gate passes.
+Warnings appear when the evidence grade is D (the estimate is mostly a prior), when the methods disagree or some are missing, when the report has no range, when the edge does not hold at the unfavourable end of the range, when the bot had to fix the report's numbers, when the sanity gate fails, when the probability contradicts the report's own drivers, when the report cites market or bookmaker odds (possible anchoring), or when a stale report could not be refreshed because the daily budget is used up. With `--json` they are in `data.warnings`. When a cached report was replaced because the market moved, the `Report` line says so (`fresh (re-researched: market moved +7.0pp …)`). In the REPL, `analyze` offers to place the recommended trade only when every gate passes.
 
 ### `/scan`, `/edges`, `/alerts`
 
@@ -206,6 +207,30 @@ pmbot watch <ref> --interval 5           # live YES book every 5 s
 pmbot watch --scan --interval 30         # edge scan every 30 min
 pmbot watch <ref> --json                 # NDJSON, one object per tick
 ```
+
+### `/review`
+
+```bash
+pmbot review --paper          # free: cached reports only
+pmbot review --paper --refresh   # research the positions whose report is missing or stale
+pmbot review --live --json
+```
+
+For each open position in pmbot's local ledger, `review` compares the model's probability for the side you hold with what the bids would pay now: the order-book VWAP for as many shares as the bids can absorb (`fills 30/100` when they cannot take it all). Holding is worth the model probability per share at resolution; selling is worth the VWAP. The first matching action wins:
+
+| Action | When |
+|---|---|
+| `UNKNOWN` | the market could not be fetched (the reason is shown) |
+| `SETTLE` | resolved — run `pmbot settle` |
+| `WAIT RESOLUTION` | closed, outcome not final |
+| `RESEARCH` / `REFRESH` | no report, or the report is stale |
+| `NO EXIT LIQUIDITY` | no bids for your side |
+| `EXIT` | selling beats holding by more than `review.exit_edge_buffer` (1pp) |
+| `REASSESS` | holding is worth less than `review.min_hold_edge` (2pp) more than selling — not "take profit": the position may be at a loss |
+| `WATCH` | within `review.ending_soon_hours` (24h) of the expected end |
+| `HOLD` | otherwise; `HOLD ⚠` when the edge is gone at the low end of the range |
+
+`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and live partial fills, are not in the ledger — check `pmbot portfolio` before acting on a live suggestion.
 
 ### Learning loop
 
@@ -301,6 +326,10 @@ Edges already computed by earlier `analyze`/`scan` runs, plus recent alerts. Fre
 
 Balance, open positions, circuit breaker and mandate — the paper account in paper mode, otherwise the live wallet.
 
+### review_positions
+
+The same review as `review`, read-only and free: cached reports only, no research, no orders. The agent says what it is based on (the local ledger, stale reports, the book snapshot, how many shares the bids can absorb) and never treats a suggested sell as done.
+
 ### place_order
 
 Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
@@ -354,7 +383,8 @@ Polymarket identifies markets by slug rather than by ticker. Anywhere a command 
 
 - **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills use the live order book
 - **Check the gates, not just the edge**: a huge edge on a near-certain market is almost always a model error; the sanity gate blocks it, and evidence grade D means the estimate is mostly a prior
-- **Watch for anchoring**: when a report cites Kalshi, Polymarket or bookmaker odds, `analyze` warns that the model may have leaned on the market price (`*` in `scan`) — treat that edge as weak
+- **Watch for anchoring**: when a report quotes Kalshi, Polymarket or bookmaker odds, `analyze` warns of possible market-price anchoring (`*` in `scan`) and sizes at quarter-Kelly — treat that edge as weak. Merely naming a venue does not count
+- **Review open positions**: `pmbot review --paper` is free; it tells you when the bids already pay more than the model thinks the position is worth
 - **Live games move fast**: the model cannot see in-play scores, so research on a match already in progress is unreliable
 - **Be specific**: "BTC markets ending this week" works better than "crypto"; copy slugs from the tables (they are never truncated)
 - **Trade safely**: every order requires explicit confirmation, and the mandate caps (500 shares, $100 per order, $50 daily loss by default) apply to manual and agent orders alike

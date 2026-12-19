@@ -2,7 +2,7 @@
 
 AI-powered Polymarket trading CLI that finds edge and executes trades — a Python port of [OctagonAI/kalshi-trading-bot-cli](https://github.com/OctagonAI/kalshi-trading-bot-cli) from Kalshi to Polymarket.
 
-Runs deep fundamental research on every market — independent probability estimates, ranked price drivers, catalyst calendars — then computes edge as the spread between model probability and the live order book. Signals are sized using half-Kelly and filtered through a 6-gate risk engine, a circuit breaker and a hard mandate / kill switch before a dollar is risked.
+Runs deep fundamental research on every market — independent probability estimates, ranked price drivers, catalyst calendars — then computes edge as the spread between model probability and the live order book. Signals are sized using half-Kelly (quarter-Kelly when the estimate is uncertain) and filtered through a 6-gate risk engine, a circuit breaker and a hard mandate / kill switch before a dollar is risked.
 
 Research runs on the LLM you choose: Claude (default `claude-opus-5-5`) with Anthropic's server-side web search, or any OpenAI-compatible model plus Tavily. The model is never shown the market price, so its estimate stays independent.
 
@@ -99,22 +99,30 @@ Best bid $0.21 · best ask $0.22 · mid $0.21 · spread $0.010
 │  2834.29 │ $0.19 │ $0.24 │  4172.06 │
 └──────────┴───────┴───────┴──────────┘
 
-> analyze will-real-madrid-win-the-2026-27-uefa-champions-league-championship-20260701202025561
+> analyze cs2-b8-hotu-2026-12-19 --paper
 
-  Research Report — Will Real Madrid win the 2026-27 UEFA Champions League Championship?
-  ──────────────────────────────────────────────────────────────────────────────────────
-  Model probability   16.0%  (anthropic/claude-haiku-5-5, moderate confidence, evidence B)
-  Market price        19.5%
-  Edge                -3.5pp  (moderate · overpriced)
-  Report              fresh · liquidity Poor
+  Research Report — Counter-Strike: B8 vs HOTU (BO3) - DraculaN Playoffs
+  ──────────────────────────────────────────────────────────────────────
+  Model probability   50.0% (range 40–60%)  (anthropic/claude-haiku-5-5, low confidence, evidence D)
+  Market price        40.5%
+  Edge                +9.5pp  (high · underpriced)
+  ⚠ Evidence grade D: the estimate is mostly a prior — treat this edge as weak.
+  ⚠ Edge does not hold at the unfavourable end of the range (conservative edge -1.0pp) — not a robust trade.
+  Report              fresh · liquidity Excellent
+  ...
+  Estimates by method
+  • base rate       50%  Prior: a coin-flip for an unranked BO3 with no known favourite. ...
+  • decomposition   50%  Conditions: (1) the match is played in the window ...; (2) B8 wins a played BO3. ...
+  • evidence        50%  Starting from the 50% prior, no specific recent evidence was found, so no likelihood ratio ...
 
-  Summary
-  Real Madrid are top of the 2026-27 league phase with a perfect record ...
-
-  Kelly sizing  (bankroll $1000.00 · paper)
-  No trade: Executable edge 3.0pp below 5pp threshold
-  Risk gates: ✗ kelly  ✓ liquidity  ✓ correlation  ✓ concentration  ✓ drawdown  ✓ sanity
-    ✗ kelly: Kelly produced 0 shares: Executable edge 3.0pp below 5pp threshold
+  Would change my mind
+  • Verified results or rosters show one team is clearly stronger ...
+  • A tournament-administrator or hltv.org report shows B8 or HOTU was forfeited, disqualified, or replaced ...
+  ...
+  Kelly sizing  (bankroll $995.10 · paper)
+  Multiplier: quarter-Kelly (low confidence, evidence D)
+  Recommended: 92.55 YES shares at $0.41 = $37.95  (raw f*=15.3% × 0.25 = 3.81%)
+  Risk gates: ✓ kelly  ✓ liquidity  ✓ correlation  ✓ concentration  ✓ drawdown  ✓ sanity
 
 > buy cfb-uconn-flatl-2026-12-18-total-67pt5 5 no --paper --yes
 
@@ -130,6 +138,17 @@ Paper portfolio
 │ UConn vs. Florida Atlantic: O/U 67.5 │ NO   │   5.00 │ $0.79 │ $0.78 │ -$0.05 │    -- │
 └──────────────────────────────────────┴──────┴────────┴───────┴───────┴────────┴───────┘
 Cash: $996.05 · Positions (MTM): $3.90 · Equity: $999.95 · Settled: 0 (realized +$0.00)
+
+> review --paper
+
+Position review (paper) — 1 open
+┌────────────────────────┬──────┬────────┬───────┬──────────┬───────┬──────────┬───────────────┬─────────┬──────────────────────────────────────┐
+│ Market                 │ Side │ Shares │ Entry │ Best bid │  VWAP │ Est. P&L │ Model (range) │ Action  │ Why                                  │
+├────────────────────────┼──────┼────────┼───────┼──────────┼───────┼──────────┼───────────────┼─────────┼──────────────────────────────────────┤
+│ cs2-b8-hotu-2026-12-19 │ YES  │     10 │ $0.49 │    $0.47 │ $0.47 │   -$0.20 │   50% (40–60) │ WATCH ⚠ │ expected end in 5h; +3.0pp for hold… │
+└────────────────────────┴──────┴────────┴───────┴──────────┴───────┴──────────┴───────────────┴─────────┴──────────────────────────────────────┘
+Positions from pmbot's local ledger only, not every position in the wallet.
+Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 ```
 
 ## Commands
@@ -141,7 +160,7 @@ Cash: $996.05 · Positions (MTM): $3.90 · Equity: $999.95 · Settled: 0 (realiz
 | `market <ref>` | One market's detail card: prices, spread, liquidity grade, tick size, minimum order size, end date (`--verbose` adds resolution text) |
 | `book <ref> [--side yes\|no]` | Order book depth for one outcome, best levels first |
 | `history <ref> [1h\|6h\|1d\|1w\|1m\|max]` | YES price history as a sparkline |
-| `analyze <ref>` | Deep research → independent probability → edge vs. market → half-Kelly size → 6 risk gates. Offers to place the trade when every gate passes. `--refresh` forces a new research run |
+| `analyze <ref>` | Deep research → independent probability with a plausible range and three method estimates → edge vs. market → half- or quarter-Kelly size → 6 risk gates. Offers to place the trade when every gate passes. `--refresh` forces a new research run |
 | `scan` | Research the most active markets and rank them by edge; raises alerts above `alerts.min_edge`. `--dry-run` uses cached research only (free) |
 | `edges` | Latest stored edge per market (no research, no cost) |
 | `watch <ref>` | Live order-book ticker for one market |
@@ -152,6 +171,7 @@ Cash: $996.05 · Positions (MTM): $3.90 · Equity: $999.95 · Settled: 0 (realiz
 | `cancel <order_id>` | Cancel a resting order |
 | `orders` | Open (resting) orders on the exchange |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
+| `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell` |
 | `trades` | Local trade ledger |
 | `settle` | Sync resolutions: settle local/paper positions and label edge history with outcomes |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
@@ -232,14 +252,24 @@ pmbot edges --min-edge 5                 # stored edges, no research
 
 Every AI-originated trade (`analyze`, the chat agent) must pass all six checks in `src/pmbot/risk/gate.py`:
 
-1. **Kelly** — `f* = (q − c)/(1 − c)` on the side with the larger executable edge (NO ask = 1 − YES bid), × `risk.kelly_multiplier` (0.5), capped at `risk.max_position_pct` (10%), haircut on thin books.
+1. **Kelly** — `f* = (q − c)/(1 − c)` on the side with the larger executable edge (NO ask = 1 − YES bid), × `risk.kelly_multiplier` (0.5), capped at `risk.max_position_pct` (10%), haircut on thin books. The multiplier drops to `risk.kelly_multiplier_uncertain` (0.25) when the report has low confidence, evidence grade C/D, possible market-price anchoring, a plausible range wider than `research.max_range_width` or no range at all, or method estimates that disagree or are missing; `kelly.multiplier_reasons` says which. `kelly.conservative_edge` (the edge at the unfavourable end of the range) only raises a warning.
 2. **Liquidity** — spread ≤ `risk.max_spread`, 24h volume ≥ `risk.min_volume_24h`.
 3. **Correlation** — ≤ `risk.max_per_category` per category; at most one leg per neg-risk event.
 4. **Concentration** — ≤ `risk.max_positions` open positions.
 5. **Drawdown** — latest snapshot below `risk.max_drawdown`.
 6. **Sanity** — the market is not near-certain (outside `risk.min_market_prob`–`risk.max_market_prob`), and the model's gap to the market is not above `risk.max_edge` (usually a model error, such as a probability for the wrong side).
 
-Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`.
+Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
+
+The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `analyze_market`. A direct `buy` or the agent's `place_order` can still order more shares, up to the mandate caps.
+
+### Known Limitations
+
+- Direct `buy`/`sell` and the agent's `place_order` do not run the six risk gates; only `analyze` does. The mandate, kill switch and circuit breaker do apply to every order.
+- The kill switch blocks sells too, so it cannot be used to wind down exposure; `review` marks its suggested sells as blocked while it is on.
+- The circuit breaker reads the latest stored risk snapshot, which can be old.
+- Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
+- Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
 
 ### Backtesting
 
@@ -418,6 +448,12 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.daily_limit` | `50` | Research runs per UTC day |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
+| `research.max_range_width` | `0.2` | A plausible range wider than this sizes at the uncertain Kelly multiplier |
+| `research.max_method_spread` | `0.25` | Method estimates further apart than this → "methods disagree" |
+| `risk.kelly_multiplier_uncertain` | `0.25` | Kelly fraction for uncertain estimates (never above `risk.kelly_multiplier`) |
+| `review.min_hold_edge` | `0.02` | Below this hold edge, `review` says REASSESS |
+| `review.exit_edge_buffer` | `0.01` | `review` says EXIT once selling beats holding by more than this |
+| `review.ending_soon_hours` | `24` | `review` says WATCH this close to the expected end |
 | `model` | *(empty)* | Overrides `DEFAULT_MODEL` when set |
 | `scan.interval` | `60` | `watch --scan` interval in minutes |
 | `scan.limit` | `25` | Markets per scan |
