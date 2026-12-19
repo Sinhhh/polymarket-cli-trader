@@ -21,7 +21,13 @@ from pmbot.research.types import ResearchOutput
 from pmbot.utils.bot_config import set_bot_setting
 from test_review import book, far_end, fill, report
 
-OUTPUT = ResearchOutput(**{k: v for k, v in report().model_dump().items() if k in ResearchOutput.model_fields})
+OUTPUT = ResearchOutput(
+    **{
+        k: v
+        for k, v in report().model_dump().items()
+        if k in ResearchOutput.model_fields
+    }
+)
 
 
 class Prov:
@@ -33,7 +39,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
     set_bot_setting("history.book_levels", 5)
     state: dict[str, Any] = {"bid": 0.6, "orders": 0, "books": []}
-    market = make_market(end_date=far_end(), best_bid=0.59, best_ask=0.61, last_trade_price=0.6)
+    market = make_market(
+        end_date=far_end(), best_bid=0.59, best_ask=0.61, last_trade_price=0.6
+    )
 
     def fake_fetch(ids: list[str], *, closed: bool | None) -> Any:
         from pmbot.polymarket.public import MarketFetch
@@ -43,7 +51,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def fake_book(asset_id: str) -> PmOrderBook:
         state["books"].append(asset_id)
         b = book([(state["bid"], 1000)], asset_id)
-        b.timestamp = 1_797_000_000.0 + len(state["books"])  # new exchange time per fetch
+        b.timestamp = 1_797_000_000.0 + len(
+            state["books"]
+        )  # new exchange time per fetch
         return b
 
     def no_orders(*a: Any, **k: Any) -> Any:
@@ -67,7 +77,10 @@ def run(db: Any, *argv: str) -> Any:
 
 
 def observations(db: Any) -> list[dict[str, Any]]:
-    return [e["payload"] | {"_id": e["id"]} for e in store.events(db, store.REVIEW_OBSERVATION)]
+    return [
+        e["payload"] | {"_id": e["id"]}
+        for e in store.events(db, store.REVIEW_OBSERVATION)
+    ]
 
 
 class TestShadowReview:
@@ -88,7 +101,12 @@ class TestShadowReview:
         assert len({o["run_id"] for o in obs}) == 1
         yes = next(o for o in obs if o["side"] == "yes")
         assert yes["report_id"] == env["report"].id and yes["position_id"] is not None
-        assert yes["mode"] == "paper" and yes["action"] in ("HOLD", "WATCH", "REASSESS", "EXIT")
+        assert yes["mode"] == "paper" and yes["action"] in (
+            "HOLD",
+            "WATCH",
+            "REASSESS",
+            "EXIT",
+        )
         assert yes["model_prob_held"] == pytest.approx(OUTPUT.probability_yes)
         assert yes["hold_edge"] == pytest.approx(OUTPUT.probability_yes - 0.6)
         assert yes["prob_low_held"] == OUTPUT.probability_low
@@ -102,7 +120,9 @@ class TestShadowReview:
         assert any("Recorded 2 review observation(s)" in n for n in res.data.notes)
         assert env["orders"] == 0
 
-    def test_repeated_observations_are_kept_and_marked(self, env: dict[str, Any]) -> None:
+    def test_repeated_observations_are_kept_and_marked(
+        self, env: dict[str, Any]
+    ) -> None:
         db = env["db"]
         apply_buy_fill(db, fill())
         run(db, "--paper", "--record")
@@ -113,8 +133,14 @@ class TestShadowReview:
         assert first["run_id"] != second["run_id"]
         # Unchanged although the exchange timestamp moved: content is compared.
         assert second["book_at"] != first["book_at"]
-        assert second["unchanged_since_prev"] is True and second["prev_event_id"] == first["_id"]
-        assert third["unchanged_since_prev"] is False and third["prev_event_id"] == second["_id"]
+        assert (
+            second["unchanged_since_prev"] is True
+            and second["prev_event_id"] == first["_id"]
+        )
+        assert (
+            third["unchanged_since_prev"] is False
+            and third["prev_event_id"] == second["_id"]
+        )
 
     def test_modes_are_separate(self, env: dict[str, Any]) -> None:
         db = env["db"]

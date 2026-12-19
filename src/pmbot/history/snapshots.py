@@ -70,7 +70,9 @@ def book_record(
     return {
         "asset_id": asset_id or book.asset_id,
         "source": "polymarket-clob",
-        "status": "ok" if (book.bids or book.asks) else "empty",  # the book, not the kept levels
+        "status": (
+            "ok" if (book.bids or book.asks) else "empty"
+        ),  # the book, not the kept levels
         "error": None,
         "fetched_at": fetched_at,
         "exchange_ts": book.timestamp,
@@ -106,14 +108,20 @@ def fetch_books(
         try:
             out[side] = BookFetch(asset, fetcher(asset), now_sec())
         except Exception as err:  # noqa: BLE001 — kept in the result, not raised
-            out[side] = BookFetch(asset, None, now_sec(), f"{type(err).__name__}: {err}"[:160])
+            out[side] = BookFetch(
+                asset, None, now_sec(), f"{type(err).__name__}: {err}"[:160]
+            )
     return out
 
 
-def book_records(fetched: dict[str, BookFetch], levels: int | None = None) -> dict[str, dict[str, Any]]:
+def book_records(
+    fetched: dict[str, BookFetch], levels: int | None = None
+) -> dict[str, dict[str, Any]]:
     n = book_levels() if levels is None else levels
     return {
-        side: book_record(f.asset_id, f.book, levels=n, fetched_at=f.fetched_at, error=f.error)
+        side: book_record(
+            f.asset_id, f.book, levels=n, fetched_at=f.fetched_at, error=f.error
+        )
         for side, f in fetched.items()
     }
 
@@ -156,7 +164,9 @@ def write_market_snapshot(
     return (None, err) if err else (sid, None)
 
 
-def latest_data_time(quote: dict[str, Any], books: dict[str, dict[str, Any]]) -> int | None:
+def latest_data_time(
+    quote: dict[str, Any], books: dict[str, dict[str, Any]]
+) -> int | None:
     """The newest local observation time among the inputs of a decision."""
     times = [quote.get("observed_by")] + [b.get("fetched_at") for b in books.values()]
     known = [int(t) for t in times if isinstance(t, int | float)]

@@ -83,8 +83,15 @@ class MarketTiming:
 
 def _final(m: PmMarket) -> bool:
     y, n = m.yes.price, m.no.price
-    snapped = y is not None and ((y >= 0.99 and (n is None or n <= 0.01)) or (y <= 0.01 and (n is None or n >= 0.99)))
-    return snapped or m.resolution_status == "resolved" or (m.uma_resolution_status or "") in _FINAL_UMA
+    snapped = y is not None and (
+        (y >= 0.99 and (n is None or n <= 0.01))
+        or (y <= 0.01 and (n is None or n >= 0.99))
+    )
+    return (
+        snapped
+        or m.resolution_status == "resolved"
+        or (m.uma_resolution_status or "") in _FINAL_UMA
+    )
 
 
 def market_timing(m: PmMarket, now: float | None = None) -> MarketTiming:

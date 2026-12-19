@@ -67,7 +67,9 @@ def forecast_payload(
         "market_prob_at": market_prob,
         "p_low": out.probability_low,
         "p_high": out.probability_high,
-        "methods": [{"method": me.method, "p": me.probability} for me in out.method_estimates],
+        "methods": [
+            {"method": me.method, "p": me.probability} for me in out.method_estimates
+        ],
         "confidence": out.confidence,
         "normalization_notes": list(out.normalization_notes),
         # Timing class at forecast time: only PRE_EVENT / OPEN_WINDOW forecasts are
@@ -92,7 +94,9 @@ def _kelly_view(d: AnalyzeData) -> dict[str, Any] | None:
         "limit_price": k.limit_price,
         "gamma_ask": k.gamma_ask,
         "gamma_clob_gap": (
-            round(k.best_ask - k.gamma_ask, 6) if k.best_ask is not None and k.gamma_ask is not None else None
+            round(k.best_ask - k.gamma_ask, 6)
+            if k.best_ask is not None and k.gamma_ask is not None
+            else None
         ),
         "full_kelly_shares": k.full_kelly_shares,
         "levels_used": k.levels_used,
@@ -103,7 +107,9 @@ def _kelly_view(d: AnalyzeData) -> dict[str, Any] | None:
         "multiplier": k.multiplier,
         "multiplier_reasons": list(k.multiplier_reasons),
         "liquidity_adjusted": k.liquidity_adjusted,
-        "liquidity_haircut": (num_setting("risk.liquidity_haircut") if k.liquidity_adjusted else 1.0),
+        "liquidity_haircut": (
+            num_setting("risk.liquidity_haircut") if k.liquidity_adjusted else 1.0
+        ),
         "adjusted_fraction": k.adjusted_fraction,
         "shares": k.shares,
         "dollars": k.dollars,
@@ -161,7 +167,11 @@ def decision_payload(
         "risk_gate": (
             {
                 "passed": gate.passed,
-                "failed": [{"name": ch.name, "reason": ch.reason} for ch in gate.checks if not ch.passed],
+                "failed": [
+                    {"name": ch.name, "reason": ch.reason}
+                    for ch in gate.checks
+                    if not ch.passed
+                ],
             }
             if gate
             else None
@@ -219,7 +229,10 @@ VERIFIED_UMA = frozenset({"resolved", "settled"})
 def resolution_verification(m: PmMarket) -> str:
     """'verified' when the exchange itself says the market is resolved; otherwise
     the outcome rests on closed-market prices alone and is not recorded."""
-    if m.closed and ((m.uma_resolution_status or "") in VERIFIED_UMA or m.resolution_status == "resolved"):
+    if m.closed and (
+        (m.uma_resolution_status or "") in VERIFIED_UMA
+        or m.resolution_status == "resolved"
+    ):
         return "verified"
     return "unverified"
 

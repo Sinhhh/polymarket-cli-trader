@@ -80,7 +80,16 @@ def flat_book(m: PmMarket, asset_id: str) -> Any:
     bid = m.best_bid if yes else (1 - m.best_ask if m.best_ask is not None else None)
     asks = [BookLevel(round(ask, 4), 1e7)] if ask is not None and 0 < ask < 1 else []
     bids = [BookLevel(round(bid, 4), 1e7)] if bid is not None and 0 < bid < 1 else []
-    return PmOrderBook(asset_id, bids, asks, bids[0].price if bids else None, asks[0].price if asks else None, None, None, None)
+    return PmOrderBook(
+        asset_id,
+        bids,
+        asks,
+        bids[0].price if bids else None,
+        asks[0].price if asks else None,
+        None,
+        None,
+        None,
+    )
 
 
 @pytest.fixture(autouse=True)

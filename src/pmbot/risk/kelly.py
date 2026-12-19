@@ -219,7 +219,9 @@ def kelly_on_books(
     adjusted = fraction * multiplier * liquidity_haircut
     target = n_full * multiplier * liquidity_haircut
     depth_limited = exhausted
-    capped = walk_buy(asks, target, max_price=worst, max_cost=max_position_pct * bankroll)
+    capped = walk_buy(
+        asks, target, max_price=worst, max_cost=max_position_pct * bankroll
+    )
     shares = capped.fillable_shares
     # The order must also pass the mandate, which measures shares × limit (the
     # marginal price), not the VWAP cost: size within it so the offer can execute.

@@ -129,9 +129,7 @@ def normalize_market(m: Any) -> PmMarket:
         resolution_source=_get(m, "resolution", "source"),
         closed_time=_iso(_get(m, "state", "closed_time")),
         resolution_status=_enum_str(_get(m, "resolution", "resolution_status")),
-        uma_resolution_status=_enum_str(
-            _get(m, "resolution", "uma_resolution_status")
-        ),
+        uma_resolution_status=_enum_str(_get(m, "resolution", "uma_resolution_status")),
         event_start=_iso(_get(m, "sports", "game_start_time")),
     )
 

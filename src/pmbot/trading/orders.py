@@ -169,9 +169,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         if not filled:
             filled_shares = req.shares
         elif partial:
-            paper_note = (
-                f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${bound:.3f})"
-            )
+            paper_note = f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${bound:.3f})"
         result = PmOrderResult(
             order_id=f"paper-{now_sec()}-{secrets.token_hex(3)}",
             status=("partial" if partial else "matched") if filled else "unfilled",

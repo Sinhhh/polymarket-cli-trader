@@ -64,7 +64,12 @@ class Prov:
         return self.out
 
 
-def book(asset: str, bids: list[tuple[float, float]], asks: list[tuple[float, float]], ts: float = 1_700_000_000.5) -> PmOrderBook:
+def book(
+    asset: str,
+    bids: list[tuple[float, float]],
+    asks: list[tuple[float, float]],
+    ts: float = 1_700_000_000.5,
+) -> PmOrderBook:
     b = [BookLevel(p, s) for p, s in bids]
     a = [BookLevel(p, s) for p, s in asks]
     return PmOrderBook(
@@ -80,7 +85,12 @@ def book(asset: str, bids: list[tuple[float, float]], asks: list[tuple[float, fl
 
 
 BOOKS = {
-    "yes-asset": book("yes-asset", [(0.49 - i / 100, 100) for i in range(7)], [(0.51 + i / 100, 80) for i in range(7)], ts=1_700_000_001.0),
+    "yes-asset": book(
+        "yes-asset",
+        [(0.49 - i / 100, 100) for i in range(7)],
+        [(0.51 + i / 100, 80) for i in range(7)],
+        ts=1_700_000_001.0,
+    ),
     "no-asset": book("no-asset", [(0.49, 50)], [(0.51, 40)], ts=1_700_000_002.0),
 }
 
@@ -115,7 +125,12 @@ class TestVersions:
     def test_hashes_are_stable_content_hashes(self) -> None:
         assert len(prompt_hash()) == 12 and len(schema_hash()) == 12
         assert prompt_hash() == prompt_hash()
-        assert set(version_info()) == {"strategy", "pmbot", "prompt_hash", "schema_hash"}
+        assert set(version_info()) == {
+            "strategy",
+            "pmbot",
+            "prompt_hash",
+            "schema_hash",
+        }
 
     def test_config_snapshot_only_takes_listed_prefixes(self) -> None:
         snap = config_snapshot(DECISION_SETTING_PREFIXES)
@@ -134,12 +149,18 @@ class TestForecastEvents:
         f = forecasts[0]["payload"]
         assert f["report_id"] == first.report.id
         assert f["p"] == 0.6 and f["p_low"] == 0.52 and f["p_high"] == 0.68
-        assert [m["method"] for m in f["methods"]] == ["base_rate", "decomposition", "evidence"]
+        assert [m["method"] for m in f["methods"]] == [
+            "base_rate",
+            "decomposition",
+            "evidence",
+        ]
         assert f["market_prob_at"] == 0.5 and f["category"] == "Politics"
         assert f["versions"]["prompt_hash"] == prompt_hash()
         assert f["v"] == 1 and f["provider"] == "fake" and f["grade"] == "B"
 
-    def test_disabled_history_keeps_the_old_research_audit(self, home: Path, prov: Prov) -> None:
+    def test_disabled_history_keeps_the_old_research_audit(
+        self, home: Path, prov: Prov
+    ) -> None:
         set_bot_setting("history.enabled", False)
         db = create_db(":memory:")
         analyze(db)
@@ -149,7 +170,9 @@ class TestForecastEvents:
 
 
 class TestDecisionEvents:
-    def test_decision_uses_the_report_actually_used(self, home: Path, prov: Prov) -> None:
+    def test_decision_uses_the_report_actually_used(
+        self, home: Path, prov: Prov
+    ) -> None:
         db = create_db(":memory:")
         first = analyze(db)
         second = analyze(db, source="agent")
@@ -172,10 +195,14 @@ class TestDecisionEvents:
         assert d1["pit_ok"] is True and d1["data_at"] <= d1["decision_at"]
         assert second.report.id == first.report.id
 
-    def test_rejections_are_listed(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_rejections_are_listed(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import pmbot.research as research
 
-        p = Prov(output(probability_yes=0.95, probability_low=0.9, probability_high=0.97))
+        p = Prov(
+            output(probability_yes=0.95, probability_low=0.9, probability_high=0.97)
+        )
         monkeypatch.setattr(research, "create_research_provider", lambda model=None: p)
         db = create_db(":memory:")
         analyze(db)
@@ -184,7 +211,9 @@ class TestDecisionEvents:
         assert gate["passed"] is False
         assert "sanity" in {x["name"] for x in gate["failed"]}
 
-    def test_config_change_changes_the_recorded_values(self, home: Path, prov: Prov) -> None:
+    def test_config_change_changes_the_recorded_values(
+        self, home: Path, prov: Prov
+    ) -> None:
         db = create_db(":memory:")
         analyze(db)
         set_bot_setting("risk.kelly_multiplier", 0.3)
@@ -195,7 +224,9 @@ class TestDecisionEvents:
 
 
 class TestBookSnapshots:
-    def test_snapshot_has_both_books_and_their_timestamps(self, home: Path, prov: Prov) -> None:
+    def test_snapshot_has_both_books_and_their_timestamps(
+        self, home: Path, prov: Prov
+    ) -> None:
         set_bot_setting("history.book_levels", 5)
         db = create_db(":memory:")
         fetched: list[str] = []
@@ -212,10 +243,16 @@ class TestBookSnapshots:
         assert snap is not None and snap["context"] == "analyze"
         yes, no = snap["books"]["yes"], snap["books"]["no"]
         assert yes["asset_id"] == "yes-asset" and no["asset_id"] == "no-asset"
-        assert yes["exchange_ts"] == 1_700_000_001.0 and no["exchange_ts"] == 1_700_000_002.0
+        assert (
+            yes["exchange_ts"] == 1_700_000_001.0
+            and no["exchange_ts"] == 1_700_000_002.0
+        )
         assert len(yes["bids"]) == 5 and yes["levels_available"]["bids"] == 7
         assert yes["incomplete"] is False and no["incomplete"] is True
-        assert snap["quote"]["best_bid"] == 0.49 and snap["quote"]["source"] == "polymarket-gamma"
+        assert (
+            snap["quote"]["best_bid"] == 0.49
+            and snap["quote"]["source"] == "polymarket-gamma"
+        )
         assert d["payload"]["book_status"] == {"yes": "ok", "no": "ok"}
         # Books were fetched before the decision: point-in-time holds.
         assert max(yes["fetched_at"], no["fetched_at"]) <= d["payload"]["decision_at"]
@@ -234,24 +271,41 @@ class TestBookSnapshots:
         snap = store.find_snapshot(d["payload"]["snapshot_id"])
         assert snap and "clob down" in snap["books"]["yes"]["error"]
 
-    def test_books_priced_but_not_written_when_levels_is_zero(self, home: Path, prov: Prov) -> None:
+    def test_books_priced_but_not_written_when_levels_is_zero(
+        self, home: Path, prov: Prov
+    ) -> None:
         db = create_db(":memory:")
         calls: list[str] = []
-        d = analyze(db, book_fetcher=lambda a: calls.append(a) or BOOKS[a])  # levels = 0
+        d = analyze(
+            db, book_fetcher=lambda a: calls.append(a) or BOOKS[a]
+        )  # levels = 0
         assert calls == ["yes-asset", "no-asset"]  # sizing needs them
         assert d.kelly is not None and d.kelly.pricing_source == "clob"
         payload = all_events(db, store.DECISION)[0]["payload"]
-        assert payload["snapshot_id"] is None and payload["book_status"] == {"yes": "ok", "no": "ok"}
+        assert payload["snapshot_id"] is None and payload["book_status"] == {
+            "yes": "ok",
+            "no": "ok",
+        }
         assert not (home / "snapshots").exists()
 
     def test_no_books_for_untradable_markets(self, home: Path, prov: Prov) -> None:
         db = create_db(":memory:")
         calls: list[str] = []
         set_bot_setting("history.book_levels", 5)
-        d = analyze(db, market=make_market(accepting_orders=False), book_fetcher=lambda a: calls.append(a) or BOOKS[a])
+        d = analyze(
+            db,
+            market=make_market(accepting_orders=False),
+            book_fetcher=lambda a: calls.append(a) or BOOKS[a],
+        )
         assert calls == []
-        assert d.kelly is not None and d.kelly.shares == 0 and "not accepting orders" in (d.kelly.skipped_reason or "")
-        assert all(e["payload"]["snapshot_id"] is None for e in all_events(db, store.DECISION))
+        assert (
+            d.kelly is not None
+            and d.kelly.shares == 0
+            and "not accepting orders" in (d.kelly.skipped_reason or "")
+        )
+        assert all(
+            e["payload"]["snapshot_id"] is None for e in all_events(db, store.DECISION)
+        )
 
     def test_sizing_is_unchanged_by_recording(self, home: Path, prov: Prov) -> None:
         db = create_db(":memory:")
@@ -259,7 +313,10 @@ class TestBookSnapshots:
         set_bot_setting("history.enabled", False)
         without = analyze(create_db(":memory:")).kelly
         assert with_history is not None and without is not None
-        assert (with_history.shares, with_history.side) == (without.shares, without.side)
+        assert (with_history.shares, with_history.side) == (
+            without.shares,
+            without.side,
+        )
 
 
 class TestJsonl:
@@ -308,8 +365,18 @@ def closed_market(**over: Any) -> Any:
 class TestResolution:
     def test_only_verified_outcomes_are_recorded(self) -> None:
         db = create_db(":memory:")
-        assert hevents.record_resolution(db, closed_market(uma_resolution_status="proposed"), True) == "unverified"
-        assert hevents.record_resolution(db, closed_market(uma_resolution_status=None), True) == "unverified"
+        assert (
+            hevents.record_resolution(
+                db, closed_market(uma_resolution_status="proposed"), True
+            )
+            == "unverified"
+        )
+        assert (
+            hevents.record_resolution(
+                db, closed_market(uma_resolution_status=None), True
+            )
+            == "unverified"
+        )
         assert hevents.record_resolution(db, closed_market(), True) is None
         assert hevents.record_resolution(db, closed_market(), True) == "duplicate"
         [r] = all_events(db, store.RESOLUTION)
@@ -322,7 +389,9 @@ class TestResolution:
         m = closed_market(uma_resolution_status=None, resolution_status="resolved")
         assert hevents.resolution_verification(m) == "verified"
 
-    def test_settle_records_outcomes_of_forecasts_without_positions(self, home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_settle_records_outcomes_of_forecasts_without_positions(
+        self, home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from pmbot.eval import settle
         from pmbot.polymarket.public import MarketFetch
 
@@ -354,19 +423,27 @@ class TestResolution:
         db = create_db(":memory:")
         analyze(db)
         m = closed_market(uma_resolution_status=None)
-        monkeypatch.setattr(settle, "fetch_markets_by_ids", lambda ids, *, closed: MarketFetch(markets={m.id: m}))
+        monkeypatch.setattr(
+            settle,
+            "fetch_markets_by_ids",
+            lambda ids, *, closed: MarketFetch(markets={m.id: m}),
+        )
         s = settle.sync_settlements(db)
         assert s.edges_resolved == 1 and s.resolutions_unverified == 1
         assert all_events(db, store.RESOLUTION) == []
 
 
 class TestScanSignals:
-    def test_only_candidates_past_the_edge_filter(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_only_candidates_past_the_edge_filter(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from pmbot.commands import scan
 
         markets = [
             make_market(id="1", slug="a"),  # model 0.6 vs 0.5 → 10pp
-            make_market(id="2", slug="b", best_bid=0.57, best_ask=0.59, last_trade_price=0.58),  # 2pp
+            make_market(
+                id="2", slug="b", best_bid=0.57, best_ask=0.59, last_trade_price=0.58
+            ),  # 2pp
         ]
         p = Prov()
         monkeypatch.setattr(scan, "list_top_markets", lambda **_: markets)
@@ -381,7 +458,9 @@ class TestScanSignals:
         assert len(all_events(db, store.FORECAST)) == 2
 
 
-def test_no_credentials_in_recorded_events(home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_credentials_in_recorded_events(
+    home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch
+) -> None:
     key = "0x" + "1f" * 32
     monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", key)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-SECRET123")
@@ -391,5 +470,7 @@ def test_no_credentials_in_recorded_events(home: Path, prov: Prov, monkeypatch: 
     blobs = [r[0] for r in db.execute("SELECT payload FROM audit_log").fetchall()]
     blobs += [p.read_text() for p in store.iter_snapshot_files()]
     text = "\n".join(blobs)
-    assert blobs and key not in text and "sk-ant" not in text and "SECRET123" not in text
+    assert (
+        blobs and key not in text and "sk-ant" not in text and "SECRET123" not in text
+    )
     json.loads(blobs[0])

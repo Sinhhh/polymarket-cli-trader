@@ -15,7 +15,13 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import now_sec
 from .snapshots import book_levels, book_record
-from .store import REVIEW_OBSERVATION, append_snapshot, events, new_snapshot_id, record_event
+from .store import (
+    REVIEW_OBSERVATION,
+    append_snapshot,
+    events,
+    new_snapshot_id,
+    record_event,
+)
 from .versions import (
     EVENT_SCHEMA_VERSION,
     REVIEW_SETTING_PREFIXES,
@@ -46,7 +52,9 @@ def _warnings(row: ReviewRow, fetched: FetchedBook | None, paper: bool) -> list[
     if fetched is not None and fetched.error:
         out.append(f"order book error: {fetched.error}")
     if row.unliquidated_shares:
-        out.append(f"bids absorb only {row.liquidatable_shares:g}/{row.shares:g} shares")
+        out.append(
+            f"bids absorb only {row.liquidatable_shares:g}/{row.shares:g} shares"
+        )
     if fetched is not None and fetched.book is not None and not fetched.book.bids:
         out.append("no bids in the book")
     if not paper:
@@ -57,7 +65,8 @@ def _warnings(row: ReviewRow, fetched: FetchedBook | None, paper: bool) -> list[
 def _same(prev: dict[str, Any], cur: dict[str, Any]) -> bool:
     """Nothing the action depends on moved: same action and report, same best bid,
     VWAP and liquidatable shares, hold edge within tolerance. The book's exchange
-    timestamp is not compared — it changes on every fetch even when the book does not."""
+    timestamp is not compared — it changes on every fetch even when the book does not.
+    """
     keys = ("action", "report_id", "best_bid", "gross_vwap", "liquidatable_shares")
     if any(prev.get(k) != cur[k] for k in keys):
         return False
@@ -67,7 +76,9 @@ def _same(prev: dict[str, Any], cur: dict[str, Any]) -> bool:
     return abs(a - b) < _EDGE_TOLERANCE
 
 
-def _previous(db: sqlite3.Connection, position_id: int | None, mode: str) -> dict[str, Any] | None:
+def _previous(
+    db: sqlite3.Connection, position_id: int | None, mode: str
+) -> dict[str, Any] | None:
     if position_id is None:
         return None
     for e in reversed(events(db, REVIEW_OBSERVATION)):

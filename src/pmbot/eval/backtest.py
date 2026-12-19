@@ -80,11 +80,16 @@ def run_backtest(
     Edge rows at or after it are dropped before the first edge is picked."""
     closes = resolution_times or {}
     window = edges_since(db, int(now_sec() - days * 86_400))
-    valid = [r for r in window if r["market_id"] not in closes or r["timestamp"] < closes[r["market_id"]]]
+    valid = [
+        r
+        for r in window
+        if r["market_id"] not in closes or r["timestamp"] < closes[r["market_id"]]
+    ]
     rows = [
         r
         for r in _first_per_market(valid)
-        if (not category or (r["category"] or "").lower() == category.lower()) and min_price <= r["market_prob"] <= max_price
+        if (not category or (r["category"] or "").lower() == category.lower())
+        and min_price <= r["market_prob"] <= max_price
     ]
     signals: list[BacktestSignal] = []
     model_f: list[Forecast] = []
@@ -98,7 +103,11 @@ def run_backtest(
             continue
         side = "yes" if r["edge"] > 0 else "no"
         entry = r["market_prob"] if side == "yes" else 1 - r["market_prob"]
-        now: Any = outcome if outcome is not None else (current_prices or {}).get(r["market_id"])
+        now: Any = (
+            outcome
+            if outcome is not None
+            else (current_prices or {}).get(r["market_id"])
+        )
         exit_ = None if now is None else (now if side == "yes" else 1 - now)
         signals.append(
             BacktestSignal(

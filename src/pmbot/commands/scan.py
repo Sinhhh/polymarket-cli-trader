@@ -116,7 +116,12 @@ def run_scan(
             # the result may be public (in play, past the end, result proposed).
             timing = market_timing(m, gate_now)
             if not timing.research_allowed:
-                blocked.append({"market": m.slug or m.id, "reason": f"{timing.status}: {timing.reason}"})
+                blocked.append(
+                    {
+                        "market": m.slug or m.id,
+                        "reason": f"{timing.status}: {timing.reason}",
+                    }
+                )
                 continue
             candidates.append(m)
     candidates = candidates[:limit]

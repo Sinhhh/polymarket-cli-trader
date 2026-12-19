@@ -42,7 +42,9 @@ def history_enabled() -> bool:
     return bool_setting("history.enabled")
 
 
-def record_event(db: sqlite3.Connection, type_: str, market_id: str | None, payload: dict[str, Any]) -> str | None:
+def record_event(
+    db: sqlite3.Connection, type_: str, market_id: str | None, payload: dict[str, Any]
+) -> str | None:
     """Append one event to audit_log. Returns an error message instead of raising."""
     try:
         audit(db, type_, market_id, {"v": EVENT_SCHEMA_VERSION, **payload})
@@ -74,7 +76,9 @@ def events(
         except (TypeError, ValueError):
             continue
         if isinstance(payload, dict):
-            out.append({"id": r[0], "timestamp": r[1], "market_id": r[2], "payload": payload})
+            out.append(
+                {"id": r[0], "timestamp": r[1], "market_id": r[2], "payload": payload}
+            )
     return out
 
 

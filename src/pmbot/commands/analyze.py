@@ -83,7 +83,9 @@ def analyze_market(
     # prices on them, and the snapshot records exactly what sizing saw.
     record = history_enabled()
     fetched = (
-        fetch_books(market, book_fetcher or fetch_order_book) if is_tradable(market) else {}
+        fetch_books(market, book_fetcher or fetch_order_book)
+        if is_tradable(market)
+        else {}
     )
     books = book_records(fetched) if record else {}
     edge = compute_edge(market, report.probability_yes, report.evidence_grade)
@@ -99,8 +101,15 @@ def analyze_market(
         else None
     )
     kelly = (
-        _size(market, report.probability_yes, bankroll.available, fetched,
-              multiplier=multiplier, multiplier_reasons=reasons, prob_range=prob_range)
+        _size(
+            market,
+            report.probability_yes,
+            bankroll.available,
+            fetched,
+            multiplier=multiplier,
+            multiplier_reasons=reasons,
+            prob_range=prob_range,
+        )
         if edge
         else None
     )
@@ -135,7 +144,12 @@ def analyze_market(
         )
     if record:
         data.warnings += _record_decision(
-            db, data, source=source, paper=paper, books=books, observed_by=quote_observed_by
+            db,
+            data,
+            source=source,
+            paper=paper,
+            books=books,
+            observed_by=quote_observed_by,
         )
     return data
 
@@ -161,14 +175,18 @@ def _size(
         if f.book is None:
             problems.append(f"{side.upper()} book unavailable ({f.error or 'no data'})")
         elif now_sec() - f.fetched_at > max_age:
-            problems.append(f"{side.upper()} book is {now_sec() - f.fetched_at}s old (max {max_age:g}s)")
+            problems.append(
+                f"{side.upper()} book is {now_sec() - f.fetched_at}s old (max {max_age:g}s)"
+            )
     if problems:
         info = kelly_for_market(market, model_prob, bankroll, **kw)
         return replace(
             info,
             shares=0.0,
             dollars=0.0,
-            skipped_reason="No CLOB sizing: " + "; ".join(problems) + ". Gamma-quote figures are informational only.",
+            skipped_reason="No CLOB sizing: "
+            + "; ".join(problems)
+            + ". Gamma-quote figures are informational only.",
         )
     books = {side: f.book for side, f in fetched.items() if f.book is not None}
     return kelly_for_market(market, model_prob, bankroll, books=books, **kw)

@@ -42,7 +42,13 @@ BOOTSTRAP_ITERATIONS = 1000
 BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
 LOG_LOSS_EPS = 1e-6
 
-STATUSES = ("resolved", "unresolved", "after_resolution", "in_play", "post_scheduled_end")
+STATUSES = (
+    "resolved",
+    "unresolved",
+    "after_resolution",
+    "in_play",
+    "post_scheduled_end",
+)
 # Timing classes the pre-event gate lets through; anything else is not a forecast.
 _PRE_EVENT_TIMING = frozenset({"PRE_EVENT", "OPEN_WINDOW", "TIMING_UNKNOWN"})
 
@@ -68,12 +74,16 @@ class ForecastRecord:
     resolution_observed_at: int | None
     resolution_source: str | None  # "event" | "legacy_label"
     status: str = "unresolved"
-    timing: str | None = None  # MarketTiming status at forecast time (None: not recorded)
+    timing: str | None = (
+        None  # MarketTiming status at forecast time (None: not recorded)
+    )
     event_start_ts: int | None = None
 
     @property
     def horizon_hours(self) -> float | None:
-        return (self.end_ts - self.created_at) / 3600 if self.end_ts is not None else None
+        return (
+            (self.end_ts - self.created_at) / 3600 if self.end_ts is not None else None
+        )
 
 
 def _ts(iso: Any) -> int | None:
@@ -90,7 +100,11 @@ def classify(r: ForecastRecord) -> str:
     after the close is invalid whatever else is true."""
     if r.closed_ts is not None and r.created_at >= r.closed_ts:
         return "after_resolution"
-    if r.closed_ts is None and r.resolution_observed_at is not None and r.created_at >= r.resolution_observed_at:
+    if (
+        r.closed_ts is None
+        and r.resolution_observed_at is not None
+        and r.created_at >= r.resolution_observed_at
+    ):
         return "after_resolution"
     if r.event_start_ts is not None and r.created_at >= r.event_start_ts:
         return "in_play"
@@ -103,7 +117,9 @@ def classify(r: ForecastRecord) -> str:
     return "resolved"
 
 
-def load_forecasts(db: sqlite3.Connection, *, since: int | None = None) -> list[ForecastRecord]:
+def load_forecasts(
+    db: sqlite3.Connection, *, since: int | None = None
+) -> list[ForecastRecord]:
     """Every research report (one per forecast), joined with what is known about
     its market: category and scheduled end (forecast event, else the first edge
     row), and the outcome (RESOLUTION event, else the legacy edge label)."""
@@ -114,7 +130,9 @@ def load_forecasts(db: sqlite3.Connection, *, since: int | None = None) -> list[
             meta[rid] = e["payload"]
     edge_meta: dict[int, dict[str, Any]] = {}
     market_category: dict[str, str] = {}
-    for row in db.execute("SELECT report_id, market_id, category, end_date FROM edge_history ORDER BY timestamp ASC, id ASC").fetchall():
+    for row in db.execute(
+        "SELECT report_id, market_id, category, end_date FROM edge_history ORDER BY timestamp ASC, id ASC"
+    ).fetchall():
         if row[0] is not None:
             edge_meta.setdefault(row[0], {"category": row[2], "end_date": row[3]})
         if row[2]:
@@ -148,7 +166,11 @@ def load_forecasts(db: sqlite3.Connection, *, since: int | None = None) -> list[
         res = resolutions.get(mid)
         if res is not None and res.get("yes_won") is not None:
             outcome: int | None = 1 if res["yes_won"] else 0
-            closed_ts, observed, source = res.get("closed_ts"), res.get("observed_at"), "event"
+            closed_ts, observed, source = (
+                res.get("closed_ts"),
+                res.get("observed_at"),
+                "event",
+            )
         elif mid in legacy:
             outcome = int(legacy[mid][0])
             closed_ts, observed, source = None, legacy[mid][1], "legacy_label"
@@ -228,7 +250,11 @@ def _f(recs: Iterable[ForecastRecord]) -> list[Forecast]:
 
 
 def _fm(recs: Iterable[ForecastRecord]) -> list[Forecast]:
-    return [Forecast(r.market_prob_at, r.outcome) for r in recs if r.outcome is not None and r.market_prob_at is not None]
+    return [
+        Forecast(r.market_prob_at, r.outcome)
+        for r in recs
+        if r.outcome is not None and r.market_prob_at is not None
+    ]
 
 
 def cluster_bootstrap(
@@ -256,7 +282,10 @@ def cluster_bootstrap(
     if len(vals) < iterations // 2:
         return None
     vals.sort()
-    return vals[int(0.025 * len(vals))], vals[min(len(vals) - 1, int(0.975 * len(vals)))]
+    return (
+        vals[int(0.025 * len(vals))],
+        vals[min(len(vals) - 1, int(0.975 * len(vals)))],
+    )
 
 
 def _skill(recs: list[ForecastRecord]) -> float | None:
@@ -301,11 +330,19 @@ class CalibrationBucket:
     low_n: bool
 
 
-def calibration_table(recs: list[ForecastRecord], buckets: int = 10) -> list[CalibrationBucket]:
+def calibration_table(
+    recs: list[ForecastRecord], buckets: int = 10
+) -> list[CalibrationBucket]:
     out = []
     for i in range(buckets):
         lo, hi = i / buckets, (i + 1) / buckets
-        inb = [r for r in recs if r.outcome is not None and lo <= r.p and (r.p <= hi if i == buckets - 1 else r.p < hi)]
+        inb = [
+            r
+            for r in recs
+            if r.outcome is not None
+            and lo <= r.p
+            and (r.p <= hi if i == buckets - 1 else r.p < hi)
+        ]
         if not inb:
             continue
         yes = sum(r.outcome or 0 for r in inb)
@@ -428,7 +465,11 @@ def range_diagnostics(recs: list[ForecastRecord]) -> RangeDiagnostics:
     d = RangeDiagnostics(
         with_range=len(ranged),
         without_range=len(recs) - len(ranged),
-        mean_width=(sum((r.p_high or 0) - (r.p_low or 0) for r in ranged) / len(ranged) if ranged else None),
+        mean_width=(
+            sum((r.p_high or 0) - (r.p_low or 0) for r in ranged) / len(ranged)
+            if ranged
+            else None
+        ),
     )
     groups: dict[str, list[ForecastRecord]] = {}
     for r in ranged:
@@ -498,7 +539,9 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         unresolved=count["unresolved"],
         excluded_after_resolution=count["after_resolution"],
         excluded_post_scheduled_end=count["post_scheduled_end"],
-        legacy_outcome_labels=sum(1 for r in eligible if r.resolution_source == "legacy_label"),
+        legacy_outcome_labels=sum(
+            1 for r in eligible if r.resolution_source == "legacy_label"
+        ),
         without_market_baseline=sum(1 for r in eligible if r.market_prob_at is None),
         excluded_in_play=count["in_play"],
     )
@@ -516,7 +559,9 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
             f"{ci[1] * 100:+.0f}%): no evidence yet that the model beats the market."
         )
     if any(b.low_n for b in cal):
-        warnings.append(f"Calibration buckets with fewer than {MIN_BUCKET} forecasts are noise.")
+        warnings.append(
+            f"Calibration buckets with fewer than {MIN_BUCKET} forecasts are noise."
+        )
     if overview.excluded_post_scheduled_end:
         warnings.append(
             f"{overview.excluded_post_scheduled_end} forecast(s) made after the market's scheduled end "
@@ -528,7 +573,9 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
             "pending) were not scored: research may have seen the result."
         )
     if overview.excluded_after_resolution:
-        warnings.append(f"{overview.excluded_after_resolution} forecast(s) made after the market closed were not scored.")
+        warnings.append(
+            f"{overview.excluded_after_resolution} forecast(s) made after the market closed were not scored."
+        )
     if overview.legacy_outcome_labels:
         warnings.append(
             f"{overview.legacy_outcome_labels} outcome(s) come from legacy edge labels without a recorded "
@@ -541,7 +588,10 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         )
     return ForecastEvaluation(
         overview=overview,
-        metrics=[first_metrics if name == "first" else score_cohort(name, rs) for name, rs in groups.items()],
+        metrics=[
+            first_metrics if name == "first" else score_cohort(name, rs)
+            for name, rs in groups.items()
+        ],
         calibration_cohort="first",
         calibration=cal,
         breakdowns=breakdowns(first),

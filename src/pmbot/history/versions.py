@@ -70,7 +70,11 @@ def version_info() -> dict[str, str]:
 def config_snapshot(prefixes: tuple[str, ...]) -> dict[str, Any]:
     """Current values of the settings whose key starts with one of the prefixes.
     Settings hold thresholds only — no credentials live in config.json."""
-    return {k: get_bot_setting(k) for k in sorted(DEFAULT_SETTINGS) if k.startswith(prefixes)}
+    return {
+        k: get_bot_setting(k)
+        for k in sorted(DEFAULT_SETTINGS)
+        if k.startswith(prefixes)
+    }
 
 
 def config_hash(snapshot: dict[str, Any]) -> str:

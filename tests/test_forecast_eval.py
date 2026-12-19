@@ -56,19 +56,44 @@ def add_report(
         """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence,
              evidence_grade, market_prob_at, raw_json, created_at, expires_at)
            VALUES (?, ?, ?, 'fake', ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (market_id, market_id, market_id, model, p, confidence, grade, market_prob_at, json.dumps(raw), created, created + DAY),
+        (
+            market_id,
+            market_id,
+            market_id,
+            model,
+            p,
+            confidence,
+            grade,
+            market_prob_at,
+            json.dumps(raw),
+            created,
+            created + DAY,
+        ),
     )
     rid = int(cur.lastrowid or 0)
     end = end if end is not None else NOW + 30 * DAY
     if event:
-        store.record_event(db, store.FORECAST, market_id, {"report_id": rid, "category": category, "end_date": iso(end)})
+        store.record_event(
+            db,
+            store.FORECAST,
+            market_id,
+            {"report_id": rid, "category": category, "end_date": iso(end)},
+        )
     else:  # legacy report: metadata only in edge history
         edge(db, market_id, p, 0.5, created, report_id=rid, category=category, end=end)
     return rid
 
 
 def edge(
-    db: Any, mid: str, model: float, mkt: float, ts: int, *, report_id: int | None = None, category: str = "Sports", end: int | None = None
+    db: Any,
+    mid: str,
+    model: float,
+    mkt: float,
+    ts: int,
+    *,
+    report_id: int | None = None,
+    category: str = "Sports",
+    end: int | None = None,
 ) -> None:
     insert_edge(
         db,
@@ -93,11 +118,19 @@ def resolve(db: Any, mid: str, yes: bool, closed: int) -> None:
         db,
         store.RESOLUTION,
         mid,
-        {"yes_won": yes, "outcome": "YES" if yes else "NO", "closed_ts": closed, "observed_at": closed + 3600, "verification": "verified"},
+        {
+            "yes_won": yes,
+            "outcome": "YES" if yes else "NO",
+            "closed_ts": closed,
+            "observed_at": closed + 3600,
+            "verification": "verified",
+        },
     )
 
 
-def rec(p: float, outcome: int | None, market: str = "a", **over: Any) -> ForecastRecord:
+def rec(
+    p: float, outcome: int | None, market: str = "a", **over: Any
+) -> ForecastRecord:
     base: dict[str, Any] = {
         "report_id": 1,
         "market_id": market,
@@ -129,7 +162,9 @@ class TestMetrics:
         assert log_loss([Forecast(0.9, 0)]) == pytest.approx(-math.log(0.1))
         # A certain forecast that was wrong is clipped, not infinite.
         assert log_loss([Forecast(1.0, 0)]) == pytest.approx(-math.log(1e-6))
-        assert log_loss([Forecast(0.0, 0), Forecast(1.0, 1)]) == pytest.approx(-math.log(1 - 1e-6))
+        assert log_loss([Forecast(0.0, 0), Forecast(1.0, 1)]) == pytest.approx(
+            -math.log(1 - 1e-6)
+        )
         assert log_loss([]) is None
 
     def test_clipping_does_not_mutate_forecasts(self) -> None:
@@ -143,11 +178,20 @@ class TestMetrics:
         assert brier_score([]) is None
 
     def test_calibration_bins(self) -> None:
-        recs = [rec(0.15, 0, "a"), rec(0.15, 1, "b"), rec(1.0, 1, "c"), rec(0.0, 0, "d")]
+        recs = [
+            rec(0.15, 0, "a"),
+            rec(0.15, 1, "b"),
+            rec(1.0, 1, "c"),
+            rec(0.0, 0, "d"),
+        ]
         table = calibration_table(recs)
         assert [(b.lo, b.n) for b in table] == [(0.0, 1), (0.1, 2), (0.9, 1)]
         mid = table[1]
-        assert mid.markets == 2 and mid.observed_rate == 0.5 and mid.abs_error == pytest.approx(0.35)
+        assert (
+            mid.markets == 2
+            and mid.observed_rate == 0.5
+            and mid.abs_error == pytest.approx(0.35)
+        )
         assert mid.low_n and mid.observed_ci is not None
         assert calibration_table([]) == []
 
@@ -165,7 +209,10 @@ class TestDataset:
     def test_empty_dataset(self) -> None:
         ev = evaluate_forecasts(create_db(":memory:"), days=180)
         assert ev.overview.total_forecasts == 0
-        assert all(m.n == 0 and m.brier_model is None and m.log_loss_model is None for m in ev.metrics)
+        assert all(
+            m.n == 0 and m.brier_model is None and m.log_loss_model is None
+            for m in ev.metrics
+        )
         assert ev.calibration == [] and ev.ranges.with_range == 0
         assert any("too few" in w for w in ev.warnings)
 
@@ -222,7 +269,9 @@ class TestDataset:
     def test_market_baseline_is_the_price_at_forecast_time(self) -> None:
         db = create_db(":memory:")
         rid = add_report(db, "a", 0.7, created=NOW - 5 * DAY, market_prob_at=0.4)
-        edge(db, "a", 0.7, 0.95, NOW - DAY, report_id=rid)  # a later price, must not be used
+        edge(
+            db, "a", 0.7, 0.95, NOW - DAY, report_id=rid
+        )  # a later price, must not be used
         resolve(db, "a", True, closed=NOW - 3600)
         first = evaluate_forecasts(db, days=30).metrics[0]
         assert first.brier_market == pytest.approx(0.6**2)
@@ -247,15 +296,36 @@ class TestDataset:
         mark_edges_resolved(db, "a", True)  # resolved_at = now
         add_report(db, "a", 0.8, created=NOW + 10, event=False)  # after pmbot saw it
         a, b = load_forecasts(db)
-        assert a.status == "resolved" and a.resolution_source == "legacy_label" and a.category == "Sports"
+        assert (
+            a.status == "resolved"
+            and a.resolution_source == "legacy_label"
+            and a.category == "Sports"
+        )
         assert b.status == "after_resolution"
         ev = evaluate_forecasts(db, days=30)
         assert ev.overview.legacy_outcome_labels == 1
 
     def test_breakdowns_report_sample_sizes(self) -> None:
         db = create_db(":memory:")
-        add_report(db, "a", 0.7, created=NOW - 5 * DAY, category="Sports", confidence="high", grade="A")
-        add_report(db, "b", 0.3, created=NOW - 5 * DAY, category="Politics", confidence="low", grade="D", model="m2")
+        add_report(
+            db,
+            "a",
+            0.7,
+            created=NOW - 5 * DAY,
+            category="Sports",
+            confidence="high",
+            grade="A",
+        )
+        add_report(
+            db,
+            "b",
+            0.3,
+            created=NOW - 5 * DAY,
+            category="Politics",
+            confidence="low",
+            grade="D",
+            model="m2",
+        )
         resolve(db, "a", True, closed=NOW - DAY)
         resolve(db, "b", True, closed=NOW - DAY)
         ev = evaluate_forecasts(db, days=30)
@@ -283,7 +353,9 @@ class TestDataset:
         assert rg.mean_width == pytest.approx(0.2)
         [c] = rg.cohorts
         assert c.width == "10–20pp" and c.n == 4
-        assert (c.mean_low, c.mean_high, c.observed_rate) == pytest.approx((0.5, 0.7, 0.75))
+        assert (c.mean_low, c.mean_high, c.observed_rate) == pytest.approx(
+            (0.5, 0.7, 0.75)
+        )
         assert c.observed_within_mean_range is False and c.low_n
         assert "not a coverage rate" in rg.note
 
@@ -319,12 +391,24 @@ class TestCommand:
         from pmbot.commands.misc import handle_backtest
 
         out = tmp_path / "f.csv"
-        res = handle_backtest(parse_args(["backtest", "--mode", "forecast", "--days", "30", "--export", str(out)]), self.seed())
+        res = handle_backtest(
+            parse_args(
+                ["backtest", "--mode", "forecast", "--days", "30", "--export", str(out)]
+            ),
+            self.seed(),
+        )
         text = res.human
-        assert "Forecast evaluation" in text and "Calibration" in text and "not trading performance" in text
+        assert (
+            "Forecast evaluation" in text
+            and "Calibration" in text
+            and "not trading performance" in text
+        )
         assert "Could not refresh resolutions" in text  # offline is said, not hidden
         data = to_jsonable(res.data)
-        assert data["overview"]["total_forecasts"] == 2 and data["overview"]["resolved"] == 1
+        assert (
+            data["overview"]["total_forecasts"] == 2
+            and data["overview"]["resolved"] == 1
+        )
         assert {m["cohort"] for m in data["metrics"]} == {"first", "latest", "all"}
         rows = list(csv.DictReader(out.read_text().splitlines()))
         assert [r["status"] for r in rows] == ["resolved", "unresolved"]
@@ -344,7 +428,14 @@ class TestSignalsBacktestFixes:
         edge(db, "a", 0.8, 0.5, t)
         edge(db, "b", 0.8, 0.5, t)
         mark_edges_resolved(db, "a", True)
-        r = run_backtest(db, days=1, min_edge=0.05, min_price=0.05, max_price=0.95, current_prices={"b": 0.6})
+        r = run_backtest(
+            db,
+            days=1,
+            min_edge=0.05,
+            min_price=0.05,
+            max_price=0.95,
+            current_prices={"b": 0.6},
+        )
         assert r.flat_bet_pnl == pytest.approx(0.5)  # resolved only
         assert r.mtm_pnl == pytest.approx(0.1) and r.mtm_signals == 1
         assert r.flat_bet_roi == pytest.approx(1.0)
@@ -354,5 +445,12 @@ class TestSignalsBacktestFixes:
         t = NOW - 3600
         edge(db, "a", 0.2, 0.5, t)  # after the close: knew the answer
         mark_edges_resolved(db, "a", True)
-        r = run_backtest(db, days=1, min_edge=0.05, min_price=0.05, max_price=0.95, resolution_times={"a": t - 60})
+        r = run_backtest(
+            db,
+            days=1,
+            min_edge=0.05,
+            min_price=0.05,
+            max_price=0.95,
+            resolution_times={"a": t - 60},
+        )
         assert r.markets == 0 and r.excluded_after_resolution == 1

@@ -31,7 +31,10 @@ class ExecutionEstimate:
 
 def _valid(asks: list[BookLevel]) -> list[BookLevel]:
     """Tradeable ask levels, cheapest first (sorted here, whatever the source)."""
-    return sorted((lv for lv in asks if 0 < lv.price < 1 and lv.size > _EPS), key=lambda lv: lv.price)
+    return sorted(
+        (lv for lv in asks if 0 < lv.price < 1 and lv.size > _EPS),
+        key=lambda lv: lv.price,
+    )
 
 
 def walk_buy(
@@ -73,7 +76,9 @@ def walk_buy(
     )
 
 
-def max_shares_within_notional(asks: list[BookLevel], shares: float, cap: float) -> float:
+def max_shares_within_notional(
+    asks: list[BookLevel], shares: float, cap: float
+) -> float:
     """The largest count ≤ `shares` whose worst-case notional (count × the price of
     the level the last share comes from, i.e. the limit an order needs) stays
     within `cap`. This is how the mandate measures an order."""
@@ -88,10 +93,15 @@ def max_shares_within_notional(asks: list[BookLevel], shares: float, cap: float)
     return best
 
 
-def walk_sell(bids: list[BookLevel], shares: float, *, min_price: float | None = None) -> ExecutionEstimate:
+def walk_sell(
+    bids: list[BookLevel], shares: float, *, min_price: float | None = None
+) -> ExecutionEstimate:
     """Sell up to `shares` into the bids, best (highest) first, never below
     `min_price`. `best_price` is the best bid; `gross_cost` is the proceeds."""
-    levels = sorted((lv for lv in bids if 0 < lv.price < 1 and lv.size > _EPS), key=lambda lv: -lv.price)
+    levels = sorted(
+        (lv for lv in bids if 0 < lv.price < 1 and lv.size > _EPS),
+        key=lambda lv: -lv.price,
+    )
     left, proceeds, sold, used = max(shares, 0.0), 0.0, 0.0, 0
     marginal: float | None = None
     for lv in levels:
@@ -117,7 +127,9 @@ def walk_sell(bids: list[BookLevel], shares: float, *, min_price: float | None =
     )
 
 
-def simulate_paper_fill(book: PmOrderBook, action: str, shares: float, bound: float) -> ExecutionEstimate:
+def simulate_paper_fill(
+    book: PmOrderBook, action: str, shares: float, bound: float
+) -> ExecutionEstimate:
     """A paper fill against the real book: a buy walks the asks up to `bound`, a
     sell walks the bids down to it (`bound` = the limit, or touch ± slippage).
     Whatever the book cannot fill within the bound is not filled: paper has no
@@ -127,7 +139,9 @@ def simulate_paper_fill(book: PmOrderBook, action: str, shares: float, bound: fl
     return walk_sell(book.bids, shares, min_price=bound)
 
 
-def kelly_optimal_shares(win_prob: float, asks: list[BookLevel], bankroll: float) -> float:
+def kelly_optimal_shares(
+    win_prob: float, asks: list[BookLevel], bankroll: float
+) -> float:
     """Full-Kelly share count on a real book: maximize the expected log of wealth
     q·ln(B − C(n) + n) + (1 − q)·ln(B − C(n)), with C(n) the cost of buying n
     shares by walking the asks (cheapest first).
@@ -140,7 +154,9 @@ def kelly_optimal_shares(win_prob: float, asks: list[BookLevel], bankroll: float
     return kelly_walk(win_prob, asks, bankroll)[0]
 
 
-def kelly_walk(win_prob: float, asks: list[BookLevel], bankroll: float) -> tuple[float, bool]:
+def kelly_walk(
+    win_prob: float, asks: list[BookLevel], bankroll: float
+) -> tuple[float, bool]:
     """(full-Kelly shares, book_exhausted): exhausted means the optimum lies past
     the last level, so the book, not Kelly, set the count."""
     q, n, cost = win_prob, 0.0, 0.0
