@@ -11,7 +11,12 @@ import pytest
 
 from pmbot.cli.parse_args import parse_args
 from pmbot.db import create_db, now_sec
-from pmbot.eval.kelly import FLAT_STAKE_PCT, POLICIES, load_decisions, run_kelly_backtest
+from pmbot.eval.kelly import (
+    FLAT_STAKE_PCT,
+    POLICIES,
+    load_decisions,
+    run_kelly_backtest,
+)
 from pmbot.history import store
 from pmbot.polymarket.types import BookLevel
 from pmbot.risk.kelly import kelly_on_books
@@ -27,15 +32,31 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def snapshot(at: int, yes_asks: list[list[float]] | None, no_asks: list[list[float]] | None, available: int | None = None) -> str:
+def snapshot(
+    at: int,
+    yes_asks: list[list[float]] | None,
+    no_asks: list[list[float]] | None,
+    available: int | None = None,
+) -> str:
     sid = store.new_snapshot_id(at)
 
     def side(asks: list[list[float]] | None) -> dict[str, Any]:
         if asks is None:
             return {"status": "missing"}
-        return {"status": "ok", "asks": asks, "bids": [], "levels_available": {"asks": available or len(asks), "bids": 0}}
+        return {
+            "status": "ok",
+            "asks": asks,
+            "bids": [],
+            "levels_available": {"asks": available or len(asks), "bids": 0},
+        }
 
-    assert store.append_snapshot({"snapshot_id": sid, "books": {"yes": side(yes_asks), "no": side(no_asks)}}, at) is None
+    assert (
+        store.append_snapshot(
+            {"snapshot_id": sid, "books": {"yes": side(yes_asks), "no": side(no_asks)}},
+            at,
+        )
+        is None
+    )
     return sid
 
 
@@ -66,21 +87,35 @@ def decide(
         {
             "decision_at": at,
             "pit_ok": pit_ok,
-            "market": {"id": market, "slug": f"slug-{market}", "category": "Sports", "event_start": event_start},
+            "market": {
+                "id": market,
+                "slug": f"slug-{market}",
+                "category": "Sports",
+                "event_start": event_start,
+            },
             "timing": {"status": timing},
             "snapshot_id": sid,
             "model_prob": q,
             "p_low": low,
             "p_high": high,
-            "kelly": {"multiplier": multiplier, "multiplier_reasons": reasons or [], "liquidity_haircut": 1.0},
-            "risk_gate": {"passed": not failed, "failed": [{"name": n, "reason": "x"} for n in failed or []]},
+            "kelly": {
+                "multiplier": multiplier,
+                "multiplier_reasons": reasons or [],
+                "liquidity_haircut": 1.0,
+            },
+            "risk_gate": {
+                "passed": not failed,
+                "failed": [{"name": n, "reason": "x"} for n in failed or []],
+            },
             "config": {"risk.max_position_pct": 0.10, "risk.min_edge_threshold": 0.05},
         },
     )
 
 
 def resolve(db: Any, market: str, yes: bool, closed: int) -> None:
-    store.record_event(db, store.RESOLUTION, market, {"yes_won": yes, "closed_ts": closed})
+    store.record_event(
+        db, store.RESOLUTION, market, {"yes_won": yes, "closed_ts": closed}
+    )
 
 
 def by_name(bt: Any) -> dict[str, Any]:
@@ -107,10 +142,15 @@ class TestReplay:
         r = by_name(run_kelly_backtest(db, start=1000))
         k = expected(0.55, DEEP, 1000, 0.5)
         [bet] = r["pmbot"].bets
-        assert (bet.side, bet.shares) == ("yes", k.shares) and bet.cost == pytest.approx(k.dollars)
+        assert (bet.side, bet.shares) == (
+            "yes",
+            k.shares,
+        ) and bet.cost == pytest.approx(k.dollars)
         assert bet.won and bet.pnl == pytest.approx(k.shares - k.dollars)
         assert r["pmbot"].equity == pytest.approx(1000 + bet.pnl)
-        assert r["pmbot"].log_growth == pytest.approx(math.log(r["pmbot"].equity / 1000))
+        assert r["pmbot"].log_growth == pytest.approx(
+            math.log(r["pmbot"].equity / 1000)
+        )
 
     def test_multipliers_order_the_stakes(self) -> None:
         db = create_db(":memory:")
@@ -127,7 +167,14 @@ class TestReplay:
 
     def test_pmbot_uses_the_recorded_multiplier(self) -> None:
         db = create_db(":memory:")
-        decide(db, "m1", 0.47, at=NOW - 3 * DAY, multiplier=0.25, reasons=["low confidence"])
+        decide(
+            db,
+            "m1",
+            0.47,
+            at=NOW - 3 * DAY,
+            multiplier=0.25,
+            reasons=["low confidence"],
+        )
         resolve(db, "m1", True, NOW - DAY)
         r = by_name(run_kelly_backtest(db, start=1000))
         assert r["pmbot"].bets[0].shares == r["quarter"].bets[0].shares
@@ -140,7 +187,10 @@ class TestReplay:
         decide(db, "c", 0.47, at=NOW - 2 * DAY)  # after a paid out: more cash
         resolve(db, "b", False, NOW - DAY)
         resolve(db, "c", False, NOW - DAY)
-        bets = {b.market_id: b for b in by_name(run_kelly_backtest(db, start=1000))["full"].bets}
+        bets = {
+            b.market_id: b
+            for b in by_name(run_kelly_backtest(db, start=1000))["full"].bets
+        }
         a, b, c = bets["a"], bets["b"], bets["c"]
         assert b.bankroll_at_entry == pytest.approx(1000 - a.cost)
         assert c.bankroll_at_entry == pytest.approx(1000 - a.cost + a.shares - b.cost)
@@ -172,13 +222,27 @@ class TestPolicies:
         resolve(db, "m2", True, NOW - DAY)
         r = by_name(run_kelly_backtest(db, start=1000))
         [low] = r["range-low"].bets
-        assert low.market_id == "m1" and low.shares == expected(0.50, DEEP, 1000, 0.5).shares
-        assert low.shares < next(b.shares for b in r["pmbot"].bets if b.market_id == "m1")
+        assert (
+            low.market_id == "m1"
+            and low.shares == expected(0.50, DEEP, 1000, 0.5).shares
+        )
+        assert low.shares < next(
+            b.shares for b in r["pmbot"].bets if b.market_id == "m1"
+        )
         assert r["range-low"].skipped == 1
 
     def test_range_low_on_no_uses_the_high_end(self) -> None:
         db = create_db(":memory:")
-        decide(db, "m1", 0.30, at=NOW - 3 * DAY, yes=[[0.45, 1e6]], no=[[0.55, 1e6]], low=0.25, high=0.38)
+        decide(
+            db,
+            "m1",
+            0.30,
+            at=NOW - 3 * DAY,
+            yes=[[0.45, 1e6]],
+            no=[[0.55, 1e6]],
+            low=0.25,
+            high=0.38,
+        )
         resolve(db, "m1", False, NOW - DAY)
         r = by_name(run_kelly_backtest(db, start=1000))
         [bet] = r["range-low"].bets
@@ -201,7 +265,9 @@ class TestPolicies:
         resolve(db, "m2", True, NOW - DAY)
         r = by_name(run_kelly_backtest(db, start=1000))["flat-2%"]
         [bet] = r.bets
-        assert bet.market_id == "m1" and bet.cost == pytest.approx(FLAT_STAKE_PCT * 1000, abs=0.01)
+        assert bet.market_id == "m1" and bet.cost == pytest.approx(
+            FLAT_STAKE_PCT * 1000, abs=0.01
+        )
 
     def test_no_share_above_the_minimum_edge_price(self) -> None:
         db = create_db(":memory:")
@@ -209,10 +275,19 @@ class TestPolicies:
         decide(db, "m1", 0.55, at=NOW - 3 * DAY, yes=[[0.40, 50], [0.52, 1e6]])
         resolve(db, "m1", True, NOW - DAY)
         for r in run_kelly_backtest(db, start=1000).results:
-            assert all(b.shares <= 50 and b.vwap == pytest.approx(0.40) for b in r.bets), r.policy.name
+            assert all(
+                b.shares <= 50 and b.vwap == pytest.approx(0.40) for b in r.bets
+            ), r.policy.name
 
     def test_policies_list(self) -> None:
-        assert [p.name for p in POLICIES] == ["pmbot", "full", "half", "quarter", "range-low", "flat-2%"]
+        assert [p.name for p in POLICIES] == [
+            "pmbot",
+            "full",
+            "half",
+            "quarter",
+            "range-low",
+            "flat-2%",
+        ]
 
 
 class TestExclusions:
@@ -223,11 +298,19 @@ class TestExclusions:
         decide(db, "inplay", 0.55, at=t, timing="IN_PLAY")
         from datetime import UTC, datetime
 
-        decide(db, "started", 0.55, at=t, event_start=datetime.fromtimestamp(t - 60, UTC).isoformat())
+        decide(
+            db,
+            "started",
+            0.55,
+            at=t,
+            event_start=datetime.fromtimestamp(t - 60, UTC).isoformat(),
+        )
         decide(db, "late", 0.55, at=NOW - DAY + 60)
         decide(db, "pit", 0.55, at=t, pit_ok=False)
         decide(db, "thin", 0.55, at=t, failed=["liquidity"])
-        decide(db, "sized-gate", 0.55, at=t, failed=["concentration"])  # size gate: re-applied, kept
+        decide(
+            db, "sized-gate", 0.55, at=t, failed=["concentration"]
+        )  # size gate: re-applied, kept
         decide(db, "gradeD", 0.55, at=t, reasons=["evidence D"])
         decide(db, "nobook", 0.55, at=t, book=False)
         decide(db, "empty", 0.55, at=t, yes=None, no=None)
@@ -263,7 +346,10 @@ class TestExclusions:
         db = create_db(":memory:")
         decide(db, "m1", 0.55, at=NOW - 3 * DAY)
         resolve(db, "m1", True, NOW - DAY)
-        assert any("noise, not evidence" in w for w in run_kelly_backtest(db, start=1000).warnings)
+        assert any(
+            "noise, not evidence" in w
+            for w in run_kelly_backtest(db, start=1000).warnings
+        )
 
 
 class TestCommand:
@@ -283,16 +369,27 @@ class TestCommand:
         decide(db, "m1", 0.55, at=NOW - 3 * DAY, low=0.5, high=0.6)
         resolve(db, "m1", True, NOW - DAY)
         out = tmp_path / "k.csv"
-        res = handle_backtest(parse_args(["backtest", "--mode", "kelly", "--export", str(out)]), db)
-        assert "Kelly backtest — last 180 days" in res.human and "range-low" in res.human
-        assert "gross of fees" in res.human and "Could not refresh resolutions" in res.human
+        res = handle_backtest(
+            parse_args(["backtest", "--mode", "kelly", "--export", str(out)]), db
+        )
+        assert (
+            "Kelly backtest — last 180 days" in res.human and "range-low" in res.human
+        )
+        assert (
+            "gross of fees" in res.human
+            and "Could not refresh resolutions" in res.human
+        )
         assert "1 decision(s) replayed on 1 market(s) (1 resolved)" in res.human
         rows = list(csv.DictReader(out.open()))
-        assert len(rows) == 6 and {r["policy"] for r in rows} == {p.name for p in POLICIES}
+        assert len(rows) == 6 and {r["policy"] for r in rows} == {
+            p.name for p in POLICIES
+        }
         assert all(r["outcome"] == "YES" for r in rows)
 
     def test_empty(self) -> None:
         from pmbot.commands.misc import handle_backtest
 
-        res = handle_backtest(parse_args(["backtest", "--mode", "kelly"]), create_db(":memory:"))
+        res = handle_backtest(
+            parse_args(["backtest", "--mode", "kelly"]), create_db(":memory:")
+        )
         assert "No replayable decisions yet" in res.human

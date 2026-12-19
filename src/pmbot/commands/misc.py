@@ -545,7 +545,9 @@ def handle_kelly_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResul
 
     note = _sync_for_backtest(db)
     days = int(a.days or 180)
-    bt = run_kelly_backtest(db, since=int(time.time()) - days * 86400, category=a.category)
+    bt = run_kelly_backtest(
+        db, since=int(time.time()) - days * 86400, category=a.category
+    )
     if note:
         bt.warnings.insert(0, note)
     human = render_kelly_backtest(bt, days)
@@ -569,7 +571,11 @@ def handle_kelly_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResul
                             round(b.vwap, 6),
                             round(b.cost, 2),
                             round(b.bankroll_at_entry, 2),
-                            "" if b.outcome_yes is None else ("YES" if b.outcome_yes else "NO"),
+                            (
+                                ""
+                                if b.outcome_yes is None
+                                else ("YES" if b.outcome_yes else "NO")
+                            ),
                             "" if b.pnl is None else round(b.pnl, 2),
                             b.depth_truncated,
                         ]
@@ -580,14 +586,21 @@ def handle_kelly_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResul
 
 def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
     lines = [
-        c.bold(f"Kelly backtest — last {days} days, ${bt.start_bankroll:,.2f} per policy"),
+        c.bold(
+            f"Kelly backtest — last {days} days, ${bt.start_bankroll:,.2f} per policy"
+        ),
         c.dim(
             f"{bt.decisions} decision(s) replayed on {bt.markets} market(s) ({bt.resolved_markets} resolved); "
             "held to resolution, gross of fees, on the recorded books."
         ),
     ]
     if bt.excluded:
-        lines.append(c.dim("Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))))
+        lines.append(
+            c.dim(
+                "Left out: "
+                + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))
+            )
+        )
     if not bt.decisions:
         lines += [
             "",
@@ -632,7 +645,9 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
         ),
         "",
     ]
-    lines += [c.dim(f"  {r.policy.name:<10} {r.policy.description}") for r in bt.results]
+    lines += [
+        c.dim(f"  {r.policy.name:<10} {r.policy.description}") for r in bt.results
+    ]
     lines.append(
         c.dim(
             "Equity counts open positions at cost. Not modelled: fees, mandate caps, "

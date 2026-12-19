@@ -33,7 +33,9 @@ def _split(line: str) -> list[str]:
 
 def _on_event(e: AgentEvent) -> None:
     if e.type == "tool_start":
-        sys.stdout.write(c.dim(f"  ↳ {e.name} {json.dumps(e.input, default=str)[:100]}\n"))
+        sys.stdout.write(
+            c.dim(f"  ↳ {e.name} {json.dumps(e.input, default=str)[:100]}\n")
+        )
     elif e.type == "server_tool":
         sys.stdout.write(c.dim(f"  ↳ {e.name}\n"))
     elif e.type == "notice":
@@ -45,16 +47,28 @@ def run_repl() -> None:
     db = get_db()
     paper = default_paper_mode()
     mode = (
-        c.red("LIVE trading enabled") if not paper else "PAPER mode" if is_paper_mode() else "no wallet: PAPER mode (research + paper only)"
+        c.red("LIVE trading enabled")
+        if not paper
+        else (
+            "PAPER mode"
+            if is_paper_mode()
+            else "no wallet: PAPER mode (research + paper only)"
+        )
     )
     print(c.bold("\nPolymarket Trading Bot CLI"))
     problem = private_key_problem()
     if problem:
         print(c.yellow(f"⚠ {problem}"))
-    print(c.dim(f'model {current_model()} · {mode} · type "help" for commands, or just ask a question. Ctrl+D to exit.\n'))
+    print(
+        c.dim(
+            f'model {current_model()} · {mode} · type "help" for commands, or just ask a question. Ctrl+D to exit.\n'
+        )
+    )
 
     ensure_app_home()
-    session: PromptSession[str] = PromptSession(history=FileHistory(str(app_path("history"))))
+    session: PromptSession[str] = PromptSession(
+        history=FileHistory(str(app_path("history")))
+    )
     agent: AgentSession | None = None
 
     while True:
@@ -91,7 +105,9 @@ def run_repl() -> None:
                     agent = create_agent(
                         db=db,
                         paper=paper,
-                        approve=lambda desc: confirm(f"\n{c.yellow('Agent wants to place an order:')} {desc}\nApprove?"),
+                        approve=lambda desc: confirm(
+                            f"\n{c.yellow('Agent wants to place an order:')} {desc}\nApprove?"
+                        ),
                     )
                 print(c.dim("thinking…"))
                 try:

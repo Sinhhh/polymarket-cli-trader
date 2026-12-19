@@ -58,12 +58,21 @@ class Policy:
 
 
 POLICIES = (
-    Policy("pmbot", "as pmbot sizes: the recorded multiplier (half, or quarter when uncertain)"),
+    Policy(
+        "pmbot",
+        "as pmbot sizes: the recorded multiplier (half, or quarter when uncertain)",
+    ),
     Policy("full", "full Kelly"),
     Policy("half", "half Kelly, whatever the uncertainty"),
     Policy("quarter", "quarter Kelly"),
-    Policy("range-low", "recorded multiplier, at the unfavourable end of the probability range"),
-    Policy("flat-2%", "a flat 2% of the starting bankroll per bet, same side and price bound"),
+    Policy(
+        "range-low",
+        "recorded multiplier, at the unfavourable end of the probability range",
+    ),
+    Policy(
+        "flat-2%",
+        "a flat 2% of the starting bankroll per bet, same side and price bound",
+    ),
 )
 
 
@@ -225,7 +234,11 @@ class _Snapshots:
 
 def _setting(cfg: dict[str, Any], key: str) -> float:
     v = cfg.get(key)
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else num_setting(key)
+    return (
+        float(v)
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+        else num_setting(key)
+    )
 
 
 def _exclusion(p: dict[str, Any], closed_at: int | None, at: int) -> str | None:
@@ -235,7 +248,9 @@ def _exclusion(p: dict[str, Any], closed_at: int | None, at: int) -> str | None:
         return "made after the market closed"
     timing = p.get("timing") or {}
     start = _ts((p.get("market") or {}).get("event_start"))
-    if (start is not None and at >= start) or (timing.get("status") is not None and timing.get("status") not in _PRE_EVENT):
+    if (start is not None and at >= start) or (
+        timing.get("status") is not None and timing.get("status") not in _PRE_EVENT
+    ):
         return "not pre-event"
     gate = p.get("risk_gate") or {}
     failed = {f.get("name") for f in gate.get("failed") or []}
@@ -264,7 +279,10 @@ def load_decisions(
             closed = p.get("closed_ts")
             resolved.setdefault(
                 e["market_id"],
-                (p["yes_won"], int(closed) if isinstance(closed, (int, float)) else e["timestamp"]),
+                (
+                    p["yes_won"],
+                    int(closed) if isinstance(closed, (int, float)) else e["timestamp"],
+                ),
             )
     snaps = _Snapshots(snapshots_root or books_dir())
     out: list[Decision] = []
@@ -285,7 +303,11 @@ def load_decisions(
         if reason:
             skip(reason)
             continue
-        snap = snaps.get(p["snapshot_id"]) if isinstance(p.get("snapshot_id"), str) else None
+        snap = (
+            snaps.get(p["snapshot_id"])
+            if isinstance(p.get("snapshot_id"), str)
+            else None
+        )
         books = (snap or {}).get("books") or {}
         yes, no = (books.get(s) or {} for s in ("yes", "no"))
         yes_asks, no_asks = _levels(yes.get("asks")), _levels(no.get("asks"))
@@ -306,14 +328,19 @@ def load_decisions(
                 q=float(p["model_prob"]),
                 p_low=p.get("p_low"),
                 p_high=p.get("p_high"),
-                multiplier=float(mult) if isinstance(mult, (int, float)) else _setting(cfg, "risk.kelly_multiplier"),
+                multiplier=(
+                    float(mult)
+                    if isinstance(mult, (int, float))
+                    else _setting(cfg, "risk.kelly_multiplier")
+                ),
                 haircut=float(haircut) if isinstance(haircut, (int, float)) else 1.0,
                 max_position_pct=_setting(cfg, "risk.max_position_pct"),
                 min_edge=_setting(cfg, "risk.min_edge_threshold"),
                 yes_asks=yes_asks,
                 no_asks=no_asks,
                 hidden_depth={
-                    s: int(((b.get("levels_available") or {}).get("asks")) or 0) > len(b.get("asks") or [])
+                    s: int(((b.get("levels_available") or {}).get("asks")) or 0)
+                    > len(b.get("asks") or [])
                     for s, b in (("yes", yes), ("no", no))
                 },
                 outcome_yes=outcome,
@@ -327,7 +354,9 @@ def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | 
     """The bet a policy places on one decision, or None for no bet."""
     rng = (d.p_low, d.p_high) if d.p_low is not None and d.p_high is not None else None
 
-    def kelly(q: float, mult: float, yes: list[BookLevel] | None, no: list[BookLevel] | None) -> KellyResult:
+    def kelly(
+        q: float, mult: float, yes: list[BookLevel] | None, no: list[BookLevel] | None
+    ) -> KellyResult:
         return kelly_on_books(
             model_prob=q,
             yes_asks=yes,
@@ -351,7 +380,11 @@ def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | 
         side = kelly(d.q, d.multiplier, d.yes_asks, d.no_asks).side
         # Same side as the point estimate, sized at the end of the range least
         # favourable to it: low for YES, high for NO (so 1 − high wins).
-        k = kelly(rng[0], d.multiplier, d.yes_asks, None) if side == "yes" else kelly(rng[1], d.multiplier, None, d.no_asks)
+        k = (
+            kelly(rng[0], d.multiplier, d.yes_asks, None)
+            if side == "yes"
+            else kelly(rng[1], d.multiplier, None, d.no_asks)
+        )
         if k.side != side:
             return None
     elif policy == "flat-2%":
@@ -414,7 +447,9 @@ def simulate(
                     cost=cost,
                     vwap=k.entry_price or 0.0,
                     bankroll_at_entry=cost + r.cash,
-                    depth_truncated=bool(k.depth_limited and d.hidden_depth.get(k.side)),
+                    depth_truncated=bool(
+                        k.depth_limited and d.hidden_depth.get(k.side)
+                    ),
                 )
             )
 
@@ -423,7 +458,11 @@ def simulate(
     def close(d: Decision) -> Callable[[PolicyResult], None]:
         def run(r: PolicyResult) -> None:
             for b in r.bets:
-                if b.market_id == d.market_id and b.closed_at is None and b.outcome_yes is None:
+                if (
+                    b.market_id == d.market_id
+                    and b.closed_at is None
+                    and b.outcome_yes is None
+                ):
                     b.outcome_yes, b.closed_at = d.outcome_yes, d.closed_at
                     r.cash += b.shares if b.won else 0.0
 
@@ -457,9 +496,13 @@ def run_kelly_backtest(
     snapshots_root: Path | None = None,
 ) -> KellyBacktest:
     bankroll = start if start is not None else num_setting("paper.bankroll")
-    decisions, excluded = load_decisions(db, since=since, category=category, snapshots_root=snapshots_root)
+    decisions, excluded = load_decisions(
+        db, since=since, category=category, snapshots_root=snapshots_root
+    )
     results = simulate(decisions, start=bankroll)
-    resolved_markets = len({d.market_id for d in decisions if d.outcome_yes is not None})
+    resolved_markets = len(
+        {d.market_id for d in decisions if d.outcome_yes is not None}
+    )
     bt = KellyBacktest(
         start_bankroll=bankroll,
         decisions=len(decisions),

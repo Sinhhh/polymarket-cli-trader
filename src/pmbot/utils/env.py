@@ -35,7 +35,9 @@ def private_key_problem() -> str | None:
     pk = (os.environ.get("POLYMARKET_PRIVATE_KEY") or "").strip()
     if not pk or _PK_RE.fullmatch(pk):
         return None
-    hint = " (it still holds the env.example placeholder)" if "your" in pk.lower() else ""
+    hint = (
+        " (it still holds the env.example placeholder)" if "your" in pk.lower() else ""
+    )
     return (
         f"POLYMARKET_PRIVATE_KEY is not a valid key{hint}: expected 0x + 64 hex characters. "
         "Live trading is disabled; research and paper trading still work. Fix it with `pmbot init` or remove the line."
@@ -50,7 +52,9 @@ def has_trading_keys() -> bool:
 
 def is_paper_mode() -> bool:
     """PM_BOT_PAPER is set. See default_paper_mode() for the mode commands use."""
-    return bool(re.fullmatch(r"(1|true|yes)", os.environ.get("PM_BOT_PAPER", ""), re.IGNORECASE))
+    return bool(
+        re.fullmatch(r"(1|true|yes)", os.environ.get("PM_BOT_PAPER", ""), re.IGNORECASE)
+    )
 
 
 def default_paper_mode() -> bool:
