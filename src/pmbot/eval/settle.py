@@ -14,8 +14,7 @@ from ..db.repo import (
     settle_position,
     unresolved_edge_markets,
 )
-from ..polymarket.normalize import normalize_market
-from ..polymarket.public import public_client
+from ..polymarket.public import fetch_markets_by_ids
 from ..polymarket.types import PmMarket
 
 
@@ -32,18 +31,11 @@ def resolved_yes(m: PmMarket) -> bool | None:
     return None
 
 
-def _fetch_many(ids: list[str]) -> list[PmMarket]:
-    out: list[PmMarket] = []
-    numeric = [int(i) for i in ids if i.isdigit()]
-    for i in range(0, len(numeric), 50):
-        chunk = numeric[i : i + 50]
-        page = (
-            public_client()
-            .list_markets(ids=chunk, closed=True, page_size=len(chunk))
-            .first_page()
-        )
-        out.extend(normalize_market(m) for m in page.items)
-    return out
+def _fetch_closed(ids: list[str]) -> list[PmMarket]:
+    res = fetch_markets_by_ids(ids, closed=True)
+    if res.error:
+        raise RuntimeError(f"Could not fetch markets: {res.error}")
+    return list(res.markets.values())
 
 
 @dataclass
@@ -59,7 +51,7 @@ def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
     edge_markets = {e["market_id"] for e in unresolved_edge_markets(db)}
     ids = list(dict.fromkeys([p["market_id"] for p in open_] + sorted(edge_markets)))
     summary = SettleSummary(checked=len(ids))
-    for m in _fetch_many(ids):
+    for m in _fetch_closed(ids):
         yes = resolved_yes(m)
         if yes is None:
             continue

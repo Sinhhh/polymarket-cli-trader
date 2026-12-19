@@ -12,10 +12,17 @@ from ..polymarket.types import PmMarket
 from ..research import get_research
 from ..research.anchoring import anchoring_warning, market_odds_mentions
 from ..research.edge import EdgeSnapshot, compute_edge, driver_conflict, record_edge
-from ..research.types import ResearchReport
+from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
-from ..risk.kelly import KellyResult, kelly_for_market, liquidity_grade
+from ..risk.kelly import (
+    KellyResult,
+    kelly_for_market,
+    kelly_multiplier_for,
+    liquidity_grade,
+    multiplier_label,
+)
 from ..trading.bankroll import Bankroll, get_bankroll
+from ..utils.bot_config import num_setting
 from ..utils.fmt import box_header, c, fmt_edge, fmt_pct, fmt_price, format_age, kv
 from .types import CommandResult
 
@@ -49,8 +56,22 @@ def analyze_market(
     if edge:
         record_edge(db, market, edge, report.id)
     bankroll = get_bankroll(db, paper)
+    mentions = market_odds_mentions(report)
+    multiplier, reasons = kelly_multiplier_for(report, mentions)
+    prob_range = (
+        (report.probability_low, report.probability_high)
+        if report.probability_low is not None and report.probability_high is not None
+        else None
+    )
     kelly = (
-        kelly_for_market(market, report.probability_yes, bankroll.available)
+        kelly_for_market(
+            market,
+            report.probability_yes,
+            bankroll.available,
+            multiplier=multiplier,
+            multiplier_reasons=reasons,
+            prob_range=prob_range,
+        )
         if edge
         else None
     )
@@ -74,7 +95,7 @@ def analyze_market(
         gate,
         bankroll,
         liquidity_grade(market),
-        market_odds_mentions=market_odds_mentions(report),
+        market_odds_mentions=mentions,
     )
     data.warnings = _warnings(data)
     return data
@@ -105,7 +126,50 @@ def _warnings(d: AnalyzeData) -> list[str]:
     anchored = anchoring_warning(d.market_odds_mentions)
     if anchored:
         out.append(anchored)
+    out += _structure_warnings(d.report)
+    k = d.kelly
+    if (
+        k
+        and k.conservative_edge is not None
+        and k.executable_edge >= num_setting("risk.min_edge_threshold")
+        and k.conservative_edge < num_setting("risk.min_edge_threshold")
+    ):
+        out.append(
+            f"Edge does not hold at the unfavourable end of the range (conservative edge {k.conservative_edge * 100:+.1f}pp) — not a robust trade."
+        )
     return out
+
+
+def _structure_warnings(r: ResearchReport) -> list[str]:
+    """Warnings about the report's own forecasting structure (methods, range)."""
+    out = list(r.normalization_notes)
+    if r.probability_low is None:
+        out.append(
+            "No probability range in this report (made before ranges existed, or incomplete) — sized as uncertain."
+        )
+    ms = method_status(r)
+    if not ms.complete:
+        out.append(
+            f"Insufficient method estimates (missing {', '.join(ms.missing)}) — cannot tell whether the methods agree."
+        )
+    elif ms.spread is not None and ms.spread > num_setting("research.max_method_spread") + 1e-9:
+        out.append(
+            f"Methods disagree ({ms.spread * 100:.0f}pp apart) — the estimate is fragile."
+        )
+    return out
+
+
+def _multiplier_text(k: KellyResult) -> str:
+    label = multiplier_label(k.multiplier)
+    if not k.multiplier_reasons:
+        return c.dim(f"Multiplier: {label}")
+    return f"Multiplier: {c.yellow(label)} {c.dim('(' + ', '.join(k.multiplier_reasons) + ')')}"
+
+
+def _range_text(r: ResearchReport) -> str:
+    if r.probability_low is None or r.probability_high is None:
+        return ""
+    return f" (range {r.probability_low * 100:.0f}–{r.probability_high * 100:.0f}%)"
 
 
 def _report_status(r: ResearchReport) -> str:
@@ -124,7 +188,7 @@ def render_analyze(d: AnalyzeData) -> str:
         kv("URL", c.dim(d.url)) if d.url else None,
         kv(
             "Model probability",
-            f"{fmt_pct(r.probability_yes, 1)}  {c.dim(f'({r.provider}/{r.model}, {r.confidence} confidence, evidence {r.evidence_grade})')}",
+            f"{fmt_pct(r.probability_yes, 1)}{_range_text(r)}  {c.dim(f'({r.provider}/{r.model}, {r.confidence} confidence, evidence {r.evidence_grade})')}",
         ),
         kv(
             "Market price",
@@ -149,6 +213,15 @@ def render_analyze(d: AnalyzeData) -> str:
     ]
     if r.base_rate:
         lines += ["", f"  {c.bold('Base rate')}  {r.base_rate}"]
+    if r.method_estimates:
+        lines += ["", f"  {c.bold('Estimates by method')}"]
+        lines += [
+            f"  • {me.method.replace('_', ' '):<14}{fmt_pct(me.probability, 0):>5}  {c.dim(textwrap.shorten(me.note, 200, placeholder=' …'))}"
+            for me in r.method_estimates
+        ]
+    if r.invalidation:
+        lines += ["", f"  {c.bold('Would change my mind')}"]
+        lines += [f"  • {x}" for x in r.invalidation[:3]]
     if r.drivers:
         lines += ["", f"  {c.bold('Top drivers')}"]
         lines += [
@@ -171,8 +244,9 @@ def render_analyze(d: AnalyzeData) -> str:
             "",
             f"  {c.bold('Kelly sizing')}  {c.dim(f'(bankroll ${d.bankroll.available:.2f} · {d.bankroll.source})')}",
         ]
+        lines.append(f"  {_multiplier_text(kelly)}")
         if kelly.shares > 0:
-            detail = f"(f*={kelly.fraction * 100:.1f}%, adj {kelly.adjusted_fraction * 100:.1f}%{', liquidity haircut' if kelly.liquidity_adjusted else ''})"
+            detail = f"(raw f*={kelly.fraction * 100:.1f}% × {kelly.multiplier:g}{' × liquidity haircut' if kelly.liquidity_adjusted else ''} = {kelly.adjusted_fraction * 100:.2f}%)"
             lines.append(
                 f"  {'Blocked by risk gates (size would be)' if gate and not gate.passed else 'Recommended'}: {kelly.shares:g} {kelly.side.upper()} shares at {fmt_price(kelly.entry_price)} = ${kelly.dollars:.2f}  {c.dim(detail)}"
             )

@@ -82,6 +82,13 @@ def _row_to_report(r: dict[str, Any], from_cache: bool) -> ResearchReport:
         drivers=json.loads(r["drivers_json"]),
         catalysts=json.loads(r["catalysts_json"]),
         sources=json.loads(r["sources_json"]),
+        # Structured fields live only in raw_json; reports made before they
+        # existed simply lack them.
+        probability_low=raw.get("probability_low"),
+        probability_high=raw.get("probability_high"),
+        method_estimates=raw.get("method_estimates") or [],
+        invalidation=raw.get("invalidation") or [],
+        normalization_notes=raw.get("normalization_notes") or [],
         market_prob_at=r["market_prob_at"],
     )
 

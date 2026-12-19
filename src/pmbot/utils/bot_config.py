@@ -16,6 +16,7 @@ SettingValue = str | float | int | bool
 
 DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.kelly_multiplier": 0.5,  # half-Kelly
+    "risk.kelly_multiplier_uncertain": 0.25,  # quarter-Kelly when the research estimate is uncertain
     "risk.max_position_pct": 0.1,  # of available bankroll per position
     "risk.min_edge_threshold": 0.05,  # 5pp — below this the edge is within model error
     "risk.max_spread": 0.05,  # $0.05 bid/ask spread
@@ -36,8 +37,13 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "mandate.max_daily_loss": 50,  # dollars of realized loss today
     "research.max_age_hours": 24,  # default cache TTL ceiling
     "research.effort": "high",
-    "research.daily_limit": 50,
-    "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made  # research runs per UTC day (each run = LLM + web search spend)
+    "research.daily_limit": 50,  # research runs per UTC day (each run = LLM + web search spend)
+    "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made
+    "research.max_method_spread": 0.25,  # methods further apart than this → "methods disagree" (heuristic)
+    "research.max_range_width": 0.2,  # plausible range wider than this → uncertain estimate (heuristic)
+    "review.min_hold_edge": 0.02,  # below this, holding barely beats selling now → REASSESS
+    "review.exit_edge_buffer": 0.01,  # EXIT only when selling beats holding by more than this
+    "review.ending_soon_hours": 24,  # WATCH positions this close to their expected end
     "model": "",  # overrides DEFAULT_MODEL when set
     "scan.interval": 60,  # minutes
     "scan.limit": 25,  # markets per scan
@@ -45,6 +51,18 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "alerts.min_edge": 0.05,
     "paper.bankroll": 1000,  # starting paper balance, dollars (also the sizing bankroll without a wallet)
 }
+
+# Settings that only make sense as a fraction in (0, 1]; `config set` rejects others.
+FRACTION_SETTINGS = frozenset(
+    {
+        "risk.kelly_multiplier",
+        "risk.kelly_multiplier_uncertain",
+        "research.max_range_width",
+        "research.max_method_spread",
+        "review.min_hold_edge",
+        "review.exit_edge_buffer",
+    }
+)
 
 _TRUE = re.compile(r"(true|1|yes|on)", re.IGNORECASE)
 _FALSE = re.compile(r"(false|0|no|off)", re.IGNORECASE)
@@ -118,6 +136,8 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
             n = math.nan
         if not math.isfinite(n):
             raise ValueError(f'{key} expects a number, got "{raw}"')
+        if key in FRACTION_SETTINGS and not 0 < n <= 1:
+            raise ValueError(f'{key} expects a fraction in (0, 1], got "{raw}"')
         return int(n) if n.is_integer() and isinstance(d, int) else n
     return raw
 

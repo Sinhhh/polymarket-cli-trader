@@ -55,7 +55,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "sell": (
-        "sell <market> <shares> [price] [yes|no] [--paper|--live]",
+        "sell <market> <shares> [price] [yes|no] [--paper|--live] [--slippage C] [--yes]",
         "Sell shares you hold.",
         None,
     ),
@@ -65,6 +65,23 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "portfolio [--paper] [--verbose]",
         "Balance, positions, P&L, drawdown, circuit breaker, mandate.",
         None,
+    ),
+    "review": (
+        "review [--paper|--live] [--refresh]",
+        "Should each open position be held or exited? Compares the model's value for the side you hold with what the bids pay now.",
+        "Actions, first match wins:\n"
+        "  UNKNOWN            market data could not be fetched\n"
+        "  SETTLE             resolved: run `pmbot settle`\n"
+        "  WAIT RESOLUTION    closed, outcome not final\n"
+        "  RESEARCH / REFRESH no report, or the report is stale\n"
+        "  NO EXIT LIQUIDITY  no bids for the side you hold\n"
+        "  EXIT               selling beats holding by more than review.exit_edge_buffer\n"
+        "  REASSESS           holding is worth less than review.min_hold_edge more than selling\n"
+        "  WATCH              within review.ending_soon_hours of the expected end\n"
+        "  HOLD               otherwise (⚠ when the edge is gone at the low end of the range)\n"
+        "Free by default (cached reports only); --refresh researches missing or stale reports.\n"
+        "Never places an order: EXIT/REASSESS print a suggested `pmbot sell` with an explicit\n"
+        "--paper/--live and a slippage cap. Covers positions in pmbot's local ledger only.",
     ),
     "trades": ("trades [--paper|--live] [--limit N]", "Local trade ledger.", None),
     "settle": (
@@ -109,7 +126,7 @@ GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
     ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
     ("Trade", ["buy", "sell", "cancel", "orders"]),
-    ("Account & risk", ["portfolio", "trades", "mandate", "config"]),
+    ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
     ("Other", ["chat", "init"]),
 ]

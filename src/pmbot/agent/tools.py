@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
 
 from ..cli.json_out import to_json, to_jsonable
 from ..commands.analyze import analyze_market
+from ..commands.review import build_review
 from ..db.repo import get_open_positions, latest_edges, recent_alerts
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import (
@@ -194,6 +195,13 @@ def _analyze(i: AnalyzeIn, ctx: ToolContext) -> Any:
         "model_probability": r.probability_yes,
         "confidence": r.confidence,
         "evidence_grade": r.evidence_grade,
+        "probability_range": (
+            [r.probability_low, r.probability_high]
+            if r.probability_low is not None
+            else None
+        ),
+        "method_estimates": r.method_estimates,
+        "invalidation": r.invalidation,
         "summary": r.summary,
         "drivers": r.drivers,
         "catalysts": r.catalysts,
@@ -205,6 +213,17 @@ def _analyze(i: AnalyzeIn, ctx: ToolContext) -> Any:
         "report_cached": r.from_cache,
         "market_odds_mentions": d.market_odds_mentions,
         "warnings": d.warnings,
+    }
+
+
+def _review(_i: EmptyIn, ctx: ToolContext) -> Any:
+    """Read-only, cached reports only: it never researches and never trades."""
+    d = build_review(ctx.db, paper=ctx.paper, refresh=False)
+    return {
+        "mode": d.mode,
+        "positions": d.rows,
+        "notes": d.notes,
+        "limitations": d.limitations,
     }
 
 
@@ -330,6 +349,15 @@ AGENT_TOOLS: list[AgentTool] = [
         _portfolio,
     ),
     AgentTool(
+        "review_positions",
+        "Review open positions in pmbot's local ledger: for each, hold / exit / reassess / refresh, with the model value of the side held, "
+        "the order-book liquidation estimate (gross, a snapshot) and a suggested sell command. Read-only and free: uses cached research only, "
+        "never researches and never places an order.",
+        _obj({}, []),
+        EmptyIn,
+        _review,
+    ),
+    AgentTool(
         "place_order",
         "Place an order. The user is always asked to approve it first, and the mandate (kill switch, size and loss caps) is enforced. "
         "Only call after analyze_market supports the trade and the user wants it. Omit limit_price (null) for a marketable order with a 2¢ slippage cap.",
@@ -401,6 +429,7 @@ How to work:
 - If the sanity risk check fails (near-certain market, or a gap to the market above the max edge), say the estimate is most likely wrong and do not recommend trading it.
 - An edge built on evidence grade D is mostly the model's prior. Say so plainly and do not recommend trading it.
 - Polymarket has no shorting: betting against an outcome means buying NO.
+- For "what should I do with my positions?", call review_positions. Say what the review is based on: the local ledger (not the whole wallet), whether each report is stale, the book snapshot time, how many shares the bids can absorb, and whether a probability range exists. Never present a suggested sell as done: a sell is a separate order the user must approve, and refreshing research costs research runs, so ask before analyzing again.
 - Only call place_order when the user asked to trade. Prefer the size analyze_market recommended. The user approves every order; if they decline, do not retry.
 - Prices are probabilities between 0 and 1 (0.42 = 42¢). Amounts are in dollars (pUSD).
 - Be concise. Use short tables or bullet lists for numbers. Never invent prices, probabilities or sources."""

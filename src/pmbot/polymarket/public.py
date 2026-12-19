@@ -4,6 +4,7 @@ No wallet or credentials are needed for anything in this file."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
 from polymarket import PublicClient
@@ -259,6 +260,41 @@ def list_events(
         req["end_date_max"] = end_date_max
     page = public_client().list_events(**req).first_page()
     return [normalize_event(e) for e in page.items][:limit]
+
+
+@dataclass
+class MarketFetch:
+    markets: dict[str, PmMarket] = field(default_factory=dict)
+    missing: list[str] = field(default_factory=list)  # asked for, not returned
+    error: str | None = None  # an API failure: `missing` then says nothing about the markets
+
+
+def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:
+    """Fetch markets by Gamma id, 50 per request.
+
+    closed=True / False filters; closed=None means both. Omitting `closed` is not
+    the same thing: Gamma then returns open markets only, so None runs both
+    queries. The SDK takes numeric ids only; any other id is reported missing.
+    Errors are returned, never swallowed into an empty result."""
+    out = MarketFetch()
+    numeric = list(dict.fromkeys(int(i) for i in ids if str(i).isdigit()))
+    states = [closed] if closed is not None else [False, True]
+    try:
+        for state in states:
+            for i in range(0, len(numeric), 50):
+                chunk = numeric[i : i + 50]
+                page = (
+                    public_client()
+                    .list_markets(ids=chunk, closed=state, page_size=len(chunk))
+                    .first_page()
+                )
+                for raw in page.items:
+                    m = normalize_market(raw)
+                    out.markets[m.id] = m
+    except Exception as err:  # noqa: BLE001 — reported to the caller
+        out.error = f"{type(err).__name__}: {err}"[:200]
+    out.missing = [str(i) for i in dict.fromkeys(ids) if str(i) not in out.markets]
+    return out
 
 
 def fetch_order_book(asset_id: str) -> PmOrderBook:

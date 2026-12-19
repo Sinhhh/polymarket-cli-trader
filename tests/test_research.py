@@ -137,7 +137,7 @@ class TestMarketOddsMentions:
             ],
             sources=[
                 {
-                    "title": "Champions League winner odds",
+                    "title": "Oddschecker: Champions League winner odds",
                     "url": "https://www.oddschecker.com/football/champions-league",
                 }
             ],
@@ -155,6 +155,35 @@ class TestMarketOddsMentions:
             resolution_notes="Polymarket resolves this via the UMA oracle.",
             summary="Bitcoin's market price of $44k is near the pinnacle of this cycle.",
         )
+        assert market_odds_mentions(r) == []
+
+    @pytest.mark.parametrize(
+        "over",
+        [
+            {"sources": [{"title": "Polymarket Documentation", "url": "https://docs.polymarket.com/x"}]},
+            {"sources": [{"title": "Odds tracker", "url": "https://www.oddschecker.com/x"}]},
+            {"summary": "The question resolves under Polymarket rules."},
+            {"summary": "The Kalshi CEO said the exchange will list more markets."},
+            {"base_rate": "Prediction markets have grown fast since 2024."},
+        ],
+    )
+    def test_platform_mention_without_price_is_not_anchoring(self, over: dict[str, Any]) -> None:
+        assert market_odds_mentions(make_output(**over)) == []
+
+    @pytest.mark.parametrize(
+        "text,label",
+        [
+            ("Kalshi has this at 18%.", "Kalshi"),
+            ("It was trading at 62¢ on Polymarket last week.", "Polymarket"),
+            ("Betfair has the champion at 5/1.", "Betfair"),
+            ("Prediction markets price this as a toss-up.", "prediction market"),
+        ],
+    )
+    def test_platform_with_price_is_anchoring(self, text: str, label: str) -> None:
+        assert label in market_odds_mentions(make_output(summary=text))
+
+    def test_price_in_another_sentence_does_not_count(self) -> None:
+        r = make_output(summary="Kalshi lists this question. Turnout was 64% last time.")
         assert market_odds_mentions(r) == []
 
     def test_warning_names_the_sources(self) -> None:

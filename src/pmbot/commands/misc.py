@@ -9,8 +9,9 @@ from ..cli.parse_args import ArgError, ParsedArgs
 from ..db.repo import audit, recent_alerts
 from ..eval.backtest import run_backtest
 from ..eval.calibration import compute_calibration
-from ..eval.settle import _fetch_many, sync_settlements
+from ..eval.settle import sync_settlements
 from ..polymarket.normalize import market_probability
+from ..polymarket.public import fetch_markets_by_ids
 from ..risk.mandate import engage_kill_switch, mandate_status, release_kill_switch
 from ..utils.bot_config import (
     coerce_setting,
@@ -165,14 +166,14 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     open_ids = list(
         dict.fromkeys(s.market_id for s in base.signals if s.outcome is None)
     )
+    # Unresolved signals are usually on markets that are still open; ask for both
+    # states (the old closed-only fetch never found them). Marking to market is
+    # best effort: a failed fetch leaves those signals unpriced.
     prices: dict[str, float] = {}
-    try:
-        for m in _fetch_many(open_ids):
-            p = market_probability(m)
-            if p is not None:
-                prices[m.id] = p
-    except Exception:  # noqa: BLE001
-        pass
+    for m in fetch_markets_by_ids(open_ids, closed=None).markets.values():
+        p = market_probability(m)
+        if p is not None:
+            prices[m.id] = p
     r = run_backtest(db, **opts, current_prices=prices)  # type: ignore[arg-type]
     if a.export:
         with open(a.export, "w", newline="") as f:

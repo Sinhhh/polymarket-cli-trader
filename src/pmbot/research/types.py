@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Impact = Literal["high", "moderate", "low"]
 
@@ -31,6 +31,16 @@ class Source(BaseModel):
     url: str
 
 
+Method = Literal["base_rate", "decomposition", "evidence"]
+METHODS: tuple[Method, ...] = ("base_rate", "decomposition", "evidence")
+
+
+class MethodEstimate(BaseModel):
+    method: Method
+    probability: float = Field(ge=0, le=1)
+    note: str  # prior / reference class, evidence used, why adjusted, limits
+
+
 class ResearchOutput(BaseModel):
     probability_yes: float = Field(ge=0, le=1)
     confidence: Literal["low", "moderate", "high"]
@@ -41,6 +51,52 @@ class ResearchOutput(BaseModel):
     drivers: list[Driver]
     catalysts: list[Catalyst]
     sources: list[Source]
+    # Structured forecasting (absent from reports made before it existed).
+    # The range is a plausible range, not a calibrated confidence interval.
+    probability_low: float | None = Field(default=None, ge=0, le=1)
+    probability_high: float | None = Field(default=None, ge=0, le=1)
+    method_estimates: list[MethodEstimate] = Field(default_factory=list)
+    invalidation: list[str] = Field(default_factory=list)
+    # Set by the parser, never by the provider: what it had to fix in the answer.
+    normalization_notes: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_structure(self) -> ResearchOutput:
+        if (self.probability_low is None) != (self.probability_high is None):
+            raise ValueError("probability_low and probability_high must both be set or both be null")
+        if (
+            self.probability_low is not None
+            and self.probability_high is not None
+            and not (self.probability_low <= self.probability_yes <= self.probability_high)
+        ):
+            raise ValueError("probability range must contain probability_yes")
+        seen = [m.method for m in self.method_estimates]
+        if len(seen) != len(set(seen)):
+            raise ValueError("each method may appear only once in method_estimates")
+        return self
+
+
+def range_width(r: ResearchOutput) -> float | None:
+    if r.probability_low is None or r.probability_high is None:
+        return None
+    return r.probability_high - r.probability_low
+
+
+@dataclass
+class MethodStatus:
+    complete: bool  # all three methods present
+    spread: float | None  # max − min; None unless complete
+    missing: list[Method]
+
+
+def method_status(r: ResearchOutput) -> MethodStatus:
+    """Spread across methods. Missing methods are reported, never read as agreement."""
+    present = {m.method for m in r.method_estimates}
+    missing = [m for m in METHODS if m not in present]
+    if missing:
+        return MethodStatus(False, None, missing)
+    probs = [m.probability for m in r.method_estimates]
+    return MethodStatus(True, max(probs) - min(probs), [])
 
 
 # Hand-written JSON Schema for structured outputs. Kept free of numeric min/max
@@ -61,6 +117,10 @@ RESEARCH_JSON_SCHEMA: dict[str, Any] = {
         "drivers",
         "catalysts",
         "sources",
+        "probability_low",
+        "probability_high",
+        "method_estimates",
+        "invalidation",
     ],
     "properties": {
         "probability_yes": {
@@ -112,6 +172,39 @@ RESEARCH_JSON_SCHEMA: dict[str, Any] = {
                 "required": ["title", "url"],
                 "properties": {"title": _STR, "url": _STR},
             },
+        },
+        "probability_low": {
+            "type": ["number", "null"],
+            "description": "Low end (0 to 1) of the plausible range for probability_yes; not a statistical confidence interval",
+        },
+        "probability_high": {
+            "type": ["number", "null"],
+            "description": "High end (0 to 1) of the plausible range for probability_yes",
+        },
+        "method_estimates": {
+            "type": "array",
+            "description": "Exactly one estimate for each of base_rate, decomposition and evidence",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["method", "probability", "note"],
+                "properties": {
+                    "method": {"type": "string", "enum": list(METHODS)},
+                    "probability": {
+                        "type": "number",
+                        "description": "This method's probability (0 to 1) of YES",
+                    },
+                    "note": {
+                        **_STR,
+                        "description": "Prior or reference class, evidence used, why it was adjusted, and its limits",
+                    },
+                },
+            },
+        },
+        "invalidation": {
+            "type": "array",
+            "description": "1-3 specific, observable events that would make this estimate wrong",
+            "items": _STR,
         },
     },
 }

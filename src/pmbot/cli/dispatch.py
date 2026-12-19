@@ -24,6 +24,7 @@ from ..commands.misc import (
     handle_settle,
 )
 from ..commands.portfolio import handle_portfolio
+from ..commands.review import handle_review
 from ..commands.scan import handle_edges, handle_scan
 from ..commands.trade import (
     handle_cancel,
@@ -108,6 +109,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_orders()
     if cmd in ("portfolio", "status"):
         return handle_portfolio(a, db, paper)
+    if cmd == "review":
+        return handle_review(a, db, paper)
     if cmd == "trades":
         return handle_trades(a, db)
     if cmd == "settle":

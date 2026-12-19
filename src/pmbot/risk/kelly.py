@@ -14,10 +14,11 @@ complementary orders.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from ..polymarket.types import PmMarket, Side
+from ..research.types import ResearchOutput, method_status, range_width
 from ..utils.bot_config import num_setting
 
 
@@ -33,6 +34,14 @@ class KellyResult:
     bankroll: float
     liquidity_adjusted: bool
     skipped_reason: str | None = None
+    # The Kelly multiplier actually applied, and why it was lowered (empty when the
+    # default applied). Filled in even when sizing is skipped.
+    multiplier: float = 0.0
+    multiplier_reasons: list[str] = field(default_factory=list)
+    # Edge for the chosen side at the unfavourable end of the report's plausible
+    # range (YES: low, NO: 1 − high). A warning input only — the range is not
+    # calibrated, so it never replaces the point estimate in sizing.
+    conservative_edge: float | None = None
 
 
 def _floor2(n: float) -> float:
@@ -50,6 +59,8 @@ def kelly_core(
     min_edge: float,
     liquidity_haircut: float = 1.0,
     min_order_size: float | None = None,
+    multiplier_reasons: list[str] | None = None,
+    prob_range: tuple[float, float] | None = None,
 ) -> KellyResult:
     q = model_prob
     yes_edge = q - yes_ask if yes_ask is not None else -math.inf
@@ -58,6 +69,10 @@ def kelly_core(
     price = yes_ask if side == "yes" else no_ask
     win_prob = q if side == "yes" else 1 - q
     edge = yes_edge if side == "yes" else no_edge
+    cons_edge = None
+    if prob_range is not None and price is not None:
+        low, high = prob_range
+        cons_edge = (low if side == "yes" else 1 - high) - price
 
     base = KellyResult(
         side=side,
@@ -69,6 +84,9 @@ def kelly_core(
         dollars=0.0,
         bankroll=bankroll,
         liquidity_adjusted=liquidity_haircut < 1,
+        multiplier=multiplier,
+        multiplier_reasons=list(multiplier_reasons or []),
+        conservative_edge=cons_edge,
     )
 
     if price is None:
@@ -105,6 +123,40 @@ def kelly_core(
         shares=shares,
         dollars=round(shares * price, 2),
     )
+
+
+def kelly_multiplier_for(
+    report: ResearchOutput, market_odds_mentions: list[str]
+) -> tuple[float, list[str]]:
+    """Half-Kelly by default; the lower "uncertain" multiplier when the estimate
+    is shaky. Missing structure (no range, missing methods) counts as uncertain:
+    the absence of evidence of agreement is not agreement."""
+    base = num_setting("risk.kelly_multiplier")
+    reasons: list[str] = []
+    if report.confidence == "low":
+        reasons.append("low confidence")
+    if report.evidence_grade in ("C", "D"):
+        reasons.append(f"evidence {report.evidence_grade}")
+    if market_odds_mentions:
+        reasons.append("possible market-price anchoring")
+    width = range_width(report)
+    if width is None:
+        reasons.append("probability range unavailable")
+    elif width > num_setting("research.max_range_width") + 1e-9:
+        reasons.append(f"range {width * 100:.0f}pp wide")
+    ms = method_status(report)
+    if not ms.complete:
+        reasons.append("insufficient method estimates")
+    elif ms.spread is not None and ms.spread > num_setting("research.max_method_spread") + 1e-9:
+        reasons.append("methods disagree")
+    if not reasons:
+        return base, []
+    return min(base, num_setting("risk.kelly_multiplier_uncertain")), reasons
+
+
+def multiplier_label(m: float) -> str:
+    names = {1.0: "full Kelly", 0.5: "half-Kelly", 0.25: "quarter-Kelly"}
+    return names.get(round(m, 4), f"{m:g}× Kelly")
 
 
 def implied_no_ask(best_bid: float | None) -> float | None:
