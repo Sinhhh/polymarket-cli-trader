@@ -115,7 +115,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
-| `backtest` | Score the bot's own recorded edges, (`--mode forecast`) its research reports as forecasts, or (`--mode kelly`) sizing policies on recorded decisions | `/backtest --mode kelly` |
+| `backtest` | Score the bot's own recorded edges, (`--mode forecast`) its research reports as forecasts, (`--mode kelly`) sizing policies on recorded decisions, or (`--mode exits`) exit rules vs. holding | `/backtest --mode exits` |
 | `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
 | `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
 | `init` / `setup` | Setup wizard | `/setup` |
@@ -264,6 +264,12 @@ pmbot backtest --mode forecast --export forecasts.csv
   - a flat 2% stake.
 
   Each holds to resolution, gross of fees. The table compares P&L, ROI, final equity, ln(growth) and max drawdown. It ignores the mandate, the circuit breaker and exits, and says when the sample is too small.
+- **`backtest --mode exits`:** takes the observations `review --record` and `review --shadow --record` kept for each position. It asks whether selling on a rule would have beaten holding to resolution. The rules are:
+  - pmbot's own EXIT, and EXIT or REASSESS;
+  - hold edge below 0 or below −5pp;
+  - hold edge below 0 at the unfavourable end of the range.
+
+  A rule sells what the recorded bids absorb, at their VWAP, and holds the rest. Shadow, paper and live positions are reported apart. Fees, the sell's 2¢ slippage cap and the gap between reviews are not modelled.
 - **Not trading performance:** the signals and forecast figures include no spreads, fees, sizing, fills or exits. A good score is not proof of profit.
 
 Data for later backtests is collected as you go (`config history.enabled false` turns it off):

@@ -418,8 +418,9 @@ class TestCommand:
         assert parse_args(["backtest", "--mode", "forecast"]).mode == "forecast"
         assert parse_args(["backtest"]).mode is None
         assert parse_args(["backtest", "--mode", "KELLY"]).mode == "kelly"
-        with pytest.raises(ArgError, match="signals, forecast or kelly"):
-            parse_args(["backtest", "--mode", "exits"])
+        assert parse_args(["backtest", "--mode", "exits"]).mode == "exits"
+        with pytest.raises(ArgError, match="signals, forecast, kelly or exits"):
+            parse_args(["backtest", "--mode", "bogus"])
 
 
 class TestSignalsBacktestFixes:

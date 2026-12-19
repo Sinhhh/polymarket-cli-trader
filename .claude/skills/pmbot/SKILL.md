@@ -75,6 +75,7 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 - `pmbot calibration --paper`, `pmbot backtest --days 30 --min-edge 5`
 - `pmbot backtest --mode forecast --json` — forecast quality of every research report (Brier, log loss, skill vs. the market, calibration). Lead with its `warnings`. Forecast skill is not profit; with fewer than ~30 resolved markets, say the result is anecdotal.
 - `pmbot backtest --mode kelly --json` — sizing policies (pmbot's, full/half/quarter Kelly, range-low, flat 2%) replayed on recorded decisions and books, held to resolution, gross of fees. Lead with its `warnings`. Its P&L is hypothetical; with fewer than 30 resolved bets per policy the ranking is noise.
+- `pmbot backtest --mode exits --json` — exit rules (hold, pmbot's EXIT, EXIT or REASSESS, edge thresholds, range-low) replayed on recorded review observations, per source (shadow, paper, live; never pooled). Lead with its `warnings` and the shadow source. Its P&L is hypothetical; with fewer than 30 resolved positions the comparison is noise.
 - `pmbot review --paper --record` — shadow review: records hold/exit observations for later exit-policy backtests, never trades
 - `pmbot review --shadow [--record]` — the shadow portfolio: every `analyze` that passed the gates, held hypothetically. Its P&L is hypothetical, gross of fees, never money made
 

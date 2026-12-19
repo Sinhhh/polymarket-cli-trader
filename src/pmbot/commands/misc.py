@@ -8,6 +8,7 @@ from ..cli.parse_args import ArgError, ParsedArgs
 from ..db.repo import audit, recent_alerts
 from ..eval.backtest import run_backtest
 from ..eval.calibration import compute_calibration
+from ..eval.exits import ExitBacktest
 from ..eval.forecast import (
     CSV_COLUMNS,
     ForecastEvaluation,
@@ -194,6 +195,8 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         return handle_forecast_backtest(a, db)
     if a.mode == "kelly":
         return handle_kelly_backtest(a, db)
+    if a.mode == "exits":
+        return handle_exit_backtest(a, db)
     sync_note = _sync_for_backtest(db)
     days = a.days or 15
     opts = {
@@ -656,3 +659,131 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
     )
     lines += [c.yellow(w) for w in bt.warnings]
     return "\n".join(lines)
+
+
+EXIT_CSV_COLUMNS = [
+    "source",
+    "rule",
+    "position_id",
+    "market_id",
+    "slug",
+    "side",
+    "shares",
+    "entry",
+    "outcome",
+    "exit_at",
+    "exit_event_id",
+    "exit_price",
+    "exit_shares",
+    "pnl",
+    "hold_pnl",
+    "vs_hold",
+]
+
+
+def handle_exit_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    from ..eval.exits import run_exit_backtest
+
+    note = _sync_for_backtest(db)
+    days = int(a.days or 180)
+    bt = run_exit_backtest(db, since=int(time.time()) - days * 86400)
+    if note:
+        bt.warnings.insert(0, note)
+    human = render_exit_backtest(bt, days)
+    if a.export:
+        n = 0
+        with open(a.export, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(EXIT_CSV_COLUMNS)
+            for s in bt.sources:
+                for r in s.results:
+                    for o in r.outcomes:
+                        p = o.position
+                        n += 1
+                        w.writerow(
+                            [
+                                p.source,
+                                o.rule,
+                                p.position_id,
+                                p.market_id,
+                                p.slug,
+                                p.side,
+                                p.shares,
+                                p.entry,
+                                "YES" if p.outcome_yes else "NO",
+                                o.exit_at or "",
+                                o.exit_event_id or "",
+                                "" if o.exit_price is None else round(o.exit_price, 6),
+                                o.exit_shares,
+                                round(o.pnl, 2),
+                                round(p.hold_pnl or 0.0, 2),
+                                round(o.vs_hold, 2),
+                            ]
+                        )
+        human += "\n" + c.dim(f"Exported {n} rows to {a.export}")
+    return CommandResult(bt, human)
+
+
+def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
+    lines = [
+        c.bold(f"Exit backtest — last {days} days (each rule vs. holding to resolution)"),
+        c.dim("Sells the liquidatable shares at the recorded bid VWAP, holds the rest; gross of fees."),
+    ]
+    if bt.excluded:
+        lines.append(c.dim("Observations left out: " + ", ".join(f"{n} {why}" for why, n in sorted(bt.excluded.items()))))
+    if not bt.sources:
+        lines += [
+            "",
+            "No recorded review observations yet. Run `pmbot review --shadow --record` (and "
+            "`review --paper --record`) on a schedule while positions are open, then `settle` after they resolve.",
+        ]
+        lines += [c.yellow(w) for w in bt.warnings]
+        return "\n".join(lines)
+    for s in bt.sources:
+        lines += [
+            "",
+            c.bold(f"{s.source}: {s.positions} resolved position(s), {s.observations} observation(s)")
+            + (c.dim(f" · {s.open_positions} still open, left out") if s.open_positions else ""),
+        ]
+        if not s.positions:
+            continue
+        rows = []
+        for r in s.results:
+            ci = "—" if r.ci is None else f"{fmt_signed_usd(r.ci[0])} to {fmt_signed_usd(r.ci[1])}"
+            hold = r.rule.name == "hold"
+            rows.append(
+                [
+                    r.rule.name,
+                    "—" if hold else str(r.exits),
+                    fmt_signed_usd(r.pnl),
+                    "—" if r.roi is None else f"{r.roi * 100:+.1f}%",
+                    "—" if hold else fmt_signed_usd(r.vs_hold),
+                    "—" if hold else ci,
+                    "—" if hold else f"{r.helped}/{r.hurt}",
+                ]
+            )
+        lines.append(
+            format_table(
+                [
+                    Column("Rule"),
+                    Column("Exits", "right"),
+                    Column("P&L", "right"),
+                    Column("ROI", "right"),
+                    Column("vs hold", "right"),
+                    Column("95% CI*", "right"),
+                    Column("Helped/hurt", "right"),
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+    lines += [c.dim(f"  {r.rule.name:<15} {r.rule.description}") for r in bt.sources[0].results]
+    lines.append(
+        c.dim(
+            "* bootstrap over positions, of the total difference vs. holding. Not modelled: fees, "
+            "the 2¢ slippage cap of the suggested sell, the delay between reviews."
+        )
+    )
+    lines += [c.yellow(w) for w in bt.warnings]
+    return "\n".join(lines)
+

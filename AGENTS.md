@@ -47,7 +47,8 @@ backtesting, and a conversational agent. Python 3.11+.
   Payloads are built from explicit fields only; never dump config or env.
 - Also: `src/pmbot/eval/` (settlement, Brier and log loss, signals backtest,
   `forecast.py` for `backtest --mode forecast`, `kelly.py` for
-  `backtest --mode kelly`, calibration),
+  `backtest --mode kelly`, `exits.py` for `backtest --mode exits`,
+  calibration),
   `src/pmbot/llm/providers.py` (model prefix → provider), `src/pmbot/setup/wizard.py`,
   `src/pmbot/utils/` (paths, env, settings, formatting).
 - User data lives under `~/.polymarket-bot/` (override with `PM_BOT_HOME`; see

@@ -1,0 +1,310 @@
+"""Exit backtest (`pmbot backtest --mode exits`): would selling on an exit rule
+have beaten holding to resolution, judged on the review observations recorded
+while each position was open?
+
+Inputs, all point in time:
+- REVIEW_OBSERVATION events from `review --record` (paper or live ledger) and
+  `review --shadow --record` (the shadow portfolio). Each holds the shares and
+  entry price, the model's value for the side held and its range, the hold edge,
+  the action review chose, and the bids then: how many shares they absorb and
+  at what gross VWAP;
+- RESOLUTION events: the verified outcome and the actual close time.
+
+The unit is a position: one (source, position id). Paper, live and shadow
+positions are evaluated apart, never pooled, since the same market can appear
+in more than one. A position is evaluated when its market resolved and it has
+at least one usable observation (point-in-time data, made before the close).
+
+Each rule walks a position's observations in time order and sells at the first
+one that triggers: the liquidatable shares at the recorded VWAP; any shares the
+bids could not absorb are held to resolution. Rules that read the hold edge
+skip observations without one (no report, stale report, no bids, market
+unavailable). The position replayed is the one first observed: later manual
+buys or sells in the ledger are not followed.
+
+Gross of fees. The recorded VWAP walks the whole visible bid side, while the
+`sell` review suggests caps slippage at 2¢, so a real exit may sell fewer
+shares. Observations come only as often as review ran, so an exit is late by up
+to one review interval. Small samples prove nothing: see MIN_SAMPLE."""
+
+from __future__ import annotations
+
+import random
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..history.store import RESOLUTION, REVIEW_OBSERVATION, events
+
+MIN_SAMPLE = 30  # resolved positions per source below which nothing is concluded
+BOOTSTRAP_ITERATIONS = 1000
+BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
+SOURCES = ("shadow", "paper", "live")
+
+
+@dataclass
+class Observation:
+    event_id: int
+    at: int
+    action: str | None
+    hold_edge: float | None
+    hold_edge_low: float | None
+    gross_vwap: float | None
+    liquidatable_shares: float
+    timing: str | None
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    description: str
+    triggers: Callable[[Observation], bool]
+
+
+def _edge_below(x: float) -> Callable[[Observation], bool]:
+    return lambda o: o.hold_edge is not None and o.hold_edge < x - 1e-9
+
+
+RULES = (
+    Rule("hold", "hold every position to resolution", lambda o: False),
+    Rule("pmbot", "sell at the first EXIT review recorded", lambda o: o.action == "EXIT"),
+    Rule(
+        "pmbot+reassess",
+        "sell at the first EXIT or REASSESS",
+        lambda o: o.action in ("EXIT", "REASSESS"),
+    ),
+    Rule("edge<0", "sell once the hold edge is negative", _edge_below(0.0)),
+    Rule("edge<-5pp", "sell once the hold edge is below −5pp", _edge_below(-0.05)),
+    Rule(
+        "range-low<0",
+        "sell once the hold edge is negative at the unfavourable end of the range",
+        lambda o: o.hold_edge_low is not None and o.hold_edge_low < -1e-9,
+    ),
+)
+
+
+@dataclass
+class Position:
+    source: str
+    position_id: int
+    market_id: str
+    slug: str | None
+    side: str
+    shares: float
+    entry: float
+    observations: list[Observation]
+    outcome_yes: bool | None
+    closed_at: int | None
+
+    @property
+    def won(self) -> bool | None:
+        if self.outcome_yes is None:
+            return None
+        return self.outcome_yes == (self.side == "yes")
+
+    @property
+    def cost(self) -> float:
+        return self.shares * self.entry
+
+    @property
+    def hold_pnl(self) -> float | None:
+        if self.won is None:
+            return None
+        return self.shares * ((1.0 if self.won else 0.0) - self.entry)
+
+
+@dataclass
+class Outcome:
+    rule: str
+    position: Position
+    exit_at: int | None = None
+    exit_event_id: int | None = None
+    exit_price: float | None = None
+    exit_shares: float = 0.0
+    pnl: float = 0.0
+
+    @property
+    def vs_hold(self) -> float:
+        return self.pnl - (self.position.hold_pnl or 0.0)
+
+
+def replay(rule: Rule, p: Position) -> Outcome:
+    """Sell at the first observation that triggers the rule, if any."""
+    assert p.won is not None
+    payout = 1.0 if p.won else 0.0
+    for o in p.observations:
+        if o.gross_vwap is None or o.liquidatable_shares <= 0 or not rule.triggers(o):
+            continue
+        sold = min(o.liquidatable_shares, p.shares)
+        kept = p.shares - sold
+        pnl = sold * o.gross_vwap + kept * payout - p.cost
+        return Outcome(rule.name, p, o.at, o.event_id, o.gross_vwap, sold, pnl)
+    return Outcome(rule.name, p, pnl=p.hold_pnl or 0.0)
+
+
+@dataclass
+class RuleResult:
+    rule: Rule
+    outcomes: list[Outcome]
+    ci: tuple[float, float] | None = None  # 95% bootstrap CI of the total vs hold
+
+    @property
+    def exits(self) -> int:
+        return sum(1 for o in self.outcomes if o.exit_at is not None)
+
+    @property
+    def pnl(self) -> float:
+        return sum(o.pnl for o in self.outcomes)
+
+    @property
+    def vs_hold(self) -> float:
+        return sum(o.vs_hold for o in self.outcomes)
+
+    @property
+    def helped(self) -> int:
+        return sum(1 for o in self.outcomes if o.vs_hold > 1e-9)
+
+    @property
+    def hurt(self) -> int:
+        return sum(1 for o in self.outcomes if o.vs_hold < -1e-9)
+
+    @property
+    def roi(self) -> float | None:
+        cost = sum(o.position.cost for o in self.outcomes)
+        return self.pnl / cost if cost > 0 else None
+
+
+@dataclass
+class SourceResult:
+    source: str
+    positions: int  # resolved and evaluated
+    open_positions: int
+    observations: int
+    results: list[RuleResult]
+
+
+@dataclass
+class ExitBacktest:
+    sources: list[SourceResult]
+    excluded: dict[str, int]
+    warnings: list[str] = field(default_factory=list)
+
+
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def load_positions(db: sqlite3.Connection, *, since: int | None = None) -> tuple[list[Position], dict[str, int]]:
+    """Positions with their usable observations, and observations left out, by reason."""
+    resolved: dict[str, tuple[bool, int]] = {}
+    for e in events(db, RESOLUTION):
+        p = e["payload"]
+        if e["market_id"] is not None and isinstance(p.get("yes_won"), bool):
+            closed = _num(p.get("closed_ts"))
+            resolved.setdefault(e["market_id"], (p["yes_won"], int(closed) if closed is not None else e["timestamp"]))
+    excluded: dict[str, int] = {}
+
+    def skip(reason: str) -> None:
+        excluded[reason] = excluded.get(reason, 0) + 1
+
+    by_key: dict[tuple[str, int], Position] = {}
+    for e in events(db, REVIEW_OBSERVATION, since=since):
+        p = e["payload"]
+        source, pid = p.get("mode"), p.get("position_id")
+        shares, entry = _num(p.get("shares")), _num(p.get("avg_price"))
+        if source not in SOURCES or not isinstance(pid, int) or not p.get("market_id"):
+            skip("not linked to a position")
+            continue
+        if shares is None or shares <= 0 or entry is None or p.get("side") not in ("yes", "no"):
+            skip("no shares or entry price")
+            continue
+        if not p.get("pit_ok", True):
+            skip("data after the observation")
+            continue
+        market = str(p["market_id"])
+        outcome, closed_at = resolved.get(market, (None, None))
+        at = int(_num(p.get("observed_at")) or e["timestamp"])
+        if closed_at is not None and at >= closed_at:
+            skip("made after the market closed")
+            continue
+        key = (source, pid)
+        pos = by_key.get(key)
+        if pos is None:
+            pos = by_key[key] = Position(
+                source=source,
+                position_id=pid,
+                market_id=market,
+                slug=p.get("slug"),
+                side=p["side"],
+                shares=shares,
+                entry=entry,
+                observations=[],
+                outcome_yes=outcome,
+                closed_at=closed_at,
+            )
+        pos.observations.append(
+            Observation(
+                event_id=e["id"],
+                at=at,
+                action=p.get("action"),
+                hold_edge=_num(p.get("hold_edge")),
+                hold_edge_low=_num(p.get("hold_edge_low")),
+                gross_vwap=_num(p.get("gross_vwap")),
+                liquidatable_shares=_num(p.get("liquidatable_shares")) or 0.0,
+                timing=p.get("timing"),
+            )
+        )
+    for pos in by_key.values():
+        pos.observations.sort(key=lambda o: (o.at, o.event_id))
+    return list(by_key.values()), excluded
+
+
+def _bootstrap(diffs: list[float]) -> tuple[float, float] | None:
+    if len(diffs) < 2:
+        return None
+    rng = random.Random(BOOTSTRAP_SEED)
+    n = len(diffs)
+    totals = sorted(sum(diffs[rng.randrange(n)] for _ in range(n)) for _ in range(BOOTSTRAP_ITERATIONS))
+    return totals[int(0.025 * BOOTSTRAP_ITERATIONS)], totals[int(0.975 * BOOTSTRAP_ITERATIONS) - 1]
+
+
+def run_exit_backtest(db: sqlite3.Connection, *, since: int | None = None, rules: tuple[Rule, ...] = RULES) -> ExitBacktest:
+    positions, excluded = load_positions(db, since=since)
+    bt = ExitBacktest(sources=[], excluded=excluded)
+    for source in SOURCES:
+        mine = [p for p in positions if p.source == source]
+        if not mine:
+            continue
+        done = [p for p in mine if p.won is not None]
+        results = []
+        for rule in rules:
+            outs = [replay(rule, p) for p in done]
+            rr = RuleResult(rule, outs)
+            if rule.name != "hold":
+                rr.ci = _bootstrap([o.vs_hold for o in outs])
+            results.append(rr)
+        bt.sources.append(
+            SourceResult(
+                source=source,
+                positions=len(done),
+                open_positions=len(mine) - len(done),
+                observations=sum(len(p.observations) for p in done),
+                results=results,
+            )
+        )
+        if len(done) < MIN_SAMPLE:
+            bt.warnings.append(
+                f"{source}: only {len(done)} resolved position(s) (fewer than {MIN_SAMPLE}): "
+                "the differences between rules are noise, not evidence."
+            )
+        if len(mine) > len(done):
+            bt.warnings.append(
+                f"{source}: {len(mine) - len(done)} position(s) not resolved yet are left out. Run `pmbot settle` after they resolve."
+            )
+    if any(s.source == "paper" for s in bt.sources) and any(s.source == "shadow" for s in bt.sources):
+        bt.warnings.append(
+            "Paper positions are the signals someone chose to buy; shadow positions are every gate-passing signal. "
+            "Read shadow first: paper results also measure that choice."
+        )
+    return bt

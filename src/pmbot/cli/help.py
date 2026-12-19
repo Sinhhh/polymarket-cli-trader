@@ -101,8 +101,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "backtest": (
-        "backtest [--mode signals|forecast|kelly] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
-        "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books.",
+        "backtest [--mode signals|forecast|kelly|exits] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
+        "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books. exits: exit rules vs. holding, on recorded review observations.",
         "--mode forecast scores each research report once (Brier, log loss, model vs. the market price\n"
         "at forecast time, calibration, breakdowns, range diagnostics), skipping forecasts made after\n"
         "the market closed or its scheduled end. Default lookback 180 days (signals: 15).\n"
@@ -111,7 +111,12 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "not grade D, with a recorded book) in time order, one paper.bankroll per policy:\n"
         "pmbot (recorded multiplier), full, half, quarter, range-low (unfavourable end of the\n"
         "range) and flat-2%. Each buys on the recorded asks and holds to resolution, gross of\n"
-        "fees. Mandate caps, circuit breakers and exits are not modelled. Default lookback 180 days.",
+        "fees. Mandate caps, circuit breakers and exits are not modelled. Default lookback 180 days.\n"
+        "--mode exits replays the observations `review --record` and `review --shadow --record`\n"
+        "kept for each position, per source (shadow, paper, live, never pooled), and compares\n"
+        "rules with holding to resolution: hold, pmbot (first EXIT), pmbot+reassess, edge<0,\n"
+        "edge<-5pp and range-low<0. A rule sells the liquidatable shares at the recorded bid VWAP,\n"
+        "gross of fees, and holds the rest. Exits are as late as the review interval.",
     ),
     "alerts": (
         "alerts [--limit N]",
