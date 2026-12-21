@@ -29,7 +29,9 @@ def order(side: str, price: float, size: float, filled: float, asset: str = "a")
 
 @pytest.fixture
 def live(
-    monkeypatch: pytest.MonkeyPatch, live_account: Any, stub_book: Any
+    monkeypatch: pytest.MonkeyPatch,
+    live_account: Any,
+    stub_book: Any,  # noqa: F811
 ) -> Any:  # noqa: F811
     """A live wallet whose positions/open orders the test sets; orders 'match' at the limit."""
     stub_book(BIDS, ASKS)
@@ -57,7 +59,8 @@ def live(
 
 class TestPaper:
     def test_split_orders_cannot_walk_past_the_cap(
-        self, stub_book: Any
+        self,
+        stub_book: Any,  # noqa: F811
     ) -> None:  # noqa: F811
         stub_book(BIDS, ASKS)
         set_bot_setting("mandate.max_total_exposure", 300)
