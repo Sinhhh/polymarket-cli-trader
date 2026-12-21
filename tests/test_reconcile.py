@@ -477,8 +477,16 @@ class TestWallet:
                 avg_price=0.5,
             )
         ]
+        # Bought just now: the wallet may lag, so the gap is pending, not a mismatch.
+        r = sync_live(db)
+        assert r.mismatches == [] and r.healthy
+        assert any("ledger 100 shares, wallet 60" in m for m in r.pending)
+        # Past the wallet-index lag the same gap is a mismatch of that token.
+        db.execute("UPDATE trades SET timestamp = timestamp - 3600")
+        db.execute("UPDATE positions SET opened_at = opened_at - 3600")
         r = sync_live(db)
         assert any("ledger 100 shares, wallet 60" in m for m in r.mismatches)
+        assert list(r.mismatch_assets) == ["yes-asset"] and not r.healthy
         assert get_open_positions(db, False)[0]["shares"] == 100
         payload = db.execute(
             "SELECT payload FROM audit_log WHERE type='SYNC' ORDER BY id DESC"

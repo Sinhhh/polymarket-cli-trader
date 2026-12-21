@@ -137,8 +137,11 @@ around silently:
    exposure cap (`risk/exposure.py`) always does: it reads the wallet and open
    orders, and refuses buys when it cannot.
 5. Live fills after submission (resting limit orders, partial fills) are
-   booked by `pmbot sync`, not in the background: run it before relying on
-   the live ledger. Fees are not modelled (fills carry fee NULL).
+   booked by `pmbot sync` — by hand, or before a live BUY — not in the
+   background: run it before relying on the live ledger. sync reports
+   ledger/wallet differences but never corrects them; a mismatched token
+   stays blocked for live BUYs until they agree. Fees are not modelled
+   (fills carry fee NULL).
 6. Sizing uses the CLOB books at analyze time. The book can move before the
    order; `execute_order` re-reads it and the slippage cap bounds the price,
    not the size.
@@ -168,6 +171,12 @@ around silently:
   resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
+- A live BUY needs reconciliation health (`reconcile.live_buy_block_reason`):
+  a sync at most `orders.max_sync_age_seconds` old, without errors, and no
+  mismatch on that token (auto-synced first with `orders.auto_sync`). A gap
+  explained by a trade within `risk.wallet_index_lag_seconds` is 'pending',
+  not a mismatch. Every BUY must also fit in free cash (live: USDC less open
+  BUY orders and unknown submissions). SELLs need neither.
 - History code never imports or calls `execute_order()`. Shadow positions are
   audit events only: never ledger rows, never orders, and `review --shadow`
   suggests no sells.

@@ -21,6 +21,7 @@ reported, not silently "fixed". Fees are not modelled: fills carry fee = NULL.""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -29,7 +30,7 @@ from typing import Any, Protocol
 from ..db import now_sec
 from ..db.repo import Row, apply_buy_fill, audit, get_open_positions
 from ..polymarket.normalize import num
-from ..utils.bot_config import num_setting
+from ..utils.bot_config import bool_setting, num_setting
 from .ledger import (
     fills_for,
     get_order_row,
@@ -287,6 +288,11 @@ class SyncReport:
     mismatches: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     resolved: list[str] = field(default_factory=list)  # redeemable wallet positions
+    # token → why the ledger and the wallet disagree on it (live BUYs of that
+    # token are refused until a sync finds them in agreement)
+    mismatch_assets: dict[str, str] = field(default_factory=dict)
+    # differences explained by trades within the wallet-index lag: not mismatches
+    pending: list[str] = field(default_factory=list)
 
     @property
     def healthy(self) -> bool:
@@ -296,9 +302,26 @@ class SyncReport:
             and not any(o["status"] == "unknown" for o in self.orders)
         )
 
+    def mismatch(self, asset_id: str, message: str) -> None:
+        self.mismatches.append(message)
+        self.mismatch_assets[asset_id] = message
+
 
 def _fill_count(db: sqlite3.Connection) -> int:
     return int(db.execute("SELECT COUNT(*) FROM fills").fetchone()[0])
+
+
+def _recently_traded(db: sqlite3.Connection, asset_id: str) -> bool:
+    """A live fill of this token within the wallet-index lag: the wallet may not
+    reflect it yet, so a size difference is expected for a while."""
+    since = now_sec() - int(num_setting("risk.wallet_index_lag_seconds"))
+    return (
+        db.execute(
+            "SELECT 1 FROM trades WHERE paper = 0 AND asset_id = ? AND timestamp >= ? LIMIT 1",
+            (asset_id, since),
+        ).fetchone()
+        is not None
+    )
 
 
 def _import_or_compare(
@@ -318,15 +341,20 @@ def _import_or_compare(
         lp = local.get(wp.asset_id)
         if lp is not None:
             if abs(lp["shares"] - wp.size) > 0.01:
-                report.mismatches.append(
-                    f"{wp.title}: ledger {lp['shares']:g} shares, wallet {wp.size:g}"
-                )
+                msg = f"{wp.title}: ledger {lp['shares']:g} shares, wallet {wp.size:g}"
+                if _recently_traded(db, wp.asset_id):
+                    report.pending.append(
+                        msg + " (traded recently: the wallet may lag)"
+                    )
+                else:
+                    report.mismatch(wp.asset_id, msg)
             continue
         try:
             m = api.resolve_market(wp.slug or wp.condition_id)
         except Exception as e:  # noqa: BLE001
-            report.mismatches.append(
-                f"{wp.title}: in the wallet, not in the ledger, and its market could not be resolved ({e})"
+            report.mismatch(
+                wp.asset_id,
+                f"{wp.title}: in the wallet, not in the ledger, and its market could not be resolved ({e})",
             )
             continue
         side = (
@@ -335,8 +363,8 @@ def _import_or_compare(
             else "no" if wp.asset_id == m.no.asset_id else None
         )
         if side is None:
-            report.mismatches.append(
-                f"{wp.title}: wallet token is neither outcome of {m.slug}"
+            report.mismatch(
+                wp.asset_id, f"{wp.title}: wallet token is neither outcome of {m.slug}"
             )
             continue
         row = apply_buy_fill(
@@ -368,11 +396,13 @@ def _import_or_compare(
     for asset, lp in local.items():
         if asset in seen:
             continue
-        recent = now_sec() - int(lp["opened_at"]) < lag
-        report.mismatches.append(
-            f"{lp['question'] or lp['market_id']}: {lp['shares']:g} {lp['side'].upper()} in the ledger, not in the wallet"
-            + (" (opened recently: the wallet may not show it yet)" if recent else "")
-        )
+        msg = f"{lp['question'] or lp['market_id']}: {lp['shares']:g} {lp['side'].upper()} in the ledger, not in the wallet"
+        if now_sec() - int(lp["opened_at"]) < lag or _recently_traded(db, asset):
+            report.pending.append(
+                msg + " (traded recently: the wallet may not show it yet)"
+            )
+        else:
+            report.mismatch(asset, msg)
 
 
 def sync_live(db: sqlite3.Connection, api: LiveApi | None = None) -> SyncReport:
@@ -420,4 +450,86 @@ def sync_live(db: sqlite3.Connection, api: LiveApi | None = None) -> SyncReport:
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_live_sync', ?)",
             (str(now_sec()),),
         )
+    _record_health(db, report)
     return report
+
+
+# ── Reconciliation health: may a live BUY rely on the ledger? ─────────────────
+
+_HEALTH_KEY = "live_sync_health"
+
+
+@dataclass
+class SyncHealth:
+    at: int
+    errors: list[str]
+    mismatch_assets: dict[str, str]
+
+
+def _record_health(db: sqlite3.Connection, report: SyncReport) -> None:
+    value = json.dumps(
+        {
+            "at": now_sec(),
+            "errors": report.errors,
+            "mismatch_assets": report.mismatch_assets,
+        }
+    )
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (_HEALTH_KEY, value)
+    )
+    db.commit()
+
+
+def read_sync_health(db: sqlite3.Connection) -> SyncHealth | None:
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (_HEALTH_KEY,)).fetchone()
+    if row is None:
+        return None
+    try:
+        d = json.loads(row[0])
+        return SyncHealth(
+            int(d["at"]),
+            list(d.get("errors") or []),
+            dict(d.get("mismatch_assets") or {}),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None  # unreadable = never synced: fail closed
+
+
+def _usable(h: SyncHealth | None, asset_id: str) -> bool:
+    if h is None or h.errors or asset_id in h.mismatch_assets:
+        return False
+    return now_sec() - h.at <= num_setting("orders.max_sync_age_seconds")
+
+
+def live_buy_block_reason(db: sqlite3.Connection, asset_id: str) -> str | None:
+    """Why a live BUY of `asset_id` must not go ahead on the current ledger, or
+    None. The ledger is derived from the exchange: a BUY needs a sync at most
+    `orders.max_sync_age_seconds` old that read the exchange without errors and
+    found the ledger and wallet in agreement on this token. With
+    `orders.auto_sync` (default) a stale or unclean state triggers a sync first."""
+    h = read_sync_health(db)
+    if not _usable(h, asset_id) and bool_setting("orders.auto_sync"):
+        try:
+            sync_live(db)
+        except Exception as e:  # noqa: BLE001 — a failed sync is unknown state
+            return f"the automatic `pmbot sync` failed ({type(e).__name__}: {e})"
+        h = read_sync_health(db)
+    if h is None:
+        return "the live account has never been reconciled: run `pmbot sync`"
+    if h.errors:
+        return "the last `pmbot sync` could not read the exchange: " + "; ".join(
+            h.errors[:3]
+        )
+    if asset_id in h.mismatch_assets:
+        return (
+            f"the ledger and the wallet disagree on this token ({h.mismatch_assets[asset_id]}). "
+            "Buys of it stay blocked until `pmbot sync` finds them in agreement"
+        )
+    age = now_sec() - h.at
+    max_age = num_setting("orders.max_sync_age_seconds")
+    if age > max_age:
+        return (
+            f"the last `pmbot sync` is {age}s old (limit {max_age:g}s, "
+            "`orders.max_sync_age_seconds`): run `pmbot sync`"
+        )
+    return None

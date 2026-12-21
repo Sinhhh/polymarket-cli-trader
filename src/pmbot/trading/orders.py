@@ -32,6 +32,7 @@ from ..risk.exposure import (
 )
 from ..risk.mandate import check_mandate
 from ..utils.bot_config import num_setting
+from . import reconcile
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
@@ -152,7 +153,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         # snapshot now, and fail closed when that is not possible.
         mode = snapshot_mode(req.paper)
         try:
-            refresh_risk_snapshot(db, req.paper)
+            bankroll = refresh_risk_snapshot(db, req.paper)
         except Exception as e:  # noqa: BLE001 — any failure means unknown state
             audit(
                 db,
@@ -163,6 +164,20 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             raise OrderRejectedError(
                 f"Cannot refresh the {mode} account state ({e}); new exposure is blocked"
             ) from e
+        if not req.paper:
+            # The ledger (daily loss, positions) is derived from the exchange:
+            # a live BUY needs a recent, clean reconciliation of it.
+            unhealthy = reconcile.live_buy_block_reason(db, asset_id)
+            if unhealthy:
+                audit(
+                    db,
+                    "ORDER_BLOCKED",
+                    market.id,
+                    {"reason": f"not reconciled: {unhealthy}", "asset_id": asset_id},
+                )
+                raise OrderRejectedError(
+                    f"Live account not reconciled: {unhealthy}; new exposure is blocked"
+                )
         cb = check_circuit_breaker(db, mode, require_fresh=True)
         if cb.active:
             raise OrderRejectedError(f"Circuit breaker active: {cb.reason}")
@@ -211,6 +226,30 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 "ORDER_BLOCKED",
                 market.id,
                 {"reason": reason, "exposure": exposure.to_dict(), "added": added},
+            )
+            raise OrderRejectedError(reason)
+        # Cash: the worst-case cost must fit in what is free. Live cash is also
+        # committed to resting BUYs and to submissions whose fate is unknown.
+        reserved = exposure.parts.get("open_buy_orders", 0.0) + exposure.parts.get(
+            "unknown_orders", 0.0
+        )
+        free = bankroll.available - reserved
+        if added > free + 1e-9:
+            reason = (
+                f"Insufficient {mode} cash: this order needs up to ${added:.2f}, "
+                f"${max(0.0, free):.2f} is free (cash ${bankroll.available:.2f}"
+                + (
+                    f" − ${reserved:.2f} reserved by open buy orders"
+                    if reserved
+                    else ""
+                )
+                + ")"
+            )
+            audit(
+                db,
+                "ORDER_BLOCKED",
+                market.id,
+                {"reason": reason, "cash": bankroll.available, "reserved": reserved},
             )
             raise OrderRejectedError(reason)
     elif not req.paper:

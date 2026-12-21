@@ -149,16 +149,22 @@ def fresh_live_snapshot(db: Any, **over: Any) -> None:
 
 @pytest.fixture
 def live_account(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Stand in for the live wallet refresh in execute_order(): writes a fresh live snapshot."""
+    """Stand in for the live account in execute_order(): a fresh live snapshot
+    with $1000 cash, an empty wallet, and a ledger reconciled just now."""
     import pmbot.risk.exposure as exposure_mod
     import pmbot.trading.orders as orders_mod
+    import pmbot.trading.reconcile as reconcile_mod
+    from pmbot.trading.bankroll import Bankroll, get_bankroll
+
+    def refresh(db: Any, paper: bool) -> Any:
+        if paper:
+            return get_bankroll(db, True)
+        fresh_live_snapshot(db)
+        return Bankroll(1000.0, "live")
 
     monkeypatch.setattr(exposure_mod, "live_sources", lambda: ([], []))
-    monkeypatch.setattr(
-        orders_mod,
-        "refresh_risk_snapshot",
-        lambda db, paper: fresh_live_snapshot(db) if not paper else None,
-    )
+    monkeypatch.setattr(orders_mod, "refresh_risk_snapshot", refresh)
+    monkeypatch.setattr(reconcile_mod, "live_buy_block_reason", lambda db, asset: None)
 
 
 @pytest.fixture
