@@ -64,8 +64,8 @@ class AnalyzeData:
     warnings: list[str] = field(default_factory=list)
     timing: dict[str, Any] | None = None  # MarketTiming at decision time
     shadow_position_id: int | None = None  # SHADOW_OPEN event opened by this decision
-    # The sized buy's executable edge net of its estimated taker fee. Reported
-    # and recorded only: sizing and the gates still use the gross edge.
+    # The sized buy's executable edge, gross and net of its estimated taker fee:
+    # net Kelly sized on the net edge.
     net_edge: NetEdge | None = None
 
 
@@ -146,7 +146,7 @@ def analyze_market(
         liquidity_grade(market),
         market_odds_mentions=mentions,
         timing=timing.to_dict(),
-        net_edge=net_edge_at_fill(market, kelly, _side_asks(fetched, kelly)),
+        net_edge=net_edge_at_fill(kelly),
     )
     data.warnings = _warnings(data)
     if timing.status == "TIMING_UNKNOWN":
@@ -164,11 +164,6 @@ def analyze_market(
             observed_by=quote_observed_by,
         )
     return data
-
-
-def _side_asks(fetched: dict[str, Any], kelly: KellyResult | None) -> Any:
-    f = fetched.get(kelly.side) if kelly else None
-    return f.book.asks if f is not None and f.book is not None else None
 
 
 def _record_decision(
@@ -264,17 +259,13 @@ def _warnings(d: AnalyzeData) -> list[str]:
 
 def _fee_warnings(d: AnalyzeData) -> list[str]:
     k, n = d.kelly, d.net_edge
-    if k is None or n is None or k.shares <= 0:
+    if k is None or n is None or n.net_edge is None or k.shares > 0:
         return []
-    if n.net_edge is None:
-        return [
-            "Fee schedule unknown for this market: the edge and the size are gross of fees."
-        ]
     threshold = num_setting("risk.min_edge_threshold")
     if n.gross_edge >= threshold and n.net_edge < threshold:
         return [
-            f"Edge net of the estimated taker fee is {n.net_edge * 100:+.1f}pp, below the "
-            f"{threshold * 100:g}pp threshold: fees eat most of this edge. Sizing still uses the gross edge."
+            f"Fees turn a {n.gross_edge * 100:+.1f}pp edge into {n.net_edge * 100:+.1f}pp net, "
+            f"below the {threshold * 100:g}pp threshold: not sized."
         ]
     return []
 
@@ -417,13 +408,13 @@ def render_analyze(d: AnalyzeData) -> str:
         if kelly.shares > 0:
             detail = f"(raw f*={kelly.fraction * 100:.1f}% × {kelly.multiplier:g}{' × liquidity haircut' if kelly.liquidity_adjusted else ''} = {kelly.adjusted_fraction * 100:.2f}%)"
             lines.append(
-                f"  {'Blocked by risk gates (size would be)' if gate and not gate.passed else 'Recommended'}: {kelly.shares:g} {kelly.side.upper()} shares at {fmt_price(kelly.entry_price)} = ${kelly.dollars:.2f}  {c.dim(detail)}"
+                f"  {'Blocked by risk gates (size would be)' if gate and not gate.passed else 'Recommended'}: {kelly.shares:g} {kelly.side.upper()} shares at {fmt_price(kelly.entry_price)} = ${kelly.dollars:.2f} incl. est. fee  {c.dim(detail)}"
             )
             if kelly.pricing_source == "clob":
                 lines.append(
                     c.dim(
                         f"  CLOB: best ask {fmt_price(kelly.best_ask)} · VWAP {fmt_price(kelly.entry_price)} over "
-                        f"{kelly.levels_used} level(s) · limit {fmt_price(kelly.limit_price)} · gross of fees"
+                        f"{kelly.levels_used} level(s) · limit {fmt_price(kelly.limit_price)} · sized net of the taker fee"
                     )
                 )
             if d.net_edge:
@@ -456,7 +447,7 @@ def _net_text(n: NetEdge) -> str:
         return f"Executable edge {fmt_edge(n.gross_edge)} gross, fee schedule unknown"
     fee = f"est. fee ${n.fee:.2f}, " if n.fee is not None else "est. "
     return (
-        f"Executable edge {fmt_edge(n.gross_edge)} gross → {fmt_edge(n.net_edge)} net "
+        f"Executable edge {fmt_edge(n.gross_edge)} gross → {fmt_edge(n.net_edge)} net, sized on net "
         f"({fee}{n.fee_per_share * 100:.2f}¢/share as taker)"
     )
 

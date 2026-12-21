@@ -227,11 +227,22 @@ around silently:
   net P&L is gross − the fees of the day's fills (`realized_pnl_today`). The
   mandate's daily loss, settle and calibration are net; paper cash pays fees.
 - Schema v4 marks everything recorded earlier as `unknown`.
-- The edge net of fees (`research/edge.py`: `EdgeSnapshot.net_edge`,
-  `net_edge_at_fill`) prices fees through `trading/fees.py` only. It is
-  reported and recorded, and changes no decision: signal, scan filter, alerts,
-  Kelly sizing and every gate use the gross edge until net Kelly is approved
-  as its own change. An unknown fee schedule gives an unknown net edge.
+- The scan edge net of fees (`research/edge.py`: `EdgeSnapshot.net_edge`) is
+  reported and recorded only: the scan signal, filter and alerts use the
+  gross edge. An unknown fee schedule gives an unknown net edge.
+- Kelly sizing is net (`risk/kelly.py`): every level is priced at
+  `c(p) = p + fees.fee_per_share(p)`, the walk, the side, the min-edge cut,
+  the position cap and `executable_edge` use c, and `dollars` includes the fee.
+  It is never a fixed haircut on the gross size. `fee=None` (unknown schedule)
+  sizes nothing: there is no gross fallback. `fee` is a required argument;
+  only the Kelly backtest passes `NO_FEES`, on purpose, because recorded
+  decisions carry no fee schedule.
+- Before an AI BUY, `ai_policy.check_ai_order` compares the Gamma schedule with
+  the CLOB's (`polymarket/clob_fees.py`, the one use of the SDK internal
+  `fetch_platform_fee_info_sync`) and refuses on a mismatch or when it cannot
+  be read. The worst-case bound check is net of the fee at the bound.
+  `tests/test_net_kelly.py` checks `fee_per_share` against the SDK's
+  `adjust_buy_amount_for_fees`; update both when the SDK pin moves.
 
 ## Historical Data Invariants
 

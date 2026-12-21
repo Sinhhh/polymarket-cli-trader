@@ -1,5 +1,5 @@
 """Edge net of fees: the scan edge at the market price, the analyze edge at the
-sized fill, and where both are reported and recorded. Gross edge still decides."""
+sized fill (net Kelly), and where both are reported and recorded."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from conftest import make_market
 from pmbot.db import create_db
 from pmbot.history import store
 from pmbot.polymarket.normalize import market_probability
-from pmbot.polymarket.types import BookLevel, FeeParams
+from pmbot.polymarket.types import NO_FEES, BookLevel, FeeParams
 from pmbot.research.edge import compute_edge, net_edge_at_fill
 from pmbot.risk.kelly import kelly_on_books
 from pmbot.trading.execution import walk_buy
@@ -94,66 +94,82 @@ def sized(**over: Any) -> Any:
         "multiplier": 0.5,
         "max_position_pct": 0.5,
         "min_edge": 0.05,
+        "fee": NO_FEES,
     }
     return kelly_on_books(**{**kw, **over})
 
 
 class TestAnalyzeEdge:
+    """`net_edge_at_fill` reports what net Kelly sized: the fee is already in the
+    Kelly edge, priced level by level on the shares it would buy."""
+
     def test_the_sized_fill_is_charged_level_by_level(self) -> None:
-        k = sized()
+        k = sized(fee=FEES)
         assert k.shares > 80 and k.levels_used >= 2  # spans levels
-        n = net_edge_at_fill(make_market(fee=FEES), k, ASKS)
+        n = net_edge_at_fill(k)
         assert n is not None and n.basis == "sized_fill" and n.shares == k.shares
         est = walk_buy(ASKS, k.shares, max_price=k.limit_price)
         expected = fill_fee(FEES, [(s, p, "taker") for s, p in est.matches]).fee
-        assert n.fee == pytest.approx(expected)
+        assert expected is not None and n.fee == pytest.approx(expected)
+        assert n.gross_edge == pytest.approx(0.6 - est.gross_vwap)  # type: ignore[operator]
         assert n.net_edge == pytest.approx(
-            k.executable_edge - expected / k.shares, abs=1e-4
+            0.6 - (est.gross_cost + expected) / k.shares, abs=1e-4
         )
-        assert n.gross_edge == k.executable_edge and n.fee_source == "estimated"
+        assert n.fee_source == "estimated"
 
     def test_without_a_size_the_fee_is_priced_at_the_best_ask(self) -> None:
-        k = sized(bankroll=0)
+        k = sized(fee=FEES, bankroll=0)
         assert k.shares == 0
-        n = net_edge_at_fill(make_market(fee=FEES), k, ASKS)
+        n = net_edge_at_fill(k)
         assert n is not None and n.basis == "best_ask" and n.fee is None
+        assert n.gross_edge == pytest.approx(0.6 - 0.51)
         assert n.net_edge == pytest.approx(
-            k.executable_edge - fee_per_share(FEES, 0.51), abs=1e-4
+            0.6 - 0.51 - fee_per_share(FEES, 0.51), abs=1e-4
         )
 
     def test_unknown_schedule(self) -> None:
-        n = net_edge_at_fill(make_market(fee=None), sized(), ASKS)
+        k = sized(fee=None)
+        assert k.shares == 0
+        n = net_edge_at_fill(k)
         assert n is not None and n.net_edge is None and n.fee_source == "unknown"
+        assert n.gross_edge == pytest.approx(0.6 - 0.51)
 
     def test_no_kelly_no_net_edge(self) -> None:
-        assert net_edge_at_fill(make_market(fee=FEES), None, ASKS) is None
+        assert net_edge_at_fill(None) is None
 
 
 class TestReportedAndRecorded:
-    def test_analyze_reports_and_records_net_edge_without_changing_the_size(
+    def test_analyze_sizes_net_of_fees_and_records_it(
         self, home: Path, prov: Prov
     ) -> None:
         from pmbot.commands.analyze import render_analyze
 
         db = create_db(":memory:")
-        gross = analyze(db, market=make_market(fee=None))
+        unknown = analyze(db, market=make_market(fee=None))
+        free = analyze(db, market=make_market(fee=NO_FEES))
         d = analyze(db, market=make_market(fee=FEES))
-        assert d.kelly.shares == gross.kelly.shares  # sizing is unchanged
+        assert unknown.kelly.shares == 0  # no gross fallback
+        assert "Fee schedule unknown" in " ".join(
+            unknown.warnings + [unknown.kelly.skipped_reason or ""]
+        )
+        assert 0 < d.kelly.shares < free.kelly.shares  # the fee shrinks the size
         assert d.net_edge.basis == "sized_fill"
-        assert d.net_edge.net_edge < d.kelly.executable_edge
+        assert d.net_edge.net_edge < d.net_edge.gross_edge
+        assert d.net_edge.net_edge == round(d.kelly.executable_edge, 4)
         text = render_analyze(d)
-        assert "net of fees" in text and "gross →" in text
-        _, rec = (e["payload"] for e in all_events(db, store.DECISION))
+        assert "net of fees" in text and "incl. est. fee" in text
+        rec = [e["payload"] for e in all_events(db, store.DECISION)][-1]
         assert rec["net_edge"] == d.edge.net_edge
         assert rec["kelly_net"]["net_edge"] == d.net_edge.net_edge
-        assert "Fee schedule unknown" in " ".join(gross.warnings)
+        assert rec["kelly"]["edge_basis"] == "net"
+        assert rec["market"]["fee_schedule"]["rate"] == FEES.rate
 
-    def test_a_fee_that_eats_the_edge_is_warned_about(
+    def test_a_fee_that_eats_the_edge_is_not_sized_and_is_warned_about(
         self, home: Path, prov: Prov
     ) -> None:
         d = analyze(create_db(":memory:"), market=make_market(fee=FeeParams(rate=0.3)))
-        assert d.kelly.shares > 0  # still sized on the gross edge
-        assert any("fees eat most of this edge" in w for w in d.warnings)
+        assert d.kelly.shares == 0  # net Kelly: the fee leaves no edge to size
+        assert any(w.startswith("Fees turn a") for w in d.warnings)
 
     def test_scan_rows_carry_the_net_edge(
         self, home: Path, monkeypatch: pytest.MonkeyPatch

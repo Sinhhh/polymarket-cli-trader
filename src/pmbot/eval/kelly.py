@@ -22,7 +22,9 @@ Replay: decisions and resolutions in time order, one bankroll per policy. Each
 policy sizes on the cash it has at that moment, walking the recorded asks
 (`kelly_on_books`, with the recorded max position and minimum edge). One
 position per market and policy; a market already held is not added to. Held to
-resolution: exits are a separate study (review observations). Gross of fees.
+resolution: exits are a separate study (review observations). Gross of fees:
+recorded decisions carry no fee schedule, so every policy sizes with
+`fee=NO_FEES` — unlike live sizing, which never sizes without a schedule.
 
 Not modelled: the mandate's per-order caps and daily loss limit, the drawdown
 circuit breaker, correlation between markets of one event, queue position and
@@ -40,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from ..history.store import DECISION, RESOLUTION, books_dir, events, read_snapshot_file
-from ..polymarket.types import BookLevel
+from ..polymarket.types import NO_FEES, BookLevel
 from ..risk.kelly import KellyResult, kelly_on_books
 from ..trading.execution import walk_buy
 from ..utils.bot_config import num_setting
@@ -365,6 +367,9 @@ def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | 
             multiplier=mult,
             max_position_pct=d.max_position_pct,
             min_edge=d.min_edge,
+            # Recorded decisions carry no fee schedule: the replay is gross of
+            # fees by design (see the module docstring), never a hidden default.
+            fee=NO_FEES,
             liquidity_haircut=d.haircut,
             prob_range=rng,
         )

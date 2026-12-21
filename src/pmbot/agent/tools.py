@@ -324,8 +324,8 @@ AGENT_TOOLS: list[AgentTool] = [
     ),
     AgentTool(
         "analyze_market",
-        "Deep research on one market: independent probability estimate, drivers, catalysts, sources; then edge vs. the market, half-Kelly size "
-        "and the 5 risk gates. Uses one research run from the daily budget unless cached. Never places an order.",
+        "Deep research on one market: independent probability estimate, drivers, catalysts, sources; then edge vs. the market, a half-Kelly size net of estimated taker fees "
+        "and the risk gates. Uses one research run from the daily budget unless cached. Never places an order.",
         _obj(
             {
                 "market": MARKET_PROP,
@@ -369,7 +369,8 @@ AGENT_TOOLS: list[AgentTool] = [
         "place_order",
         "Place an order. The user is always asked to approve it first, and the mandate (kill switch, size and loss caps) is enforced. "
         "A BUY also needs a valid research report for the market (run analyze_market first), must pass all six risk gates on fresh order books, "
-        "and may not exceed the adaptive-Kelly size: a larger order is refused, not reduced. "
+        "and may not exceed the adaptive-Kelly size, sized net of estimated taker fees: a larger order is refused, not reduced. "
+        "A BUY is refused when the market's fee schedule is unknown or differs from the exchange's. "
         "Only call after analyze_market supports the trade and the user wants it. Omit limit_price (null) for a marketable order with a 2¢ slippage cap.",
         _obj(
             {
@@ -435,7 +436,7 @@ AGENT_SYSTEM_PROMPT = """You are the assistant inside a Polymarket trading termi
 
 How to work:
 - Find markets with search_markets / get_market before talking about them; quote slugs so the user can reuse them.
-- For "is this mispriced?" questions, call analyze_market. Report the model probability, the market price, the edge in percentage points and the edge net of estimated fees (net_edge; null means the fee schedule is unknown), the evidence grade, and the Kelly size with any failed risk gates.
+- For "is this mispriced?" questions, call analyze_market. Report the model probability, the market price, the edge in percentage points and the edge net of estimated fees (net_edge; null means the fee schedule is unknown), the evidence grade, and the Kelly size with any failed risk gates. The Kelly size and its executable edge are already net of estimated taker fees; a market with an unknown fee schedule gets no size and cannot be bought.
 - If the sanity risk check fails (near-certain market, or a gap to the market above the max edge), say the estimate is most likely wrong and do not recommend trading it.
 - An edge built on evidence grade D is mostly the model's prior. Say so plainly and do not recommend trading it.
 - Polymarket has no shorting: betting against an outcome means buying NO.

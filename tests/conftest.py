@@ -15,7 +15,7 @@ from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
 
-from pmbot.polymarket.types import PmMarket, PmOutcome  # noqa: E402
+from pmbot.polymarket.types import NO_FEES, PmMarket, PmOutcome  # noqa: E402
 from pmbot.utils.bot_config import reset_bot_config_cache, set_bot_setting  # noqa: E402
 
 
@@ -51,6 +51,8 @@ def make_market(**over: Any) -> PmMarket:
         "tick_size": 0.01,
         "min_order_size": 5.0,
         "resolution_source": None,
+        # A known zero fee: tests that need an unknown schedule pass fee=None.
+        "fee": NO_FEES,
     }
     base.update(over)
     return PmMarket(**base)
@@ -106,6 +108,19 @@ def _offline_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
             return fail
 
     monkeypatch.setattr(reconcile_mod, "live_api", Offline())
+
+
+@pytest.fixture(autouse=True)
+def _clob_fees_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLOB fee-schedule check reads the exchange: by default it agrees with
+    the market's Gamma schedule. tests/test_net_kelly.py tests the real check."""
+    import pmbot.polymarket.clob_fees as clob_fees
+
+    monkeypatch.setattr(
+        clob_fees,
+        "fee_schedule_mismatch",
+        lambda m: None if m.fee is not None else "fee schedule unknown on Gamma",
+    )
 
 
 @pytest.fixture(autouse=True)

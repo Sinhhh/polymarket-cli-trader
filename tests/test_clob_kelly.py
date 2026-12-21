@@ -11,7 +11,7 @@ import pytest
 from conftest import make_market
 from pmbot.db import create_db
 from pmbot.history import store
-from pmbot.polymarket.types import BookLevel, PmOrderBook
+from pmbot.polymarket.types import NO_FEES, BookLevel, PmOrderBook
 from pmbot.risk.kelly import kelly_core, kelly_on_books
 from pmbot.trading.execution import kelly_optimal_shares, walk_buy
 from pmbot.utils.bot_config import set_bot_setting
@@ -57,7 +57,7 @@ def size(**over: Any) -> Any:
         "min_edge": 0.05,
     }
     kw.update(over)
-    return kelly_on_books(**kw)
+    return kelly_on_books(fee=NO_FEES, **kw)
 
 
 def log_growth(q: float, asks: list[BookLevel], bankroll: float, n: float) -> float:
@@ -133,8 +133,10 @@ class TestKellyOnBooks:
             "liquidity_haircut": 0.5,
             "min_order_size": 5.0,
         }
-        old = kelly_core(yes_ask=0.48, no_ask=0.53, **kw)
-        new = kelly_on_books(yes_asks=lv((0.48, 1e9)), no_asks=lv((0.53, 1e9)), **kw)
+        old = kelly_core(fee=NO_FEES, yes_ask=0.48, no_ask=0.53, **kw)
+        new = kelly_on_books(
+            fee=NO_FEES, yes_asks=lv((0.48, 1e9)), no_asks=lv((0.53, 1e9)), **kw
+        )
         assert (new.side, new.shares, new.dollars, new.skipped_reason is None) == (
             old.side,
             old.shares,

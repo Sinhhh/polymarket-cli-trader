@@ -18,7 +18,7 @@ from pmbot.eval.kelly import (
     run_kelly_backtest,
 )
 from pmbot.history import store
-from pmbot.polymarket.types import BookLevel
+from pmbot.polymarket.types import NO_FEES, BookLevel
 from pmbot.risk.kelly import kelly_on_books
 
 NOW = now_sec()
@@ -124,6 +124,7 @@ def by_name(bt: Any) -> dict[str, Any]:
 
 def expected(q: float, asks: list[list[float]], bankroll: float, mult: float) -> Any:
     return kelly_on_books(
+        fee=NO_FEES,
         model_prob=q,
         yes_asks=[BookLevel(p, s) for p, s in asks],
         no_asks=None,
@@ -247,6 +248,7 @@ class TestPolicies:
         r = by_name(run_kelly_backtest(db, start=1000))
         [bet] = r["range-low"].bets
         k = kelly_on_books(
+            fee=NO_FEES,
             model_prob=0.38,
             yes_asks=None,
             no_asks=[BookLevel(0.55, 1e6)],

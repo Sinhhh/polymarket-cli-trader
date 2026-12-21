@@ -12,6 +12,9 @@ import pytest
 from conftest import make_market
 from pmbot.db import create_db
 from pmbot.db.repo import get_open_positions
+from pmbot.polymarket import clob_fees
+from pmbot.polymarket.clob_fees import fee_schedule_mismatch as real_mismatch
+from pmbot.polymarket.types import FeeParams
 from pmbot.trading.orders import OrderRejectedError, execute_order
 from pmbot.utils.bot_config import set_bot_setting
 from test_history import Prov, analyze, output
@@ -162,3 +165,31 @@ def test_agent_tool_marks_source_and_approval(
     )
     assert out["placed"] and audits(researched, "AI_POLICY")[-1]["source"] == "agent"
     assert "source" not in tools.OrderIn.model_fields
+
+
+# Net Kelly: the fee schedule is checked against the CLOB, and the worst case is net.
+
+
+def test_a_buy_is_refused_when_the_clob_disagrees(
+    researched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(clob_fees, "fee_schedule_mismatch", real_mismatch)
+    monkeypatch.setattr(clob_fees, "clob_fee_params", lambda cid: FeeParams(0.02))
+    with pytest.raises(OrderRejectedError, match="Fee schedule not verified"):
+        execute_order(researched, ai(shares=10))  # Gamma says no fee
+    assert not audits(researched, "AI_POLICY")[-1]["allowed"]
+
+
+def test_a_buy_is_refused_when_the_fee_schedule_is_unknown(researched: Any) -> None:
+    with pytest.raises(OrderRejectedError, match="Fee schedule not verified"):
+        execute_order(researched, ai(shares=10, market=make_market(fee=None)))
+
+
+def test_the_worst_case_price_is_judged_net_of_fees(researched: Any) -> None:
+    # P(yes) = 0.6; bound 0.54 is 6pp gross, 3.5pp net of a 10% fee (min 5pp)
+    assert execute_order(researched, ai(shares=10, limit_price=0.54)).ok
+    with pytest.raises(OrderRejectedError, match="net of fees"):
+        execute_order(
+            researched,
+            ai(shares=10, limit_price=0.54, market=make_market(fee=FeeParams(0.1))),
+        )

@@ -8,6 +8,7 @@ import pytest
 from conftest import make_market
 from pmbot.db import create_db
 from pmbot.db.repo import apply_buy_fill, insert_risk_snapshot, log_trade
+from pmbot.polymarket.types import NO_FEES
 from pmbot.risk.gate import risk_gate
 from pmbot.risk.kelly import implied_no_ask, kelly_core, kelly_for_market
 from pmbot.risk.mandate import check_mandate
@@ -42,7 +43,7 @@ def fill(**over: Any) -> Any:
 
 class TestKellyCore:
     def test_yes_edge_priced_at_ask(self) -> None:
-        r = kelly_core(**BASE, model_prob=0.7, yes_ask=0.55, no_ask=0.46)
+        r = kelly_core(fee=NO_FEES, **BASE, model_prob=0.7, yes_ask=0.55, no_ask=0.46)
         assert r.side == "yes"
         assert r.fraction == pytest.approx((0.7 - 0.55) / 0.45)
         # 0.333 * 0.5 * 1000 = 166 → capped at 10% = $100 → floor(100/0.55, 2dp)
@@ -50,18 +51,19 @@ class TestKellyCore:
         assert r.dollars == pytest.approx(181.81 * 0.55, abs=0.01)
 
     def test_no_edge_uses_no_ask(self) -> None:
-        r = kelly_core(**BASE, model_prob=0.2, yes_ask=0.42, no_ask=0.6)
+        r = kelly_core(fee=NO_FEES, **BASE, model_prob=0.2, yes_ask=0.42, no_ask=0.6)
         assert r.side == "no"
         assert r.executable_edge == pytest.approx(0.8 - 0.6)
         assert r.shares > 0
 
     def test_edge_below_threshold_not_sized(self) -> None:
-        r = kelly_core(**BASE, model_prob=0.53, yes_ask=0.51, no_ask=0.51)
+        r = kelly_core(fee=NO_FEES, **BASE, model_prob=0.53, yes_ask=0.51, no_ask=0.51)
         assert r.shares == 0
         assert "below" in (r.skipped_reason or "")
 
     def test_size_below_market_minimum(self) -> None:
         r = kelly_core(
+            fee=NO_FEES,
             **{**BASE, "bankroll": 10},
             model_prob=0.7,
             yes_ask=0.55,
@@ -73,7 +75,7 @@ class TestKellyCore:
 
     def test_no_quotes_skips(self) -> None:
         assert kelly_core(
-            **BASE, model_prob=0.9, yes_ask=None, no_ask=None
+            fee=NO_FEES, **BASE, model_prob=0.9, yes_ask=None, no_ask=None
         ).skipped_reason
 
     def test_no_ask_implied_from_yes_bid(self) -> None:
@@ -90,7 +92,9 @@ class TestKellyCore:
 
 class TestRiskGate:
     def kelly(self) -> Any:
-        return kelly_core(**BASE, model_prob=0.7, yes_ask=0.51, no_ask=0.51)
+        return kelly_core(
+            fee=NO_FEES, **BASE, model_prob=0.7, yes_ask=0.51, no_ask=0.51
+        )
 
     def test_passes_all_six(self) -> None:
         r = risk_gate(

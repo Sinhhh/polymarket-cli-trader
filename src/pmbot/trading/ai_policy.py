@@ -2,7 +2,9 @@
 
 execute_order() calls check_ai_order() itself, so no caller can skip it. An AI
 BUY must be backed by a research report that is still valid, be re-sized with
-adaptive Kelly on FRESH order books and the current bankroll, pass all six
+net adaptive Kelly (fees subtracted level by level, with the Gamma fee schedule
+checked against the exchange's CLOB schedule first) on FRESH order books and
+the current bankroll, pass all six
 risk-gate checks, and stay within that Kelly size: the Kelly share count is a
 hard cap for AI orders, per position: shares already held on that side of
 the market count against it (manual CLI orders keep a user-chosen size, bounded by
@@ -20,6 +22,7 @@ from typing import Any
 from ..db import now_sec
 from ..db.repo import find_open_position
 from ..history.snapshots import BookFetch, BookFetcher, fetch_books
+from ..polymarket import clob_fees
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket, Side
@@ -30,6 +33,7 @@ from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import KellyResult, kelly_for_market, kelly_multiplier_for
 from ..utils.bot_config import num_setting
 from .bankroll import get_bankroll
+from .fees import fee_per_share
 
 AI_SOURCES = frozenset({"agent", "analyze"})
 
@@ -150,6 +154,14 @@ def check_ai_order(
         d.reasons.append("Research evidence grade D: the estimate is mostly a prior")
     if d.reasons:
         return d
+    # Net Kelly subtracts the Gamma fee schedule: it must be the exchange's own
+    # (CLOB) schedule, or nothing is sized. No fallback to the gross edge.
+    mismatch = clob_fees.fee_schedule_mismatch(market)
+    if mismatch:
+        d.reasons.append(
+            f"Fee schedule not verified: {mismatch}. Net Kelly cannot size this buy"
+        )
+        return d
 
     fetched = fetch_books(market, book_fetcher or fetch_order_book)
     bankroll = get_bankroll(db, paper)
@@ -182,9 +194,12 @@ def check_ai_order(
             )
     side_prob = report.probability_yes if side == "yes" else 1 - report.probability_yes
     min_edge = num_setting("risk.min_edge_threshold")
-    if side_prob - bound < min_edge - 1e-9:
+    # The worst case pays the bound plus the taker fee at the bound.
+    assert market.fee is not None  # verified above
+    worst_edge = side_prob - bound - fee_per_share(market.fee, bound)
+    if worst_edge < min_edge - 1e-9:
         d.reasons.append(
-            f"Worst-case price ${bound:.3f} leaves {(side_prob - bound) * 100:.1f}pp edge "
+            f"Worst-case price ${bound:.3f} leaves {worst_edge * 100:.1f}pp edge net of fees "
             f"(min {min_edge * 100:.0f}pp)"
         )
     d.allowed = not d.reasons
