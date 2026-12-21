@@ -8,7 +8,15 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from .types import BookLevel, PmEvent, PmMarket, PmOrderBook, PmOutcome
+from .types import (
+    NO_FEES,
+    BookLevel,
+    FeeParams,
+    PmEvent,
+    PmMarket,
+    PmOrderBook,
+    PmOutcome,
+)
 
 
 def num(v: Any) -> float | None:
@@ -131,6 +139,27 @@ def normalize_market(m: Any) -> PmMarket:
         resolution_status=_enum_str(_get(m, "resolution", "resolution_status")),
         uma_resolution_status=_enum_str(_get(m, "resolution", "uma_resolution_status")),
         event_start=_iso(_get(m, "sports", "game_start_time")),
+        fee=fee_params(_get(m, "trading")),
+    )
+
+
+def fee_params(trading: Any) -> FeeParams | None:
+    """The market's fee schedule from Gamma `trading`. Fees disabled → a known
+    zero fee; a schedule → its parameters; anything else → None (unknown)."""
+    if _get(trading, "fees_enabled") is False:
+        return NO_FEES
+    sched = _get(trading, "fee_schedule")
+    rate = num(_get(sched, "rate"))
+    if sched is None or rate is None or rate < 0:
+        return None
+    exponent = num(_get(sched, "exponent"))
+    taker_only = _get(sched, "taker_only")
+    return FeeParams(
+        rate=rate,
+        exponent=exponent if exponent is not None else 1.0,
+        # Unknown → charge the maker too (conservative).
+        taker_only=bool(taker_only) if taker_only is not None else False,
+        rebate_rate=num(_get(sched, "rebate_rate")) or 0.0,
     )
 
 

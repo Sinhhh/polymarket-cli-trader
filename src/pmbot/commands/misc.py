@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import sqlite3
 import time
+from typing import Any
 
 from ..cli.parse_args import ArgError, ParsedArgs
 from ..db.repo import audit, recent_alerts
@@ -99,18 +100,30 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
             f"  Max shares / order     {s['max_shares_per_order']:g}",
             f"  Max notional / order   ${s['max_notional_per_order']:g}",
             f"  Max daily loss         ${s['max_daily_loss']:g}",
-            f"  Realized P&L today     {fmt_signed_usd(s['realized_pnl_today'])} (paper {fmt_signed_usd(s['paper_realized_pnl_today'])})",
+            f"  Realized P&L today     {fmt_signed_usd(s['realized_pnl_today'])} (paper {fmt_signed_usd(s['paper_realized_pnl_today'])}), net of fees",
+            f"  Fees today             {fees_line(s['fees_today'])} (paper {fees_line(s['paper_fees_today'])})",
             c.dim("  Change with: config mandate.max_notional_per_order 250"),
         ]
     )
     return CommandResult(s, human)
 
 
+def fees_line(f: dict[str, Any]) -> str:
+    """'$0.12 on 3 fills (1 unknown)': known fees and how many are missing."""
+    if not f["fills"]:
+        return "$0.00"
+    unknown = f" ({f['unknown']} unknown)" if f["unknown"] else ""
+    return f"${f['total']:.2f} on {f['fills']} fills{unknown}"
+
+
 def handle_settle(db: sqlite3.Connection) -> CommandResult:
     s = sync_settlements(db)
     return CommandResult(
         s,
-        f"Checked {s.checked} markets · settled {s.positions_settled} positions ({fmt_signed_usd(s.realized_pnl)}) · "
+        f"Checked {s.checked} markets · settled {s.positions_settled} positions "
+        f"({fmt_signed_usd(s.realized_pnl)} net of ${s.fees:.2f} fees"
+        + (f"; {s.fees_unknown} with unknown fees" if s.fees_unknown else "")
+        + ") · "
         f"labeled {s.edges_resolved} resolved markets in edge history"
         + (
             f" · recorded {s.resolutions_recorded} verified outcomes"
@@ -139,7 +152,8 @@ def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         f"  Brier (model)   {_f3(cal.brier_model)}",
         f"  Brier (market)  {_f3(cal.brier_market)}",
         f"  Skill vs market {_pct_or_dash(cal.skill)}",
-        f"  Realized P&L    {fmt_signed_usd(cal.realized_pnl)}",
+        f"  Realized P&L    {fmt_signed_usd(cal.realized_pnl)} net of ${cal.fees:.2f} fees"
+        + (f" ({cal.fees_unknown} positions with unknown fees)" if cal.fees_unknown else ""),
         "",
         format_table(
             [

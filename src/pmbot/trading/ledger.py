@@ -23,7 +23,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from ..db import now_sec
-from ..db.repo import Row, apply_buy_fill, apply_sell_fill, log_trade
+from ..db.repo import (
+    Row,
+    apply_buy_fill,
+    apply_sell_fill,
+    find_open_position,
+    log_trade,
+)
+from .fees import UNKNOWN, FeeQuote
 
 OrderStatus = Literal[
     "submitting",
@@ -113,6 +120,8 @@ class FillBooked:
     shares: float
     price: float
     realized_pnl: float | None
+    fee: float | None = None
+    fee_source: str = "unknown"
 
 
 def record_fill(
@@ -123,11 +132,13 @@ def record_fill(
     shares: float,
     price: float,
     price_source: str,
-    fee: float | None = None,
+    fee: FeeQuote | None = None,
     timestamp: int | None = None,
 ) -> FillBooked | None:
     """Book one execution: fill row + position + trades row + order quantity, atomically.
-    Returns None (and changes nothing) when `fill_id` was already booked."""
+    Returns None (and changes nothing) when `fill_id` was already booked.
+    `fee` is the fill's fee from trading/fees.py; None books it as unknown."""
+    quote = fee or UNKNOWN
     if shares <= 1e-9:
         return None
     o = get_order_row(db, order_ref)
@@ -136,16 +147,29 @@ def record_fill(
     with atomic(db):
         try:
             cur = db.execute(
-                "INSERT INTO fills (fill_id, order_ref, shares, price, fee, price_source, mode, timestamp)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (fill_id, order_ref, shares, price, fee, price_source, o["mode"], ts),
+                "INSERT INTO fills (fill_id, order_ref, shares, price, fee, fee_source,"
+                " fee_detail, price_source, mode, timestamp)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    fill_id,
+                    order_ref,
+                    shares,
+                    price,
+                    quote.fee,
+                    quote.source,
+                    quote.detail_json(),
+                    price_source,
+                    o["mode"],
+                    ts,
+                ),
             )
         except sqlite3.IntegrityError:
             return None  # already booked: idempotent
         fill_ref = int(cur.lastrowid or 0)
         realized: float | None = None
+        pos: Row | None
         if o["action"] == "buy":
-            apply_buy_fill(
+            pos = apply_buy_fill(
                 db,
                 {
                     "market_id": o["market_id"],
@@ -163,9 +187,21 @@ def record_fill(
                 },
             )
         else:
+            pos = find_open_position(db, o["market_id"], o["side"], paper)
             realized = apply_sell_fill(
                 db, o["market_id"], o["side"], shares, price, paper
             )
+        if pos is not None:
+            # Fees are expensed when paid: accumulate them on the position.
+            if quote.fee is None:
+                db.execute(
+                    "UPDATE positions SET fees_unknown = 1 WHERE id = ?", (pos["id"],)
+                )
+            else:
+                db.execute(
+                    "UPDATE positions SET fees = fees + ? WHERE id = ?",
+                    (quote.fee, pos["id"]),
+                )
         trade_ref = log_trade(
             db,
             {
@@ -187,6 +223,8 @@ def record_fill(
                 "realized_pnl": realized,
                 "model_prob": o["model_prob"],
                 "market_prob": o["market_prob"],
+                "fee": quote.fee,
+                "fee_source": quote.source,
             },
         )
         db.execute("UPDATE fills SET trade_ref = ? WHERE id = ?", (trade_ref, fill_ref))
@@ -194,7 +232,9 @@ def record_fill(
             "UPDATE orders SET filled_shares = filled_shares + ?, updated_at = ? WHERE id = ?",
             (shares, now_sec(), order_ref),
         )
-    return FillBooked(fill_ref, trade_ref, shares, price, realized)
+    return FillBooked(
+        fill_ref, trade_ref, shares, price, realized, quote.fee, quote.source
+    )
 
 
 def fills_for(db: sqlite3.Connection, order_ref: int) -> list[Row]:

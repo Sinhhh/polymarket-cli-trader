@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from ..db.repo import realized_pnl_today
+from ..db import start_of_utc_day
+from ..db.repo import fees_paid_since, realized_pnl_today
 from ..utils.bot_config import bool_setting, num_setting, set_bot_setting
 
 
@@ -64,7 +65,7 @@ def check_mandate(
     if pnl_today <= -max_loss:
         return MandateDecision(
             False,
-            f"Realized loss today ${-pnl_today:.2f} hit the daily cap of ${max_loss:.2f}",
+            f"Realized loss today ${-pnl_today:.2f} (net of fees) hit the daily cap of ${max_loss:.2f}",
         )
     return MandateDecision(True, "Within mandate")
 
@@ -77,7 +78,8 @@ def release_kill_switch() -> None:
     set_bot_setting("mandate.kill_switch", False)
 
 
-def mandate_status(db: sqlite3.Connection) -> dict[str, float | bool]:
+def mandate_status(db: sqlite3.Connection) -> dict[str, Any]:
+    since = start_of_utc_day()
     return {
         "kill_switch": bool_setting("mandate.kill_switch"),
         "max_shares_per_order": num_setting("mandate.max_shares_per_order"),
@@ -86,4 +88,7 @@ def mandate_status(db: sqlite3.Connection) -> dict[str, float | bool]:
         "max_total_exposure": num_setting("mandate.max_total_exposure"),
         "realized_pnl_today": round(realized_pnl_today(db, False), 2),
         "paper_realized_pnl_today": round(realized_pnl_today(db, True), 2),
+        # Both realized figures are net of these fees (unknown ones not included).
+        "fees_today": fees_paid_since(db, since, False).to_dict(),
+        "paper_fees_today": fees_paid_since(db, since, True).to_dict(),
     }

@@ -45,7 +45,9 @@ class SettleSummary:
     checked: int
     positions_settled: int = 0
     edges_resolved: int = 0
-    realized_pnl: float = 0.0
+    realized_pnl: float = 0.0  # net of the settled positions' known fees
+    fees: float = 0.0
+    fees_unknown: int = 0  # settled positions with fills of unknown fee
     # Verified outcomes recorded as RESOLUTION events (history), and outcomes
     # seen only through closed-market prices, which are not recorded.
     resolutions_recorded: int = 0
@@ -86,8 +88,11 @@ def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
                 summary.resolutions_unverified += 1
         for p in (x for x in open_ if x["market_id"] == m.id):
             pnl = settle_position(db, p["id"], (p["side"] == "yes") == yes)
+            fees = float(p["fees"] or 0)
             summary.positions_settled += 1
-            summary.realized_pnl += pnl
+            summary.realized_pnl += pnl - fees
+            summary.fees += fees
+            summary.fees_unknown += 1 if p["fees_unknown"] else 0
             audit(
                 db,
                 "SETTLED",
@@ -96,7 +101,9 @@ def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
                     "side": p["side"],
                     "shares": p["shares"],
                     "yesWon": yes,
-                    "pnl": pnl,
+                    "pnl": pnl,  # gross; fees below
+                    "fees": fees,
+                    "fees_unknown": bool(p["fees_unknown"]),
                     "paper": p["paper"] == 1,
                 },
             )
