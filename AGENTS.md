@@ -119,8 +119,10 @@ server-side `web_search`/`web_fetch`; other providers get the client-side
 Recorded, not yet fixed — each is a separate change, and none may be worked
 around silently:
 
-1. Direct `buy`/`sell` and the agent's `place_order` do not run the six risk
-   gates; only `analyze` does. Adaptive Kelly is a recommended size, not a cap.
+1. (Fixed for AI orders) `execute_order` runs the AI policy itself for sources
+   `agent` and `analyze` (`trading/ai_policy.py`): valid report, fresh
+   adaptive-Kelly size as a hard cap, six gates, user approval. Manual
+   `buy`/`sell` still do not run the six gates.
 2. The kill switch (`check_mandate`) is checked before the sell branch, so it
    blocks sells too and cannot be used to wind down exposure.
 3. (Fixed) Risk snapshots carry a `mode` (paper/live); the breaker and the

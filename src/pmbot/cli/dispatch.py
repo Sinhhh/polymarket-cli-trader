@@ -162,6 +162,7 @@ def _offer_analyze_trade(
             model_prob=d.report.probability_yes,
             market_prob=market_probability(d.market),
             source="analyze",
+            approved=True,  # the user confirmed above
         ),
     )
     print(render_order(o))

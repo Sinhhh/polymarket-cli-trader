@@ -301,11 +301,11 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
 
 Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown, buys only, judged on a risk snapshot of the same account — paper or live — taken right before the order; if the live balance cannot be read the BUY is refused), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
 
-The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `analyze_market`. A direct `buy` or the agent's `place_order` can still order more shares, up to the mandate caps.
+The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the agent's `place_order`): `execute_order` re-sizes on fresh books and the current bankroll, re-runs the six checks, requires a still-valid research report and the user's approval, and refuses (never shrinks) a larger order. Manual `buy`/`sell` keep a user-chosen size, bounded by the mandate caps.
 
 ### Known Limitations
 
-- Direct `buy`/`sell` and the agent's `place_order` do not run the six risk gates; only `analyze` does. The mandate and kill switch apply to every order, the circuit breaker to every buy.
+- Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate and kill switch apply to every order, the circuit breaker to every buy.
 - The kill switch blocks sells too, so it cannot be used to wind down exposure; `review` marks its suggested sells as blocked while it is on.
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.

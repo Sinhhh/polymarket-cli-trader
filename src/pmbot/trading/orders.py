@@ -29,6 +29,7 @@ from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, PmOrderResult, Side
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import check_mandate
+from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
 
@@ -47,6 +48,9 @@ class OrderRequest:
     slippage: float = 0.02
     model_prob: float | None = None
     market_prob: float | None = None
+    # Set by the entry point after the user said yes (agent approval prompt, the
+    # analyze "place it?" confirm). AI-originated orders are refused without it.
+    approved: bool = False
 
 
 @dataclass
@@ -159,6 +163,47 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         )
         raise OrderRejectedError(mandate.reason)
 
+    model_prob = req.model_prob
+    if req.source in AI_SOURCES:
+        # The AI decision policy runs HERE, not in the caller: no entry point can
+        # place an AI-originated order that skipped it.
+        if not req.approved:
+            raise OrderRejectedError(
+                "AI-originated orders need the user's explicit approval"
+            )
+        decision = check_ai_order(
+            db,
+            market=market,
+            side=side,
+            action=action,
+            shares=req.shares,
+            bound=bound,
+            paper=req.paper,
+        )
+        audit(
+            db,
+            "AI_POLICY",
+            market.id,
+            {
+                "source": req.source,
+                "side": side,
+                "action": action,
+                "shares": req.shares,
+                "bound": bound,
+                **decision.summary(),
+            },
+        )
+        if not decision.allowed:
+            audit(
+                db,
+                "ORDER_BLOCKED",
+                market.id,
+                {"reason": "; ".join(decision.reasons), "source": req.source},
+            )
+            raise OrderRejectedError("AI order policy: " + "; ".join(decision.reasons))
+        if model_prob is None:
+            model_prob = decision.model_prob
+
     if req.paper and action == "sell":
         # The exchange refuses to sell shares you don't hold; the paper ledger must too.
         pos = find_open_position(db, market.id, side, True)
@@ -252,7 +297,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                     "shares": filled_shares,
                     "price": fill_price,
                     "paper": req.paper,
-                    "model_prob": req.model_prob,
+                    "model_prob": model_prob,
                     "market_prob": req.market_prob,
                 },
             )
@@ -280,7 +325,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             "status": result.status,
             "paper": 1 if req.paper else 0,
             "realized_pnl": realized_pnl,
-            "model_prob": req.model_prob,
+            "model_prob": model_prob,
             "market_prob": req.market_prob,
         },
     )

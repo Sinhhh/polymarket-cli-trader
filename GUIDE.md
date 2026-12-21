@@ -366,7 +366,7 @@ The same review as `review`, read-only and free: cached reports only, no researc
 
 ### place_order
 
-Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
+Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). A buy must also be backed by a still-valid research report, pass the six risk gates on fresh order books and stay within the adaptive-Kelly size — a larger order is refused, not reduced. **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
 
 | Parameter | Description |
 |---|---|

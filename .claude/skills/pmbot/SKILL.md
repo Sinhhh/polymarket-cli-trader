@@ -168,7 +168,7 @@ Apply [references/safety-checklist.md](references/safety-checklist.md):
 3. Only then run it with --yes. For paper orders, the user's request to place one is enough.
 ```
 
-pmbot independently enforces the mandate, kill switch and circuit breaker on every order; a rejection (`ORDER_REJECTED`) is final — report it, never work around it by splitting the order or raising caps.
+pmbot independently enforces the mandate, kill switch and circuit breaker on every order, and on AI-originated buys (analyze, the agent) the six gates and the adaptive-Kelly size as a hard cap; a rejection (`ORDER_REJECTED`) is final — report it, never work around it by splitting the order or raising caps.
 
 ### Phase 6: Monitor and Record
 

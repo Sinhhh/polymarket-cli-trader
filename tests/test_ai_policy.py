@@ -1,0 +1,141 @@
+"""AI-originated orders (agent, analyze) are judged by the AI policy INSIDE
+execute_order(): valid research, fresh adaptive-Kelly cap, all six gates, approval."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from conftest import make_market
+from pmbot.db import create_db
+from pmbot.db.repo import get_open_positions
+from pmbot.trading.orders import OrderRejectedError, execute_order
+from pmbot.utils.bot_config import set_bot_setting
+from test_history import Prov, analyze, home, output, prov  # noqa: F401
+from test_paper_depth import req, stub_book  # noqa: F401
+
+BIDS = [("0.48", "1000")]
+ASKS = [("0.52", "100000")]
+
+
+def ai(**over: Any) -> Any:
+    over.setdefault("source", "agent")
+    over.setdefault("approved", True)
+    return req(**over)
+
+
+def audits(db: Any, type_: str) -> list[dict[str, Any]]:
+    rows = db.execute(
+        "SELECT payload FROM audit_log WHERE type = ? ORDER BY id", (type_,)
+    ).fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+@pytest.fixture
+def researched(home: Path, prov: Prov, stub_book: Any) -> Any:  # noqa: F811
+    stub_book(BIDS, ASKS)
+    db = create_db(":memory:")
+    analyze(db)  # stores a fresh report: P(yes) = 0.6 against a 0.5 market
+    return db
+
+
+def test_manual_cli_order_needs_no_research(stub_book: Any) -> None:  # noqa: F811
+    stub_book(BIDS, ASKS)
+    db = create_db(":memory:")
+    assert execute_order(db, req(shares=10)).status == "matched"
+
+
+def test_agent_order_without_research_is_refused_and_audited(
+    stub_book: Any,  # noqa: F811
+) -> None:
+    stub_book(BIDS, ASKS)
+    db = create_db(":memory:")
+    with pytest.raises(OrderRejectedError, match="No research report"):
+        execute_order(db, ai(shares=10))
+    assert audits(db, "ORDER_BLOCKED")[-1]["source"] == "agent"
+    assert get_open_positions(db, True) == []
+
+
+def test_ai_order_without_approval_is_refused(researched: Any) -> None:
+    with pytest.raises(OrderRejectedError, match="approval"):
+        execute_order(researched, ai(shares=10, approved=False))
+
+
+def test_ai_order_within_the_fresh_kelly_cap_is_placed(researched: Any) -> None:
+    o = execute_order(researched, ai(shares=10))
+    assert o.status == "matched"
+    decision = audits(researched, "AI_POLICY")[-1]
+    assert decision["allowed"] and decision["kelly_side"] == "yes"
+    assert all(c["passed"] for c in decision["gate"])
+    # the ledger records the report's probability even though the agent sent none
+    assert get_open_positions(researched, True)[0]["model_prob_at_entry"] == 0.6
+
+
+def test_analyze_source_is_held_to_the_same_policy(researched: Any) -> None:
+    assert execute_order(researched, ai(shares=10, source="analyze")).ok
+    with pytest.raises(OrderRejectedError, match="approval"):
+        execute_order(researched, ai(shares=10, source="analyze", approved=False))
+
+
+def test_more_than_the_kelly_cap_is_refused_not_shrunk(researched: Any) -> None:
+    set_bot_setting("risk.max_position_pct", 0.02)  # Kelly ≈ $20 ≈ 38 shares
+    with pytest.raises(OrderRejectedError, match="adaptive-Kelly cap"):
+        execute_order(researched, ai(shares=60))
+    assert get_open_positions(researched, True) == []
+
+
+def test_wrong_side_is_refused(researched: Any) -> None:
+    with pytest.raises(OrderRejectedError, match="Kelly recommends YES"):
+        execute_order(researched, ai(shares=10, side="no"))
+
+
+def test_a_failed_gate_blocks_the_order(researched: Any) -> None:
+    set_bot_setting("risk.max_positions", 0)
+    with pytest.raises(OrderRejectedError, match="concentration"):
+        execute_order(researched, ai(shares=10))
+
+
+def test_a_report_the_market_has_moved_away_from_is_refused(
+    researched: Any,
+) -> None:
+    moved = make_market(best_bid=0.57, best_ask=0.59, last_trade_price=0.58)
+    with pytest.raises(OrderRejectedError, match="no longer valid"):
+        execute_order(researched, ai(shares=10, market=moved))
+
+
+def test_a_worst_case_price_without_edge_is_refused(researched: Any) -> None:
+    with pytest.raises(OrderRejectedError, match="edge"):
+        execute_order(researched, ai(shares=10, limit_price=0.58))
+
+
+def test_ai_sell_is_held_to_universal_limits_only(researched: Any) -> None:
+    execute_order(researched, ai(shares=10))
+    set_bot_setting("risk.max_positions", 0)  # would fail the buy gate
+    o = execute_order(researched, ai(shares=10, action="sell"))
+    assert o.ok and get_open_positions(researched, True) == []
+
+
+def test_agent_tool_marks_source_and_approval(
+    researched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace as NS
+
+    import pmbot.agent.tools as tools
+
+    monkeypatch.setattr(tools, "resolve_market", lambda ref: make_market())
+    ctx = NS(db=researched, paper=True, approve=lambda desc: True)
+    out = tools._place_order(
+        tools.OrderIn(
+            market="will-x-happen",
+            side="yes",
+            action="buy",
+            shares=10,
+            limit_price=None,
+        ),
+        ctx,  # type: ignore[arg-type]
+    )
+    assert out["placed"] and audits(researched, "AI_POLICY")[-1]["source"] == "agent"
+    assert "source" not in tools.OrderIn.model_fields

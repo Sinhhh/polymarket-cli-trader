@@ -269,7 +269,8 @@ def _place_order(i: OrderIn, ctx: ToolContext) -> Any:
             limit_price=i.limit_price,
             paper=ctx.paper,
             market_prob=market_probability(m),
-            source="agent",
+            source="agent",  # set here, never by the model: picks the AI policy
+            approved=True,  # ctx.approve() returned yes above
         ),
     )
     out = res.to_dict()
@@ -366,6 +367,8 @@ AGENT_TOOLS: list[AgentTool] = [
     AgentTool(
         "place_order",
         "Place an order. The user is always asked to approve it first, and the mandate (kill switch, size and loss caps) is enforced. "
+        "A BUY also needs a valid research report for the market (run analyze_market first), must pass all six risk gates on fresh order books, "
+        "and may not exceed the adaptive-Kelly size: a larger order is refused, not reduced. "
         "Only call after analyze_market supports the trade and the user wants it. Omit limit_price (null) for a marketable order with a 2¢ slippage cap.",
         _obj(
             {
@@ -436,6 +439,6 @@ How to work:
 - An edge built on evidence grade D is mostly the model's prior. Say so plainly and do not recommend trading it.
 - Polymarket has no shorting: betting against an outcome means buying NO.
 - For "what should I do with my positions?", call review_positions. Say what the review is based on: the local ledger (not the whole wallet), whether each report is stale, the book snapshot time, how many shares the bids can absorb, and whether a probability range exists. Never present a suggested sell as done: a sell is a separate order the user must approve, and refreshing research costs research runs, so ask before analyzing again.
-- Only call place_order when the user asked to trade. Prefer the size analyze_market recommended. The user approves every order; if they decline, do not retry.
+- Only call place_order when the user asked to trade. Buy at most the size analyze_market recommended: pmbot refuses more. The user approves every order; if they decline, do not retry.
 - Prices are probabilities between 0 and 1 (0.42 = 42¢). Amounts are in dollars (pUSD).
 - Be concise. Use short tables or bullet lists for numbers. Never invent prices, probabilities or sources."""
