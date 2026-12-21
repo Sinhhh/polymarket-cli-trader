@@ -38,7 +38,9 @@ def same_fee(a: FeeParams, b: FeeParams) -> bool:
     """Same taker fee at every price: equal rates and exponents, or both zero."""
     if a.rate <= TOLERANCE and b.rate <= TOLERANCE:
         return True
-    return abs(a.rate - b.rate) <= TOLERANCE and abs(a.exponent - b.exponent) <= TOLERANCE
+    return (
+        abs(a.rate - b.rate) <= TOLERANCE and abs(a.exponent - b.exponent) <= TOLERANCE
+    )
 
 
 def fee_schedule_mismatch(market: PmMarket) -> str | None:

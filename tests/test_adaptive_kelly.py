@@ -126,18 +126,24 @@ BASE: dict[str, Any] = {"bankroll": 1000, "max_position_pct": 1.0, "min_edge": 0
 
 class TestSizing:
     def test_quarter_kelly_halves_the_shares(self) -> None:
-        half = kelly_core(fee=NO_FEES,
-            model_prob=0.6, yes_ask=0.4, no_ask=0.6, multiplier=0.5, **BASE
+        half = kelly_core(
+            fee=NO_FEES, model_prob=0.6, yes_ask=0.4, no_ask=0.6, multiplier=0.5, **BASE
         )
-        quarter = kelly_core(fee=NO_FEES,
-            model_prob=0.6, yes_ask=0.4, no_ask=0.6, multiplier=0.25, **BASE
+        quarter = kelly_core(
+            fee=NO_FEES,
+            model_prob=0.6,
+            yes_ask=0.4,
+            no_ask=0.6,
+            multiplier=0.25,
+            **BASE,
         )
         assert quarter.adjusted_fraction == pytest.approx(half.adjusted_fraction / 2)
         assert quarter.shares == pytest.approx(half.shares / 2, abs=0.01)
         assert quarter.multiplier == 0.25
 
     def test_multiplier_recorded_when_sizing_skipped(self) -> None:
-        k = kelly_core(fee=NO_FEES,
+        k = kelly_core(
+            fee=NO_FEES,
             model_prob=0.42,
             yes_ask=0.4,
             no_ask=0.6,
@@ -163,7 +169,8 @@ class TestSizing:
         prob_range: tuple[float, float],
         expected: float,
     ) -> None:
-        k = kelly_core(fee=NO_FEES,
+        k = kelly_core(
+            fee=NO_FEES,
             model_prob=side_prob,
             yes_ask=yes_ask,
             no_ask=no_ask,

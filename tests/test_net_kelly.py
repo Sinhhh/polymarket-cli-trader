@@ -135,7 +135,9 @@ class TestNetKellyMath:
         fee = fill_fee(FEES, [(s, p, "taker") for s, p in est.matches]).fee
         assert fee is not None and k.fee == pytest.approx(fee)
         assert k.dollars == pytest.approx(est.gross_cost + fee, abs=0.01)
-        assert k.executable_edge == pytest.approx(0.6 - (est.gross_cost + fee) / k.shares)
+        assert k.executable_edge == pytest.approx(
+            0.6 - (est.gross_cost + fee) / k.shares
+        )
         assert k.gross_edge == pytest.approx(0.6 - est.gross_vwap)  # type: ignore[operator]
         assert k.fee_per_share == pytest.approx(fee / k.shares, abs=1e-6)
 
