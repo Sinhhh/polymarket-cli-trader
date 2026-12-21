@@ -1,9 +1,9 @@
 """Parse whatever the user typed into a market reference. Accepts:
-  - polymarket.com URLs: /event/<event-slug>, /event/<event-slug>/<market-slug>, /market/<slug>
-    (with or without protocol, query string, fragment or language prefix)
-  - a condition ID (0x + 64 hex chars)
-  - a numeric Gamma market ID
-  - a bare slug (market or event — resolution tries both)
+- polymarket.com URLs: /event/<event-slug>, /event/<event-slug>/<market-slug>, /market/<slug>
+  (with or without protocol, query string, fragment or language prefix)
+- a condition ID (0x + 64 hex chars)
+- a numeric Gamma market ID
+- a bare slug (market or event — resolution tries both)
 """
 
 from __future__ import annotations
