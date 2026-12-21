@@ -149,7 +149,7 @@ Position review (paper) — 1 open
 │ cs2-b8-hotu-2026-12-19 │ YES  │     10 │ $0.49 │    $0.47 │ $0.47 │   -$0.20 │   50% (40–60) │ WATCH ⚠ │ expected end in 5h; +3.0pp for hold… │
 └────────────────────────┴──────┴────────┴───────┴──────────┴───────┴──────────┴───────────────┴─────────┴──────────────────────────────────────┘
 Positions from pmbot's local ledger only, not every position in the wallet.
-Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
+Prices are an order-book snapshot, gross of fees; a fill is not guaranteed. Fees of fills already made are in the ledger: see [Fees](#fees).
 ```
 
 ## Commands
@@ -317,6 +317,18 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 - With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
+### Fees
+
+Every fill stores its fee and where the figure comes from:
+
+| `fee_source` | Meaning |
+|---|---|
+| `estimated` | Computed from the market's fee schedule (Gamma `fee_schedule`): `shares × rate × (p(1−p))^exponent` per matched level, rounded to 5 decimals, in USDC. Paper fills and live fills booked by `sync`. A maker fill on a `taker_only` market pays 0; elsewhere a maker is charged like a taker (conservative), and rebates are never credited. |
+| `actual` | A fee read from the exchange. The SDK gives rates, not the fee charged per trade, so nothing is `actual` yet. |
+| `unknown` | The market's fee schedule was not available (and every fill recorded before schema v4). The fee is blank, never counted as 0. |
+
+Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; the "Fee" column shows each fill's fee (`?` when unknown). The day's realized P&L used by the mandate's daily loss limit is **net of fees** (gross − the fees of the day's fills), and `pmbot mandate` prints today's fees with how many are unknown. `settle` and `calibration` report net P&L and the fees subtracted. Paper cash pays paper fees. `analyze`, `scan`, sizing and the backtests do not model fees yet.
+
 ### Backtesting
 
 `pmbot backtest` scores pmbot's own records. Four modes:
@@ -412,6 +424,8 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
 - **realized:** settled or sold, in the ledger;
 - **unrealized (mark-to-market):** open positions at today's price;
 - **estimated liquidation (`review`):** what the bids would pay now, gross of fees, with no fill guaranteed.
+
+Realized P&L in the ledger is net of fees where it says so (see [Fees](#fees)).
 
 ### Historical Data
 
@@ -607,7 +621,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `risk.daily_loss_limit` | `200` | Daily loss limit in dollars (circuit breaker) |
 | `mandate.max_shares_per_order` | `500` | Hard cap on shares per order |
 | `mandate.max_notional_per_order` | `100` | Hard cap on dollars at risk per order |
-| `mandate.max_daily_loss` | `50` | Hard cap on realized loss per day |
+| `mandate.max_daily_loss` | `50` | Hard cap on realized loss per day, net of fees |
 | `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange, resolved/redeemable positions excluded; unreadable → buys refused) |
 | `mandate.kill_switch` | `false` | Refuse new buys; sells and cancels still work (`kill` / `resume`) |
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |

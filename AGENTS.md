@@ -182,8 +182,11 @@ around silently:
    booked by `pmbot sync` — by hand, or before a live BUY — not in the
    background: run it before relying on the live ledger. sync reports
    ledger/wallet differences but never corrects them; a mismatched token
-   stays blocked for live BUYs until they agree. Fees are not modelled
-   (fills carry fee NULL).
+   stays blocked for live BUYs until they agree.
+8. Fees are estimated, not read: the SDK gives rates, not the fee charged
+   per trade, so no fill is `actual` yet (see `docs/architecture/fees.md`).
+   Makers are charged like takers unless the market is `taker_only`, and
+   rebates are never credited.
 6. Sizing uses the CLOB books at analyze time. The book can move before the
    order; `execute_order` re-reads it and the slippage cap bounds the price,
    not the size.
@@ -191,6 +194,22 @@ around silently:
    for sports markets (`sports.game_start_time`). Elsewhere it relies on the
    scheduled end, so an event that happens early in a "by <date>" market is
    not detected.
+
+## Fee Invariants
+
+- `src/pmbot/trading/fees.py` is the only fee computation in `src/`:
+  `shares × rate × (p(1−p))^exponent` per match, rounded to 5 decimals. The
+  market's parameters come from Gamma (`polymarket/normalize.fee_params`) and
+  are stored on the order (`orders.fee_schedule`) when it is placed.
+- Every fill has a `fee_source`: `estimated` (computed by `fees.py`),
+  `actual` (reserved for a fee read from the exchange; nothing writes it yet)
+  or `unknown` (no fee schedule). An unknown fee is NULL, never 0, and every
+  total that includes one says so (`FeesPaid.unknown`, `positions.fees_unknown`).
+- Accounting is cash-basis: `trades.realized_pnl` and `positions.realized_pnl`
+  stay gross, `positions.fees` accumulates the fees of its fills, and the day's
+  net P&L is gross − the fees of the day's fills (`realized_pnl_today`). The
+  mandate's daily loss, settle and calibration are net; paper cash pays fees.
+- Schema v4 marks everything recorded earlier as `unknown`.
 
 ## Historical Data Invariants
 
