@@ -114,6 +114,48 @@ the user to approve). Claude uses Anthropic's
 server-side `web_search`/`web_fetch`; other providers get the client-side
 `web_search` (only with `TAVILY_API_KEY`) and `web_fetch` tools instead.
 
+## Where Knowledge and Rules Live
+
+- **Python (`src/pmbot/`) runs the system.** Every rule that protects money —
+  risk limits, the Kelly cap, exposure, accounting, fees, execution safety —
+  is enforced in Python, at `execute_order()` or below it. A rule written only
+  in Markdown is a wish, not a control.
+- **Runtime prompts are Python.** A prompt the runtime sends to an LLM lives in
+  `src/pmbot/research/` (or next to its caller) and is covered by the content
+  hash in `history/versions.py`, so every forecast records the prompt that
+  made it. pmbot never reads `.claude/` at runtime, and that folder is not
+  shipped with the package.
+- **`.claude/skills/pmbot/` explains how to operate pmbot**: commands, the
+  safety checklist, how to read results. It is not developer documentation.
+- **`AGENTS.md` and `docs/architecture/` explain how to develop pmbot**:
+  structure, invariants, conventions, exchange facts verified against the SDK.
+- **`docs/references/` records audits of external repositories**, and
+  `docs/roadmap/` the planned work per version.
+
+### Using an external repository
+
+References are sources of knowledge, not code to copy, and never become a
+dependency just by being studied. Before writing code inspired by one:
+
+1. Check what pmbot and its pinned dependencies already do. The
+   `polymarket-client` SDK comes first: it already models fees, order states,
+   market metadata and trades. Extend the existing adapter
+   (`polymarket/trading.py`, `polymarket/public.py`) rather than adding a
+   second client or a parallel module.
+2. Write or update its file in `docs/references/` with the six questions:
+   - what to learn;
+   - what to implement, and where;
+   - what to document, and in which layer;
+   - what not to import;
+   - license and attribution;
+   - whether it is already available.
+   Record the upstream URL (without tracking parameters), the full commit SHA
+   audited and the license. Template: `docs/references/README.md`.
+3. Copy code or text only when the license allows it, keeping its notices. No
+   license means no copying, only summarising in our own words.
+4. Do not create a new package or module for a reference's sake. A new module
+   needs a roadmap item that says why the existing ones cannot hold it.
+
 ## Known Limitations
 
 Recorded, not yet fixed — each is a separate change, and none may be worked
