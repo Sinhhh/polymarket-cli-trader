@@ -210,6 +210,11 @@ around silently:
   net P&L is gross − the fees of the day's fills (`realized_pnl_today`). The
   mandate's daily loss, settle and calibration are net; paper cash pays fees.
 - Schema v4 marks everything recorded earlier as `unknown`.
+- The edge net of fees (`research/edge.py`: `EdgeSnapshot.net_edge`,
+  `net_edge_at_fill`) prices fees through `trading/fees.py` only. It is
+  reported and recorded, and changes no decision: signal, scan filter, alerts,
+  Kelly sizing and every gate use the gross edge until net Kelly is approved
+  as its own change. An unknown fee schedule gives an unknown net edge.
 
 ## Historical Data Invariants
 

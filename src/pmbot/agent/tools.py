@@ -212,6 +212,7 @@ def _analyze(i: AnalyzeIn, ctx: ToolContext) -> Any:
         "sources": r.sources[:6],
         "edge": d.edge,
         "kelly": d.kelly,
+        "net_edge": d.net_edge,
         "risk_gate": d.risk_gate.to_dict() if d.risk_gate else None,
         "bankroll": {"available": d.bankroll.available, "source": d.bankroll.source},
         "report_cached": r.from_cache,
@@ -434,7 +435,7 @@ AGENT_SYSTEM_PROMPT = """You are the assistant inside a Polymarket trading termi
 
 How to work:
 - Find markets with search_markets / get_market before talking about them; quote slugs so the user can reuse them.
-- For "is this mispriced?" questions, call analyze_market. Report the model probability, the market price, the edge in percentage points, the evidence grade, and the Kelly size with any failed risk gates.
+- For "is this mispriced?" questions, call analyze_market. Report the model probability, the market price, the edge in percentage points and the edge net of estimated fees (net_edge; null means the fee schedule is unknown), the evidence grade, and the Kelly size with any failed risk gates.
 - If the sanity risk check fails (near-certain market, or a gap to the market above the max edge), say the estimate is most likely wrong and do not recommend trading it.
 - An edge built on evidence grade D is mostly the model's prior. Say so plainly and do not recommend trading it.
 - Polymarket has no shorting: betting against an outcome means buying NO.

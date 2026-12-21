@@ -54,6 +54,9 @@ class ScanRow:
     evidence_grade: str
     cached: bool
     market_odds_mentions: list[str]
+    # Edge left after the estimated taker fee at the market price; None when the
+    # fee schedule is unknown. The filter and the sort use the gross edge.
+    net_edge: float | None = None
 
 
 @dataclass
@@ -216,6 +219,7 @@ def run_scan(
                 evidence_grade=r.evidence_grade,
                 cached=r.from_cache,
                 market_odds_mentions=market_odds_mentions(r),
+                net_edge=edge.net_edge,
             )
         )
         if on_progress:
@@ -269,6 +273,7 @@ def render_scan(r: ScanResult) -> str:
                     Column("Model", "right"),
                     Column("Mkt", "right"),
                     Column("Edge", "right"),
+                    Column("Net", "right"),
                     Column("Ev", "right"),
                     Column("24h Vol", "right"),
                     Column("Ends"),
@@ -281,6 +286,7 @@ def render_scan(r: ScanResult) -> str:
                         fmt_edge(x.edge)
                         + (c.yellow(" !") if abs(x.edge) > max_edge else "")
                         + (c.yellow(" *") if x.market_odds_mentions else ""),
+                        fmt_edge(x.net_edge) if x.net_edge is not None else "?",
                         x.evidence_grade,
                         fmt_compact(x.volume_24h),
                         fmt_date(x.end_date),
@@ -290,7 +296,7 @@ def render_scan(r: ScanResult) -> str:
             ),
             "",
             c.dim(
-                f"Ev = evidence grade (A strong … D mostly prior). ! = edge above {max_edge * 100:g}pp, likely a model error. * = report cites market/bookmaker odds (may be anchored). Deep-dive: analyze <slug>"
+                f"Net = edge after the estimated taker fee at the market price (? = fee schedule unknown). Ev = evidence grade (A strong … D mostly prior). ! = edge above {max_edge * 100:g}pp, likely a model error. * = report cites market/bookmaker odds (may be anchored). Deep-dive: analyze <slug>"
             ),
         ]
     if r.skipped:

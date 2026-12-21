@@ -170,7 +170,9 @@ def decision_payload(
         "p_high": r.probability_high,
         "market_prob": d.edge.market_prob if d.edge else None,
         "edge": d.edge.edge if d.edge else None,
+        "net_edge": d.edge.net_edge if d.edge else None,
         "kelly": _kelly_view(d),
+        "kelly_net": d.net_edge.to_dict() if d.net_edge else None,
         "risk_gate": (
             {
                 "passed": gate.passed,

@@ -24,7 +24,14 @@ from ..polymarket.public import fetch_order_book, resolve_market
 from ..polymarket.types import PmMarket
 from ..research import get_research
 from ..research.anchoring import anchoring_warning, market_odds_mentions
-from ..research.edge import EdgeSnapshot, compute_edge, driver_conflict, record_edge
+from ..research.edge import (
+    EdgeSnapshot,
+    NetEdge,
+    compute_edge,
+    driver_conflict,
+    net_edge_at_fill,
+    record_edge,
+)
 from ..research.eligibility import ResearchBlockedError, market_timing
 from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
@@ -57,6 +64,9 @@ class AnalyzeData:
     warnings: list[str] = field(default_factory=list)
     timing: dict[str, Any] | None = None  # MarketTiming at decision time
     shadow_position_id: int | None = None  # SHADOW_OPEN event opened by this decision
+    # The sized buy's executable edge net of its estimated taker fee. Reported
+    # and recorded only: sizing and the gates still use the gross edge.
+    net_edge: NetEdge | None = None
 
 
 def analyze_market(
@@ -136,6 +146,7 @@ def analyze_market(
         liquidity_grade(market),
         market_odds_mentions=mentions,
         timing=timing.to_dict(),
+        net_edge=net_edge_at_fill(market, kelly, _side_asks(fetched, kelly)),
     )
     data.warnings = _warnings(data)
     if timing.status == "TIMING_UNKNOWN":
@@ -153,6 +164,11 @@ def analyze_market(
             observed_by=quote_observed_by,
         )
     return data
+
+
+def _side_asks(fetched: dict[str, Any], kelly: KellyResult | None) -> Any:
+    f = fetched.get(kelly.side) if kelly else None
+    return f.book.asks if f is not None and f.book is not None else None
 
 
 def _record_decision(
@@ -241,8 +257,26 @@ def _warnings(d: AnalyzeData) -> list[str]:
         out.append(
             f"Edge does not hold at the unfavourable end of the range (conservative edge {k.conservative_edge * 100:+.1f}pp) — not a robust trade."
         )
+    out += _fee_warnings(d)
     out += _pricing_warnings(k)
     return out
+
+
+def _fee_warnings(d: AnalyzeData) -> list[str]:
+    k, n = d.kelly, d.net_edge
+    if k is None or n is None or k.shares <= 0:
+        return []
+    if n.net_edge is None:
+        return [
+            "Fee schedule unknown for this market: the edge and the size are gross of fees."
+        ]
+    threshold = num_setting("risk.min_edge_threshold")
+    if n.gross_edge >= threshold and n.net_edge < threshold:
+        return [
+            f"Edge net of the estimated taker fee is {n.net_edge * 100:+.1f}pp, below the "
+            f"{threshold * 100:g}pp threshold: fees eat most of this edge. Sizing still uses the gross edge."
+        ]
+    return []
 
 
 def _pricing_warnings(k: KellyResult | None) -> list[str]:
@@ -332,6 +366,7 @@ def render_analyze(d: AnalyzeData) -> str:
             "Edge",
             (
                 f"{fmt_edge(edge.edge)}  ({edge.confidence.replace('_', ' ')} · {edge.signal.replace('_', ' ')})"
+                f"  {c.dim('net of fees ' + net_text(edge.net_edge))}"
                 if edge
                 else "--"
             ),
@@ -391,6 +426,8 @@ def render_analyze(d: AnalyzeData) -> str:
                         f"{kelly.levels_used} level(s) · limit {fmt_price(kelly.limit_price)} · gross of fees"
                     )
                 )
+            if d.net_edge:
+                lines.append(c.dim(f"  {_net_text(d.net_edge)}"))
         else:
             lines.append(f"  No trade: {kelly.skipped_reason or 'size is zero'}")
     if gate:
@@ -407,6 +444,21 @@ def render_analyze(d: AnalyzeData) -> str:
             if not ch.passed
         ]
     return "\n".join(line for line in lines if line is not None)
+
+
+def net_text(net: float | None) -> str:
+    """A net edge for display: `?` when the fee schedule is unknown."""
+    return fmt_edge(net) if net is not None else "? (fee schedule unknown)"
+
+
+def _net_text(n: NetEdge) -> str:
+    if n.net_edge is None or n.fee_per_share is None:
+        return f"Executable edge {fmt_edge(n.gross_edge)} gross, fee schedule unknown"
+    fee = f"est. fee ${n.fee:.2f}, " if n.fee is not None else "est. "
+    return (
+        f"Executable edge {fmt_edge(n.gross_edge)} gross → {fmt_edge(n.net_edge)} net "
+        f"({fee}{n.fee_per_share * 100:.2f}¢/share as taker)"
+    )
 
 
 def handle_analyze(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
