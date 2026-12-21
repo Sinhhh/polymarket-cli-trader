@@ -12,6 +12,7 @@ blocks further orders on the token until `pmbot sync` resolves it.
 
 from __future__ import annotations
 
+import json
 import math
 import secrets
 import sqlite3
@@ -35,7 +36,7 @@ from ..utils.bot_config import num_setting
 from . import reconcile
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
-from .execution import simulate_paper_fill
+from .execution import pretrade_estimate
 from .fees import fee_total, fill_fee, params_to_json
 from .ledger import (
     create_order,
@@ -334,6 +335,11 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 "on the exchange. Run `pmbot sync` first — resubmitting could duplicate it."
             )
     order_type = "limit" if req.limit_price is not None else "market"
+    # The immediate fill the book allows within the bound — the paper fill, and
+    # for live the estimate its fills are compared with. Same book as the caps.
+    est, pretrade = pretrade_estimate(
+        book, action, req.shares, bound, market.fee, observed_at=now_sec()
+    )
     ref = create_order(
         db,
         {
@@ -355,6 +361,8 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             "market_prob": req.market_prob,
             # The fee schedule in force now: fills booked later use it too.
             "fee_schedule": params_to_json(market.fee),
+            # What the book said: execution quality measures fills against it.
+            "pretrade": json.dumps(pretrade, sort_keys=True),
         },
     )
     intent_id = get_order_row(db, ref)["intent_id"]
@@ -366,7 +374,6 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         # slippage): the same walk analyze sizes with and review estimates with.
         # What the book cannot fill within the bound is not filled, and paper
         # orders never rest: the remainder is cancelled.
-        est = simulate_paper_fill(book, action, req.shares, bound)
         filled_shares = math.floor(est.fillable_shares * 100 + 1e-6) / 100
         filled = filled_shares > 0 and est.gross_vwap is not None
         fill_price = (

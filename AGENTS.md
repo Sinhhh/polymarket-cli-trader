@@ -195,6 +195,19 @@ around silently:
    scheduled end, so an event that happens early in a "by <date>" market is
    not detected.
 
+## Execution Quality Invariants
+
+- `execute_order` records a pre-trade estimate on every order
+  (`orders.pretrade`, built by `trading/execution.pretrade_estimate` from the
+  book the caps were checked on) before it is submitted. A paper order fills
+  that walk; a live order never books from it: live fills come only from the
+  exchange (post response, order read-back, trades).
+- `eval/execution.py` and `pmbot execution` are metrics only: no sizing, gate
+  or order reads them. Costs are signed so that + is worse for pmbot.
+- A fill booked at the order's limit with no trade record (`price_source`
+  'order_limit') has no real price and never enters a price metric. Orders
+  from before schema v5 have no estimate and are never re-estimated.
+
 ## Fee Invariants
 
 - `src/pmbot/trading/fees.py` is the only fee computation in `src/`:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -244,11 +244,21 @@ def _migrate_v4(db: sqlite3.Connection) -> None:
         db.execute("UPDATE positions SET fees_unknown = 1")
 
 
+def _migrate_v5(db: sqlite3.Connection) -> None:
+    """v5: execution quality. Each order keeps the pre-trade estimate made from
+    the book it was checked against (JSON: touch, mid, estimated immediate fill,
+    VWAP and fee), so its fills can later be measured against it. Orders from
+    before v5 have none and are reported as such, never re-estimated."""
+    if "pretrade" not in _columns(db, "orders"):
+        db.execute("ALTER TABLE orders ADD COLUMN pretrade TEXT")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
     _migrate_v3(db)
     _migrate_v4(db)
+    _migrate_v5(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

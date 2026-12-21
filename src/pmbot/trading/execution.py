@@ -12,8 +12,10 @@ assumes the book does not move.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
-from ..polymarket.types import BookLevel, PmOrderBook
+from ..polymarket.types import BookLevel, FeeParams, PmOrderBook
+from .fees import fill_fee
 
 _EPS = 1e-9
 
@@ -147,6 +149,42 @@ def simulate_paper_fill(
     if action == "buy":
         return walk_buy(book.asks, shares, max_price=bound)
     return walk_sell(book.bids, shares, min_price=bound)
+
+
+def pretrade_estimate(
+    book: PmOrderBook,
+    action: str,
+    shares: float,
+    bound: float,
+    fee: FeeParams | None,
+    *,
+    observed_at: int,
+) -> tuple[ExecutionEstimate, dict[str, Any]]:
+    """What the book said right before an order: the immediate fill a paper order
+    would get (`simulate_paper_fill`), its fee, and the touch and mid it starts
+    from. Stored on the order (`orders.pretrade`) so fills can be measured
+    against it; the walk itself is returned for the paper fill to reuse."""
+    est = simulate_paper_fill(book, action, shares, bound)
+    quote = fill_fee(fee, [(s, p, "taker") for s, p in est.matches])
+    bid, ask = book.best_bid, book.best_ask
+    record: dict[str, Any] = {
+        "v": 1,
+        "observed_at": observed_at,
+        "book_ts": book.timestamp,
+        "best_bid": bid,
+        "best_ask": ask,
+        "mid": round((bid + ask) / 2, 6) if bid is not None and ask is not None else None,
+        "touch": ask if action == "buy" else bid,
+        "bound": bound,
+        "requested_shares": shares,
+        "est_shares": round(est.fillable_shares, 6),
+        "est_vwap": round(est.gross_vwap, 6) if est.gross_vwap is not None else None,
+        "est_cost": round(est.gross_cost, 6),
+        "est_levels": est.levels_used,
+        "est_fee": quote.fee,
+        "est_fee_source": quote.source,
+    }
+    return est, record
 
 
 def kelly_optimal_shares(

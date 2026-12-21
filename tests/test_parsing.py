@@ -41,6 +41,14 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["sync", "--nope"])
 
+    def test_execution_command(self) -> None:
+        a = parse_args(["execution", "--live", "--days", "7", "--limit", "3", "--json"])
+        assert a.command == "execution" and a.paper is False and a.json
+        assert a.days == 7 and a.limit == 3
+        assert parse_args(["execution"]).paper is None  # both modes
+        with pytest.raises(ArgError):
+            parse_args(["execution", "--mode", "x", "--nope"])
+
     def test_unknown_flag_or_command(self) -> None:
         with pytest.raises(ArgError):
             parse_args(["search", "--nope"])
