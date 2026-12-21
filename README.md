@@ -684,6 +684,8 @@ See the [User Guide](GUIDE.md) for detailed usage instructions, examples, and ti
 
 A Vietnamese deep-dive of the original Kalshi bot and the porting decisions is in [docs/PHAN-TICH-KALSHI-BOT.md](docs/PHAN-TICH-KALSHI-BOT.md).
 
+Audits of external repositories pmbot learns from (what was taken, what was not, and why) are in [docs/references/](docs/references/README.md); planned work per version is in [docs/roadmap/](docs/roadmap/).
+
 ## Star History
 
 <a href="https://star-history.dera.page/#Sinhhh/polymarket-cli-trader&type=date&legend=top-left">
