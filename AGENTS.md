@@ -205,7 +205,11 @@ around silently:
 - `eval/execution.py` and `pmbot execution` are metrics only: no sizing, gate
   or order reads them. Costs are signed so that + is worse for pmbot.
 - A fill booked at the order's limit with no trade record (`price_source`
-  'order_limit') has no real price and never enters a price metric. Orders
+  'order_limit') has no real price and never enters a price metric.
+- Paper vs live compares a live order's stored estimate with its own fills
+  (immediate = booked within `eval/execution.IMMEDIATE_SECONDS` of the order;
+  later = booked by `sync`). It never creates a paper order, fill or trade, and
+  it skips orders whose outcome is unknown or that have no estimate. Orders
   from before schema v5 have no estimate and are never re-estimated.
 
 ## Fee Invariants

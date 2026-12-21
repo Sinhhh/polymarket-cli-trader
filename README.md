@@ -171,7 +171,7 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed. Fees
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
 | `orders` | Open (resting) orders on the exchange |
-| `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
+| `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source, and for live orders the paper estimate vs the real immediate and later fills. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
 | `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
@@ -346,6 +346,12 @@ The report also gives:
 Paper and live, and each order source (`cli`, `analyze`, `agent`), are reported apart. Some fills are left out of the price metrics:
 - Fills booked at the order's limit because `sync` found no trade record have no real price. They are left out of every price metric (but count toward the fill rate), and the report says how many shares that is.
 - Orders placed before schema v5 have no estimate. Only `vs bound` and the fill rate apply to them.
+
+**Paper vs live.** For live orders, the same report compares the estimate — what a paper order would have got on that book — with what the order really got:
+- **Immediate:** the fills booked within 30 s of the order (the post response and the read-back right after it). They are compared with the estimate on shares (as estimated / less / more), VWAP (the price gap, + = worse) and fee per share.
+- **Later:** the shares `sync` booked afterwards, which a paper order (it never rests) would not have had. Their time is when `sync` booked them, an upper bound on when they matched.
+
+Both fees are estimates until the exchange reports actual fees, so the fee gap reflects the role (a maker fill on a taker-only market pays 0) and the prices, not an exchange bill. Some live orders are not compared: those with an unknown outcome (run `pmbot sync`), rejected ones, and those from before the estimate was recorded; the report counts them. No paper trade is ever created for a live order.
 
 These are metrics only: no decision reads them.
 

@@ -65,7 +65,7 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 ### Monitoring and Portfolio (read-only)
 - `pmbot portfolio --paper --json` (or without `--paper` for the live wallet)
 - `pmbot orders --json`, `pmbot trades --paper --json`
-- `pmbot execution --live --json` — execution quality: fills vs mid, touch, the pre-trade estimate and the bound (per share, + = worse), fill rate, fees; paper and live apart. Paper "vs est." is ≈0 by construction, so judge execution on live orders. Small samples say little.
+- `pmbot execution --live --json` — execution quality: fills vs mid, touch, the pre-trade estimate and the bound (per share, + = worse), fill rate, fees; paper and live apart. Paper "vs est." is ≈0 by construction, so judge execution on live orders. Its "Paper vs live" section shows how far live fills strayed from what paper would have assumed (immediate ratio, as est./less/more, price and fee gaps): use it to say how much to trust paper results. Small samples say little.
 - `pmbot mandate --json` — caps, kill switch, today's realized P&L net of fees, and today's fees (`fees_today`: total, how many fills are estimated / unknown)
 - `pmbot review --paper --json` (or `--live`) — hold / exit / reassess for each open position in the local ledger; free (cached reports only) unless `--refresh`
 
