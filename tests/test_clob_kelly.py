@@ -289,11 +289,11 @@ class TestAnalyze:
     def test_stale_book_is_not_used(
         self, home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import pmbot.commands.analyze as analyze_mod
+        import pmbot.trading.ai_policy as sizing_mod
 
         set_bot_setting("risk.max_book_age_seconds", 30)
-        real_now = analyze_mod.now_sec
-        monkeypatch.setattr(analyze_mod, "now_sec", lambda: real_now() + 120)
+        real_now = sizing_mod.now_sec
+        monkeypatch.setattr(sizing_mod, "now_sec", lambda: real_now() + 120)
         k = analyze(
             create_db(":memory:"), book_fetcher=books(lv((0.5, 1e6)), lv((0.5, 1e6)))
         ).kelly

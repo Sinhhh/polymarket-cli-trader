@@ -93,6 +93,22 @@ def flat_book(m: PmMarket, asset_id: str) -> Any:
 
 
 @pytest.fixture(autouse=True)
+def _offline_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the real exchange: reading an order back fails unless a
+    test installs its own fake reconcile.live_api."""
+    import pmbot.trading.reconcile as reconcile_mod
+
+    class Offline:
+        def __getattr__(self, name: str) -> Any:
+            def fail(*a: Any, **k: Any) -> Any:
+                raise ConnectionError("offline test exchange")
+
+            return fail
+
+    monkeypatch.setattr(reconcile_mod, "live_api", Offline())
+
+
+@pytest.fixture(autouse=True)
 def _no_network_books(monkeypatch: pytest.MonkeyPatch) -> None:
     """analyze prices on CLOB books. Unless a test passes its own book_fetcher,
     serve flat_book() instead of calling the network."""
@@ -106,3 +122,60 @@ def _no_network_books(monkeypatch: pytest.MonkeyPatch) -> None:
         return real(m, fetcher, **kw)
 
     monkeypatch.setattr(analyze_mod, "fetch_books", fake)
+
+
+def fresh_live_snapshot(db: Any, **over: Any) -> None:
+    """A just-taken live risk snapshot with no losses, so a live BUY in a test is
+    judged on current account state without a wallet or network."""
+    from pmbot.db import now_sec
+    from pmbot.db.repo import insert_risk_snapshot
+
+    snap: dict[str, Any] = {
+        "timestamp": now_sec(),
+        "cash_balance": 1000.0,
+        "portfolio_value": 1000.0,
+        "open_exposure": 0.0,
+        "available_bankroll": 1000.0,
+        "daily_pnl": 0.0,
+        "drawdown_current": 0.0,
+        "drawdown_max": 0.0,
+        "positions_count": 0,
+        "circuit_breaker_on": 0,
+        "mode": "live",
+    }
+    snap.update(over)
+    insert_risk_snapshot(db, snap)
+
+
+@pytest.fixture
+def live_account(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Stand in for the live wallet refresh in execute_order(): writes a fresh live snapshot."""
+    import pmbot.risk.exposure as exposure_mod
+    import pmbot.trading.orders as orders_mod
+
+    monkeypatch.setattr(exposure_mod, "live_sources", lambda: ([], []))
+    monkeypatch.setattr(
+        orders_mod,
+        "refresh_risk_snapshot",
+        lambda db, paper: fresh_live_snapshot(db) if not paper else None,
+    )
+
+
+@pytest.fixture
+def stub_book() -> Any:
+    """Serve one order book (these bids/asks) for every token from the public client."""
+    from types import SimpleNamespace as NS
+
+    from pmbot.polymarket.public import set_public_client_for_tests
+
+    def install(bids: list[tuple[str, str]], asks: list[tuple[str, str]]) -> None:
+        book = NS(
+            asset_id="yes-asset",
+            timestamp=None,
+            bids=[NS(price=p, size=s) for p, s in bids],
+            asks=[NS(price=p, size=s) for p, s in asks],
+        )
+        set_public_client_for_tests(NS(get_order_book=lambda **_: book))
+
+    yield install
+    set_public_client_for_tests(None)

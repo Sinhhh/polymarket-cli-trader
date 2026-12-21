@@ -16,7 +16,12 @@ from ..agent.agent import AgentEvent, AgentSession, create_agent
 from ..db import get_db
 from ..llm.providers import current_model
 from ..setup.wizard import run_setup_wizard
-from ..utils.env import default_paper_mode, is_paper_mode, private_key_problem
+from ..utils.env import (
+    default_paper_mode,
+    has_trading_keys,
+    live_opt_in_notice,
+    private_key_problem,
+)
 from ..utils.fmt import c
 from ..utils.paths import app_path, ensure_app_home
 from .dispatch import RunContext, run_command
@@ -51,7 +56,7 @@ def run_repl() -> None:
         if not paper
         else (
             "PAPER mode"
-            if is_paper_mode()
+            if has_trading_keys()
             else "no wallet: PAPER mode (research + paper only)"
         )
     )
@@ -59,6 +64,9 @@ def run_repl() -> None:
     problem = private_key_problem()
     if problem:
         print(c.yellow(f"⚠ {problem}"))
+    notice = live_opt_in_notice()
+    if notice:
+        print(c.yellow(f"ⓘ {notice}"))
     print(
         c.dim(
             f'model {current_model()} · {mode} · type "help" for commands, or just ask a question. Ctrl+D to exit.\n'

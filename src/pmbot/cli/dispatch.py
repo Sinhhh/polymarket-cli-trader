@@ -26,6 +26,7 @@ from ..commands.misc import (
 from ..commands.portfolio import handle_portfolio
 from ..commands.review import handle_review
 from ..commands.scan import handle_edges, handle_scan
+from ..commands.sync import handle_sync
 from ..commands.trade import (
     handle_cancel,
     handle_orders,
@@ -104,9 +105,11 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         o = preview.run()
         return CommandResult(o, render_order(o))
     if cmd == "cancel":
-        return handle_cancel(a)
+        return handle_cancel(a, db, paper)
     if cmd == "orders":
         return handle_orders()
+    if cmd == "sync":
+        return handle_sync(a, db, paper)
     if cmd in ("portfolio", "status"):
         return handle_portfolio(a, db, paper)
     if cmd == "review":
@@ -162,6 +165,7 @@ def _offer_analyze_trade(
             model_prob=d.report.probability_yes,
             market_prob=market_probability(d.market),
             source="analyze",
+            approved=True,  # the user confirmed above
         ),
     )
     print(render_order(o))

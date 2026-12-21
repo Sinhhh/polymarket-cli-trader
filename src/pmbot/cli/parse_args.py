@@ -25,6 +25,7 @@ COMMANDS = (
     "sell",
     "cancel",
     "orders",
+    "sync",
     "portfolio",
     "review",
     "trades",
@@ -77,6 +78,7 @@ BOOL_FLAGS = {
     "--scan",
     "--record",
     "--shadow",
+    "--all",
 }
 
 
@@ -90,13 +92,16 @@ class ParsedArgs:
     positionals: list[str] = field(default_factory=list)
     json: bool = False
     refresh: bool = False
-    paper: bool | None = None  # None → use PM_BOT_PAPER
+    paper: bool | None = (
+        None  # None → default_paper_mode() (PM_BOT_LIVE / PM_BOT_PAPER)
+    )
     yes: bool = False  # skip confirmations
     verbose: bool = False
     dry_run: bool = False
     scan: bool = False
     record: bool = False  # review: record shadow observations
     shadow: bool = False  # review: the shadow portfolio instead of the ledger
+    all: bool = False  # cancel: every open order
     limit: int | None = None
     min_edge: float | None = None  # 0–1 (flag takes percentage points)
     min_liquidity: float | None = None
@@ -166,6 +171,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.scan = True
             elif flag == "--record":
                 out.record = True
+            elif flag == "--all":
+                out.all = True
             elif flag == "--shadow":
                 out.shadow = True
             i += 1

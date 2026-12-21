@@ -36,7 +36,7 @@ Never read, print or paste `.env` values, private keys, API keys or credential f
 
 ## Two facts that change how you run commands
 
-1. **Live is the default when a valid private key is configured.** When `PM_BOT_PAPER` is not `true`, `--paper` is not passed and the key is usable, `buy`/`sell` go to the real exchange. Without a usable key everything defaults to paper. Always pass `--paper` explicitly unless the user has confirmed a live order.
+1. **Live is opt-in.** `buy`/`sell` go to the real exchange only with `--live`, or when `PM_BOT_LIVE=true` is set with a usable key (and `PM_BOT_PAPER` is not `true`). Otherwise everything defaults to paper. Still pass `--paper` or `--live` explicitly on every order, and `--live` only after the user has confirmed a live order.
 2. **You run non-interactively.** Called from a shell tool, pmbot refuses `buy`/`sell` without `--yes`, and `analyze` never offers its own trade prompt. `--yes` skips pmbot's only confirmation, so **you** are the confirmation gate: apply [references/safety-checklist.md](references/safety-checklist.md) before adding `--yes` to any order.
 
 `cancel` has no confirmation prompt at all and always acts on live orders.
@@ -83,8 +83,8 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 - [Safety Checklist](references/safety-checklist.md) — mandatory before any order or cancel
 - Buy: `pmbot buy <ref> <shares> <price> <yes|no> --paper --yes --json`
 - Sell: `pmbot sell <ref> <shares> <price> <yes|no> --paper --yes --json`
-- Cancel (live only): `pmbot cancel <order_id> --json`
-- Halt everything: `pmbot kill "<reason>"`; resume: `pmbot resume`
+- Cancel (live only): `pmbot cancel <order_id> --json`, or every open order: `pmbot cancel --all --json`
+- Halt new exposure: `pmbot kill "<reason>"` (refuses buys; sells and cancels still work), then `pmbot cancel --all --json` so resting buys cannot fill; resume: `pmbot resume`
 
 Prices accept decimals or cents: `0.42` and `42` both mean $0.42 = 42% implied probability. Without a price the order is marketable, capped at the touch ± `--slippage` (default 2¢).
 
@@ -105,7 +105,7 @@ See [references/workflow-overview.md](references/workflow-overview.md) for the e
 
 ```
 1. Check that pmbot runs: `pmbot --version`.
-2. Determine paper or live: is PM_BOT_PAPER set to true? Did the user ask for live?
+2. Determine paper or live: is PM_BOT_LIVE set to true (and PM_BOT_PAPER not)? Did the user ask for live?
 3. For research, confirm an LLM provider is configured and that spending a research run is acceptable.
 ```
 
@@ -168,7 +168,7 @@ Apply [references/safety-checklist.md](references/safety-checklist.md):
 3. Only then run it with --yes. For paper orders, the user's request to place one is enough.
 ```
 
-pmbot independently enforces the mandate, kill switch and circuit breaker on every order; a rejection (`ORDER_REJECTED`) is final — report it, never work around it by splitting the order or raising caps.
+pmbot independently enforces the mandate, kill switch and circuit breaker on every order, and on AI-originated buys (analyze, the agent) the six gates and the adaptive-Kelly size as a hard cap; a rejection (`ORDER_REJECTED`) is final — report it, never work around it by splitting the order or raising caps.
 
 ### Phase 6: Monitor and Record
 
@@ -185,7 +185,7 @@ Reading `review` rows:
 - `liquidatable_shares` / `unliquidated_shares`: what the bids can absorb now. Never quote a VWAP as the price for the whole position.
 - `suggested_command` is a suggestion, not an order. Treat it like any sell: run the safety checklist and, for live, wait for explicit confirmation of that exact command. If `suggestion_blocked` is set (kill switch), say the sell will be rejected.
 - RESEARCH / REFRESH: `pmbot review --refresh` (or `analyze`) costs research runs — ask before running it.
-- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) partial fills may be missing.
+- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) fills since the last `pmbot sync` may be missing — suggest `pmbot sync --live` first.
 
 ## Output Specifications
 

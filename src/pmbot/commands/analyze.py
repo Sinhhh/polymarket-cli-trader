@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import textwrap
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..cli.parse_args import ArgError, ParsedArgs
@@ -10,7 +10,6 @@ from ..db import now_sec
 from ..history.events import record_decision
 from ..history.shadow import open_shadow, shadow_enabled
 from ..history.snapshots import (
-    BookFetch,
     BookFetcher,
     book_levels,
     book_records,
@@ -31,11 +30,11 @@ from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import (
     KellyResult,
-    kelly_for_market,
     kelly_multiplier_for,
     liquidity_grade,
     multiplier_label,
 )
+from ..trading.ai_policy import size_on_fetched_books
 from ..trading.bankroll import Bankroll, get_bankroll
 from ..utils.bot_config import num_setting
 from ..utils.fmt import box_header, c, fmt_edge, fmt_pct, fmt_price, format_age, kv
@@ -103,7 +102,7 @@ def analyze_market(
         else None
     )
     kelly = (
-        _size(
+        size_on_fetched_books(
             market,
             report.probability_yes,
             bankroll.available,
@@ -154,44 +153,6 @@ def analyze_market(
             observed_by=quote_observed_by,
         )
     return data
-
-
-def _size(
-    market: PmMarket,
-    model_prob: float,
-    bankroll: float,
-    fetched: dict[str, BookFetch],
-    **kw: Any,
-) -> KellyResult:
-    """Size on the CLOB books. Without both books, or with a stale one, the Gamma
-    quote is priced for information only and the size is zero: a CLOB-looking
-    recommendation is never built on the Gamma quote."""
-    problems = []
-    if not fetched:
-        problems.append("the market is not accepting orders")
-    max_age = num_setting("risk.max_book_age_seconds")
-    for side in ("yes", "no"):
-        f = fetched.get(side)
-        if f is None:
-            continue
-        if f.book is None:
-            problems.append(f"{side.upper()} book unavailable ({f.error or 'no data'})")
-        elif now_sec() - f.fetched_at > max_age:
-            problems.append(
-                f"{side.upper()} book is {now_sec() - f.fetched_at}s old (max {max_age:g}s)"
-            )
-    if problems:
-        info = kelly_for_market(market, model_prob, bankroll, **kw)
-        return replace(
-            info,
-            shares=0.0,
-            dollars=0.0,
-            skipped_reason="No CLOB sizing: "
-            + "; ".join(problems)
-            + ". Gamma-quote figures are informational only.",
-        )
-    books = {side: f.book for side, f in fetched.items() if f.book is not None}
-    return kelly_for_market(market, model_prob, bankroll, books=books, **kw)
 
 
 def _record_decision(

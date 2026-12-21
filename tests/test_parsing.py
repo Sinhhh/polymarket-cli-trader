@@ -30,6 +30,17 @@ class TestParseArgs:
         assert a.min_edge == pytest.approx(0.07)
         assert a.limit == 5
 
+    def test_cancel_all_flag(self) -> None:
+        a = parse_args(["cancel", "--all"])
+        assert a.command == "cancel" and a.all and not a.positionals
+        assert not parse_args(["cancel", "abc"]).all
+
+    def test_sync_command(self) -> None:
+        a = parse_args(["sync", "--json"])
+        assert a.command == "sync" and a.json
+        with pytest.raises(ArgError):
+            parse_args(["sync", "--nope"])
+
     def test_unknown_flag_or_command(self) -> None:
         with pytest.raises(ArgError):
             parse_args(["search", "--nope"])
@@ -280,10 +291,41 @@ class TestPrivateKeyValidation:
             # An explicit --live is still honoured (and then refused by the key check).
             assert paper_for(parse_args(["buy", "m", "1", "--live"])) is False
         monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
+        monkeypatch.setenv("PM_BOT_LIVE", "true")
         assert not default_paper_mode()
         assert paper_for(parse_args(["analyze", "some-market"])) is False
         monkeypatch.setenv("PM_BOT_PAPER", "true")
         assert paper_for(parse_args(["analyze", "some-market"])) is True
+
+    def test_live_is_opt_in(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A usable key alone never makes orders live: that needs PM_BOT_LIVE
+        (or --live), and PM_BOT_PAPER=true still wins over it."""
+        from pmbot.cli.dispatch import paper_for
+        from pmbot.utils.env import default_paper_mode, live_opt_in_notice
+
+        monkeypatch.delenv("PM_BOT_PAPER", raising=False)
+        monkeypatch.delenv("PM_BOT_LIVE", raising=False)
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
+        assert default_paper_mode()
+        assert paper_for(parse_args(["buy", "m", "1"])) is True
+        assert paper_for(parse_args(["buy", "m", "1", "--live"])) is False
+        notice = live_opt_in_notice()
+        assert notice and "PM_BOT_LIVE" in notice
+        # A pre-opt-in setup (`PM_BOT_PAPER=false`) is no longer an opt-in.
+        monkeypatch.setenv("PM_BOT_PAPER", "false")
+        assert default_paper_mode() and live_opt_in_notice()
+        for value in ("1", "true", "YES"):
+            monkeypatch.setenv("PM_BOT_LIVE", value)
+            assert not default_paper_mode()
+            assert live_opt_in_notice() is None
+        monkeypatch.setenv("PM_BOT_LIVE", "false")
+        assert default_paper_mode()
+        monkeypatch.setenv("PM_BOT_LIVE", "true")
+        monkeypatch.setenv("PM_BOT_PAPER", "true")
+        assert default_paper_mode() and live_opt_in_notice() is None
+        monkeypatch.delenv("PM_BOT_PAPER")
+        monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0xyour-private-key")
+        assert default_paper_mode() and live_opt_in_notice() is None
 
     def test_invalid_key_gives_hypothetical_bankroll(
         self, monkeypatch: pytest.MonkeyPatch

@@ -1,0 +1,423 @@
+"""Reconcile the local ledger with the exchange (`pmbot sync`). For LIVE, the
+exchange and the wallet are the source of truth; the ledger is derived from them.
+
+For every live order that is not final it reads the order from the exchange and
+books any newly matched quantity as a fill. Fill ids are `<order id>:<cumulative
+matched>`, so running sync twice, or after the post response already booked a
+fill, never books the same quantity again. The price of the new quantity comes
+from the account's trades for that order when they account for all of it, else
+from the order's limit price (marked `price_source = 'order_limit'`).
+
+An order whose submission timed out has no exchange id ('unknown'). sync looks
+for it: an open order or a trade on the same token and side, created after the
+submission, that no other local order claims. One candidate → linked; several →
+left unknown and reported; none after `orders.unknown_grace_seconds` → the order
+never took effect on the account and is marked rejected.
+
+Then it compares wallet positions with the local open live positions: a wallet
+position with no local counterpart (opened outside pmbot) is imported with the
+wallet's average price, so later sells book realized P&L; other differences are
+reported, not silently "fixed". Fees are not modelled: fills carry fee = NULL."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Protocol
+
+from ..db import now_sec
+from ..db.repo import Row, apply_buy_fill, audit, get_open_positions
+from ..polymarket.normalize import num
+from ..utils.bot_config import num_setting
+from .ledger import (
+    fills_for,
+    get_order_row,
+    orders_needing_sync,
+    record_fill,
+    status_for,
+    update_order,
+)
+
+
+class LiveApi(Protocol):
+    def get_order(self, order_id: str) -> Any: ...
+    def account_trades(self, asset_id: str) -> list[Any]: ...
+    def open_orders(self) -> list[Any]: ...
+    def wallet_address(self) -> str: ...
+    def wallet_positions(self) -> list[Any]: ...
+    def resolve_market(self, ref: str) -> Any: ...
+
+
+class SdkLiveApi:
+    """The real exchange, through polymarket-client's SecureClient."""
+
+    def get_order(self, order_id: str) -> Any:
+        from ..polymarket.trading import secure_client
+
+        return secure_client().get_order(order_id=order_id)
+
+    def account_trades(self, asset_id: str) -> list[Any]:
+        """Every trade of the account on one token. No server-side `after` filter:
+        the SDK passes it through unvalidated and its format is not documented
+        there, so time filtering is done here, on `matched_at`."""
+        from ..polymarket.trading import secure_client
+
+        out: list[Any] = []
+        for page in secure_client().list_account_trades(asset_id=asset_id):
+            out.extend(page.items)
+        return out
+
+    def wallet_address(self) -> str:
+        from ..polymarket.trading import account_wallet
+
+        return account_wallet()
+
+    def open_orders(self) -> list[Any]:
+        from ..polymarket.trading import list_open_orders
+
+        return list(list_open_orders())
+
+    def wallet_positions(self) -> list[Any]:
+        from ..polymarket.public import list_wallet_positions
+        from ..polymarket.trading import account_wallet
+
+        return list(list_wallet_positions(account_wallet()))
+
+    def resolve_market(self, ref: str) -> Any:
+        from ..polymarket.public import resolve_market
+
+        return resolve_market(ref)
+
+
+# Replaced in tests.
+live_api: LiveApi = SdkLiveApi()
+
+
+def _ts(v: Any) -> float:
+    if isinstance(v, datetime):
+        return v.timestamp()
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v).timestamp()
+        except ValueError:
+            return 0.0
+    return float(v or 0)
+
+
+# Quantities closer than this are the same fill (rounding / fee presentation
+# between the post response and the order read-back), not a new execution.
+FILL_TOLERANCE = 0.01
+# An order found on the exchange must have been created this close to pmbot's
+# submission to be taken for it.
+MATCH_WINDOW_SECONDS = 60
+
+
+def _trades_since(api: LiveApi, asset_id: str, since: float) -> list[Any]:
+    out = []
+    for t in api.account_trades(asset_id):
+        at = getattr(t, "matched_at", None)
+        if at is None or _ts(at) >= since:
+            out.append(t)
+    return out
+
+
+def _legs(trades: list[Any], oid: str) -> list[tuple[float, float]]:
+    """(shares, price) of every execution of order `oid` in the account's trades."""
+    out: list[tuple[float, float]] = []
+    for t in trades:
+        if str(getattr(t, "status", "")).upper() == "FAILED":
+            continue
+        if str(t.taker_order_id) == oid:
+            out.append((num(t.size) or 0.0, num(t.price) or 0.0))
+        for mo in getattr(t, "maker_orders", ()) or ():
+            if str(mo.order_id) == oid:
+                out.append((num(mo.matched_amount) or 0.0, num(mo.price) or 0.0))
+    return out
+
+
+def _delta_price(
+    db: sqlite3.Connection,
+    o: Row,
+    oid: str,
+    matched: float,
+    delta: float,
+    limit: float,
+    api: LiveApi,
+) -> tuple[float, str]:
+    try:
+        legs = _legs(_trades_since(api, o["asset_id"], int(o["created_at"]) - 60), oid)
+    except Exception:  # noqa: BLE001 — fall back to the limit price
+        legs = []
+    total = sum(s for s, _ in legs)
+    if legs and abs(total - matched) < 1e-4:
+        booked = sum(f["shares"] * f["price"] for f in fills_for(db, o["id"]))
+        price = (sum(s * p for s, p in legs) - booked) / delta
+        if 0 < price < 1:
+            return round(price, 6), "trades"
+    return limit, "order_limit"
+
+
+def _status_from_exchange(o: Row, st: str, matched: float, original: float) -> str:
+    st = st.upper()
+    if "CANCEL" in st or "INVALID" in st or "UNMATCHED" in st:
+        return "filled" if matched >= original - 1e-6 else "cancelled"
+    if "EXPIR" in st:
+        return "filled" if matched >= original - 1e-6 else "expired"
+    if "MATCHED" in st:
+        return "filled"
+    return status_for(original, matched, resting=True)  # LIVE / DELAYED / other
+
+
+def reconcile_order(
+    db: sqlite3.Connection, ref: int, api: LiveApi | None = None
+) -> str:
+    """Bring one live order up to date with the exchange. Returns its new status."""
+    api = api or live_api
+    o = get_order_row(db, ref)
+    oid = o["exchange_order_id"]
+    if not oid:
+        return _resolve_unknown(db, o, api)
+    eo = api.get_order(oid)
+    matched = num(eo.size_matched) or 0.0
+    original = num(eo.original_size) or o["requested_shares"]
+    limit = num(eo.price) or o["limit_price"] or o["bound"]
+    delta = matched - o["filled_shares"]
+    if delta > FILL_TOLERANCE:
+        price, src = _delta_price(db, o, oid, matched, delta, limit, api)
+        record_fill(
+            db,
+            ref,
+            fill_id=f"{oid}:{matched:.6f}",
+            shares=round(delta, 6),
+            price=price,
+            price_source=src,
+        )
+    elif delta < -FILL_TOLERANCE:
+        audit(
+            db,
+            "LEDGER_MISMATCH",
+            o["market_id"],
+            {"order": oid, "local_filled": o["filled_shares"], "exchange": matched},
+        )
+    status = _status_from_exchange(o, str(eo.status), matched, original)
+    update_order(
+        db, ref, status=status, note=None if status != o["status"] else o["note"]
+    )
+    return status
+
+
+def _matches_intent(o: Row, eo: Any) -> bool:
+    """Is exchange order `eo` the one pmbot tried to submit as `o`? Same token,
+    side and price (the limit, or the market order's price cap), a limit
+    order's size, and created within MATCH_WINDOW_SECONDS of the submission."""
+    try:
+        if str(eo.asset_id) != o["asset_id"]:
+            return False
+        if str(eo.side).upper() != o["action"].upper():
+            return False
+        created = _ts(eo.created_at)
+        if abs(created - int(o["created_at"])) > MATCH_WINDOW_SECONDS:
+            return False
+        price = num(eo.price) or 0.0
+        if o["order_type"] == "limit":
+            size = num(eo.original_size) or 0.0
+            return (
+                abs(price - (o["limit_price"] or 0.0)) < 1e-9
+                and abs(size - o["requested_shares"]) < FILL_TOLERANCE
+            )
+        return abs(price - o["bound"]) < 1e-6
+    except AttributeError:
+        return False
+
+
+def _resolve_unknown(db: sqlite3.Connection, o: Row, api: LiveApi) -> str:
+    """Find the exchange order a timed-out submission became, if any. Candidate
+    ids come from open orders and from the account's trades on the token (taker
+    legs, and maker legs of this wallet); each is read back and kept only if it
+    matches the intent (`_matches_intent`), so orders placed elsewhere — the web
+    UI, another bot — are not taken for it."""
+    since = int(o["created_at"]) - MATCH_WINDOW_SECONDS
+    known = {
+        r[0]
+        for r in db.execute(
+            "SELECT exchange_order_id FROM orders WHERE exchange_order_id IS NOT NULL"
+        ).fetchall()
+    }
+    wallet = api.wallet_address().lower()
+    ids: set[str] = {
+        str(x.id) for x in api.open_orders() if x.asset_id == o["asset_id"]
+    }
+    for t in _trades_since(api, o["asset_id"], since):
+        if str(getattr(t, "status", "")).upper() == "FAILED":
+            continue
+        if str(t.trader_side).upper() == "TAKER":
+            ids.add(str(t.taker_order_id))
+        for mo in getattr(t, "maker_orders", ()) or ():
+            if str(mo.maker_address).lower() == wallet:
+                ids.add(str(mo.order_id))
+    cands = sorted(i for i in ids - known if _matches_intent(o, api.get_order(i)))
+    if len(cands) == 1:
+        update_order(db, o["id"], exchange_order_id=cands[0], status="unknown")
+        return reconcile_order(db, o["id"], api)
+    if cands:
+        update_order(
+            db, o["id"], status="unknown", note=f"ambiguous: {', '.join(cands)}"
+        )
+        return "unknown"
+    grace = num_setting("orders.unknown_grace_seconds")
+    if now_sec() - int(o["created_at"]) > grace:
+        update_order(
+            db,
+            o["id"],
+            status="rejected",
+            note=f"not found on the exchange after {grace:g}s: it never took effect",
+        )
+        return "rejected"
+    update_order(db, o["id"], status="unknown")
+    return "unknown"
+
+
+@dataclass
+class SyncReport:
+    mode: str
+    orders: list[dict[str, Any]] = field(default_factory=list)
+    fills_booked: int = 0
+    imported: list[dict[str, Any]] = field(default_factory=list)
+    mismatches: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    resolved: list[str] = field(default_factory=list)  # redeemable wallet positions
+
+    @property
+    def healthy(self) -> bool:
+        return (
+            not self.errors
+            and not self.mismatches
+            and not any(o["status"] == "unknown" for o in self.orders)
+        )
+
+
+def _fill_count(db: sqlite3.Connection) -> int:
+    return int(db.execute("SELECT COUNT(*) FROM fills").fetchone()[0])
+
+
+def _import_or_compare(
+    db: sqlite3.Connection, api: LiveApi, report: SyncReport
+) -> None:
+    wallet = api.wallet_positions()
+    local = {p["asset_id"]: p for p in get_open_positions(db, False)}
+    lag = num_setting("risk.wallet_index_lag_seconds")
+    seen: set[str] = set()
+    for wp in wallet:
+        seen.add(wp.asset_id)
+        if getattr(wp, "redeemable", False):
+            # Resolved market: nothing left to trade, only to redeem. Not imported
+            # as an open position, and not a mismatch.
+            report.resolved.append(wp.title)
+            continue
+        lp = local.get(wp.asset_id)
+        if lp is not None:
+            if abs(lp["shares"] - wp.size) > 0.01:
+                report.mismatches.append(
+                    f"{wp.title}: ledger {lp['shares']:g} shares, wallet {wp.size:g}"
+                )
+            continue
+        try:
+            m = api.resolve_market(wp.slug or wp.condition_id)
+        except Exception as e:  # noqa: BLE001
+            report.mismatches.append(
+                f"{wp.title}: in the wallet, not in the ledger, and its market could not be resolved ({e})"
+            )
+            continue
+        side = (
+            "yes"
+            if wp.asset_id == m.yes.asset_id
+            else "no" if wp.asset_id == m.no.asset_id else None
+        )
+        if side is None:
+            report.mismatches.append(
+                f"{wp.title}: wallet token is neither outcome of {m.slug}"
+            )
+            continue
+        row = apply_buy_fill(
+            db,
+            {
+                "market_id": m.id,
+                "slug": m.slug,
+                "question": m.question,
+                "category": m.category,
+                "event_id": m.event_id,
+                "asset_id": wp.asset_id,
+                "side": side,
+                "shares": wp.size,
+                "price": wp.avg_price,
+                "paper": False,
+                "model_prob": None,
+                "market_prob": None,
+            },
+        )
+        db.execute("UPDATE positions SET origin = 'wallet' WHERE id = ?", (row["id"],))
+        report.imported.append(
+            {
+                "market": m.slug,
+                "side": side,
+                "shares": wp.size,
+                "avg_price": wp.avg_price,
+            }
+        )
+    for asset, lp in local.items():
+        if asset in seen:
+            continue
+        recent = now_sec() - int(lp["opened_at"]) < lag
+        report.mismatches.append(
+            f"{lp['question'] or lp['market_id']}: {lp['shares']:g} {lp['side'].upper()} in the ledger, not in the wallet"
+            + (" (opened recently: the wallet may not show it yet)" if recent else "")
+        )
+
+
+def sync_live(db: sqlite3.Connection, api: LiveApi | None = None) -> SyncReport:
+    api = api or live_api
+    report = SyncReport("live")
+    before = _fill_count(db)
+    for o in orders_needing_sync(db, "live"):
+        try:
+            status = reconcile_order(db, o["id"], api)
+        except Exception as e:  # noqa: BLE001 — reported, the rest still syncs
+            report.errors.append(f"order #{o['id']}: {type(e).__name__}: {e}")
+            status = get_order_row(db, o["id"])["status"]
+        row = get_order_row(db, o["id"])
+        report.orders.append(
+            {
+                "id": o["id"],
+                "exchange_order_id": row["exchange_order_id"],
+                "from": o["status"],
+                "status": status,
+                "filled_shares": row["filled_shares"],
+                "requested_shares": row["requested_shares"],
+                "note": row["note"],
+            }
+        )
+    report.fills_booked = _fill_count(db) - before
+    try:
+        _import_or_compare(db, api, report)
+    except Exception as e:  # noqa: BLE001
+        report.errors.append(f"wallet: {type(e).__name__}: {e}")
+    audit(
+        db,
+        "SYNC",
+        None,
+        {
+            "mode": "live",
+            "orders": len(report.orders),
+            "fills_booked": report.fills_booked,
+            "imported": len(report.imported),
+            "mismatches": report.mismatches,
+            "errors": report.errors,
+        },
+    )
+    if not report.errors:
+        db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_live_sync', ?)",
+            (str(now_sec()),),
+        )
+    return report

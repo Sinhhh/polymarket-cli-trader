@@ -25,7 +25,7 @@ class TradingNotConfiguredError(Exception):
     def __init__(self, message: str | None = None) -> None:
         super().__init__(
             message
-            or "Trading is not configured: set POLYMARKET_PRIVATE_KEY (run `pmbot init`), or enable paper mode with PM_BOT_PAPER=true."
+            or "Trading is not configured: set POLYMARKET_PRIVATE_KEY (run `pmbot init`), or drop --live to use the paper ledger."
         )
 
 
@@ -167,6 +167,11 @@ def place_market_order(
 
 def cancel_order(order_id: str) -> list[str]:
     res = secure_client().cancel_order(order_id=order_id)
+    return [str(x) for x in (res.canceled or ())]
+
+
+def cancel_all_orders() -> list[str]:
+    res = secure_client().cancel_all()
     return [str(x) for x in (res.canceled or ())]
 
 

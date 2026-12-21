@@ -48,13 +48,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init":
             return 0
 
-    from ..utils.env import private_key_problem
+    from ..utils.env import live_opt_in_notice, private_key_problem
 
     problem = private_key_problem()
     if problem and args.command not in ("chat", "init", "help"):
         print(
             c.yellow(f"⚠ {problem}"), file=sys.stderr
         )  # stderr keeps --json stdout clean
+    notice = live_opt_in_notice()
+    if notice and args.paper is None and args.command in _MODE_COMMANDS:
+        print(c.yellow(f"ⓘ {notice}"), file=sys.stderr)
 
     if args.command == "chat":
         from .repl import run_repl
@@ -64,6 +67,12 @@ def main(argv: list[str] | None = None) -> int:
     from .dispatch import dispatch
 
     return dispatch(args)
+
+
+# Commands whose result depends on paper vs. live.
+_MODE_COMMANDS = frozenset(
+    {"buy", "sell", "sync", "portfolio", "status", "positions", "review", "analyze"}
+)
 
 
 if __name__ == "__main__":

@@ -119,16 +119,26 @@ server-side `web_search`/`web_fetch`; other providers get the client-side
 Recorded, not yet fixed — each is a separate change, and none may be worked
 around silently:
 
-1. Direct `buy`/`sell` and the agent's `place_order` do not run the six risk
-   gates; only `analyze` does. Adaptive Kelly is a recommended size, not a cap.
-2. The kill switch (`check_mandate`) is checked before the sell branch, so it
-   blocks sells too and cannot be used to wind down exposure.
-3. The circuit breaker reads the latest stored risk snapshot, which can be old.
-4. Live positions not opened through pmbot are missing from the local ledger:
-   the concentration gate and `review` do not see them.
-5. Live partial fills: `orders.py` updates the ledger only when the order
-   reports `matched`. Do not rely on live `review` exit suggestions until this
-   is fixed.
+1. (Fixed for AI orders) `execute_order` runs the AI policy itself for sources
+   `agent` and `analyze` (`trading/ai_policy.py`): valid report, fresh
+   adaptive-Kelly size as a hard cap per position (held shares count),
+   six gates, user approval. Manual
+   `buy`/`sell` still do not run the six gates.
+2. (Fixed) The kill switch (`check_mandate`) refuses buys only; sells and
+   cancels still work, and `cancel --all` cancels every open order. Resting
+   buy orders can still fill after `kill` until they are cancelled.
+3. (Fixed) Risk snapshots carry a `mode` (paper/live); the breaker and the
+   drawdown gate read only their own account's snapshot. A BUY refreshes the
+   snapshot first and fails closed if it cannot, or if it is older than
+   `risk.max_snapshot_age_seconds`.
+4. Live positions not opened through pmbot enter the local ledger only when
+   `pmbot sync` imports them (origin 'wallet', the wallet's average price);
+   until then the concentration gate and `review` do not see them. The total
+   exposure cap (`risk/exposure.py`) always does: it reads the wallet and open
+   orders, and refuses buys when it cannot.
+5. Live fills after submission (resting limit orders, partial fills) are
+   booked by `pmbot sync`, not in the background: run it before relying on
+   the live ledger. Fees are not modelled (fills carry fee NULL).
 6. Sizing uses the CLOB books at analyze time. The book can move before the
    order; `execute_order` re-reads it and the slippage cap bounds the price,
    not the size.
@@ -149,11 +159,21 @@ around silently:
   after the close or the scheduled end are not scored.
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
+- Orders are not fills (`trading/ledger.py`). `execute_order()` writes an
+  `orders` row ('submitting') BEFORE submitting; only fills — each with a
+  unique `fill_id` — move positions and write `trades` rows, in one
+  transaction. Never book a requested size or an estimated price as a fill.
+  A submission that fails without proof of rejection is 'unknown': it blocks
+  orders on that token, counts at worst case in the exposure cap, and is
+  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
+  read back matches the intent (token, side, price, a limit order's size,
+  created within 60s); maker legs are recognised by the wallet address.
 - History code never imports or calls `execute_order()`. Shadow positions are
   audit events only: never ledger rows, never orders, and `review --shadow`
   suggests no sells.
 - Paper fills: the paper branch of `execute_order()` walks the book through
-  `trading/execution.simulate_paper_fill` (partial fills are `partial`). The live
+  `trading/execution.simulate_paper_fill` (partial fills are `partial`; paper
+  orders never rest, the remainder is cancelled). The live
   branch never calls it. Sizing, paper fills and `review`'s liquidation
   estimate share `trading/execution.py`; keep them on that one walk.
 - Sizing: `analyze` sizes only on the CLOB books (`kelly_on_books`, walking
@@ -174,9 +194,11 @@ around silently:
   placeholder key disables live trading), `POLYMARKET_WALLET` (proxy/safe
   funder address; empty = Deposit Wallet), optional `POLYMARKET_API_KEY`,
   `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`.
-- Mode: `PM_BOT_PAPER=true` routes orders to the paper ledger, and so does
-  having no usable private key (`utils/env.default_paper_mode()`; only an
-  explicit `--live` overrides it); `PM_BOT_HOME`
+- Mode: paper is the default (`utils/env.default_paper_mode()`). Live is
+  opt-in: `--live` per command, or `PM_BOT_LIVE=true` with a usable private
+  key; `PM_BOT_PAPER=true` forces paper even then. A key alone never makes
+  orders live. `cancel --all` reaches the exchange whenever a key is set,
+  unless `--paper` is explicit; `PM_BOT_HOME`
   moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
 - LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
   `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`,

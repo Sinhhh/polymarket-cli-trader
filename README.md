@@ -169,15 +169,16 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 | `alerts` | Edges above `alerts.min_edge` raised by scans |
 | `buy <ref> <shares> [price] [yes\|no]` | Buy shares. With a price: limit order (`0.42` or `42` = 42¢). Without: marketable order capped at touch + slippage (default 2¢) |
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
-| `cancel <order_id>` | Cancel a resting order |
+| `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
 | `orders` | Open (resting) orders on the exchange |
+| `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
 | `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
-| `trades` | Local trade ledger |
+| `trades` | Local trade ledger: executed fills only (an unfilled or resting order is an order, not a trade) |
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations |
-| `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss) enforced at order placement, plus an instant halt |
+| `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
 | `config [key] [value]` | List, read or change runtime settings |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
 | `init` | Launch the setup wizard (`setup` inside the REPL) |
@@ -205,7 +206,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 |------|-------------|
 | `--json` | JSON output for scripts and agents |
 | `--refresh` | Force a fresh research run (analyze) |
-| `--paper` / `--live` | Use the paper ledger / force live (default: paper when `PM_BOT_PAPER` is set or there is no usable private key, live otherwise) |
+| `--paper` / `--live` | Use the paper ledger / trade live for this command. Paper is the default: live needs `--live`, or `PM_BOT_LIVE=true` with a usable private key (`PM_BOT_PAPER=true` still wins) |
 | `--yes`, `-y` | Skip confirmation prompts (required for orders in `--json` mode) |
 | `--verbose` | Verbose output (market description, performance in portfolio) |
 | `--dry-run` | Cached research only — no new research runs (scan, watch --scan) |
@@ -216,6 +217,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--min-price <c>` / `--max-price <c>` | Price band in cents (backtest, default 5–95) |
 | `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`, `kelly` or `exits`) |
 | `--mode signals\|forecast\|kelly\|exits` | What `backtest` scores: recorded edges (default), research reports as forecasts, sizing policies on recorded decisions, or exit rules on recorded review observations |
+| `--all` | Cancel every open order on the account (cancel) |
 | `--record` | Record one shadow observation per position (review) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
@@ -299,19 +301,18 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
 5. **Drawdown** — latest snapshot below `risk.max_drawdown`.
 6. **Sanity** — the market is not near-certain (outside `risk.min_market_prob`–`risk.max_market_prob`), and the model's gap to the market is not above `risk.max_edge` (usually a model error, such as a probability for the wrong side).
 
-Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
+Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown, buys only, judged on a risk snapshot of the same account — paper or live — taken right before the order; if the live balance cannot be read the BUY is refused), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`, and `mandate.max_total_exposure` across all open positions and unfilled buy orders — for live, measured on the wallet and the exchange, so positions opened elsewhere count; a live sell may not exceed the wallet's shares less those already offered) apply to **every** order, manual ones included, and the kill switch to every buy. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
 
-The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `analyze_market`. A direct `buy` or the agent's `place_order` can still order more shares, up to the mandate caps.
+The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the agent's `place_order`): `execute_order` re-sizes on fresh books and the current bankroll, re-runs the six checks, requires a still-valid research report and the user's approval, and refuses (never shrinks) a larger order. The cap is per position: shares already held on that side of the market count against it. Manual `buy`/`sell` keep a user-chosen size, bounded by the mandate caps.
 
 ### Known Limitations
 
-- Direct `buy`/`sell` and the agent's `place_order` do not run the six risk gates; only `analyze` does. The mandate, kill switch and circuit breaker do apply to every order.
-- The kill switch blocks sells too, so it cannot be used to wind down exposure; `review` marks its suggested sells as blocked while it is on.
-- The circuit breaker reads the latest stored risk snapshot, which can be old.
-- Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
-- Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
+- Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate applies to every order, the kill switch and the circuit breaker to every buy.
+- The kill switch refuses buys only: sells and cancels still work, so you can wind down. Buy orders already resting on the exchange can still fill — run `pmbot cancel --all` after `pmbot kill`.
+- Live positions not opened through pmbot enter the local ledger only when `pmbot sync` imports them; until then the concentration gate and `review` do not see them (the total exposure cap does, from the wallet).
+- Live fills that happen after an order is placed (a resting limit order, the rest of a partial fill) are booked when you run `pmbot sync`, which also resolves orders whose submission timed out and imports wallet positions opened outside pmbot. Run it before acting on a live `review` suggestion.
 - The book can move between `analyze` and the order. `execute_order` re-reads the book and the slippage cap bounds the price, but not whether the recommended size is still optimal.
-- Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders are unchanged: they go to the exchange, and live partial fills remain the limitation above.
+- Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders go to the exchange; their later fills are booked by `sync`.
 - With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
@@ -456,7 +457,7 @@ Shadow positions still cover only markets someone analyzed. Their sizes follow t
 
 ### Paper Mode
 
-Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) every command defaults to paper, as if `PM_BOT_PAPER=true`, and sizes against a hypothetical `paper.bankroll`; only an explicit `--live` asks for live, and that is refused.
+Paper is the default: orders go to the local paper ledger unless you pass `--live` or set `PM_BOT_LIVE=true` (and `PM_BOT_PAPER=true` forces paper even then). Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) paper sizes against a hypothetical `paper.bankroll`; an explicit `--live` is refused.
 
 ## Scripting & Parallel Use
 
@@ -483,6 +484,14 @@ pmbot market <slug> --json
 pmbot analyze <slug> --json
 pmbot buy <slug> 10 42 yes --paper --yes --json
 pmbot portfolio --paper --json
+```
+
+Halting live trading: `kill` refuses new buys at once; buy orders already resting on the exchange can still fill, so cancel them too. Sells still work.
+
+```bash
+pmbot kill "news pending"
+pmbot cancel --all --live
+pmbot resume
 ```
 
 ### JSON Response Format
@@ -556,7 +565,8 @@ chmod 600 ~/.polymarket-bot/.env
 | `POLYMARKET_PRIVATE_KEY` | Signer private key (0x + 64 hex) — only for live trading. A placeholder or malformed key disables live trading |
 | `POLYMARKET_WALLET` | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `POLYMARKET_API_SECRET` / `POLYMARKET_API_PASSPHRASE` | Reuse existing CLOB API credentials instead of deriving them |
-| `PM_BOT_PAPER` | `true` routes orders to the paper ledger |
+| `PM_BOT_LIVE` | `true` makes live trading the default (needs a usable private key); otherwise live needs `--live` on each command |
+| `PM_BOT_PAPER` | `true` forces the paper ledger, even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | Data directory (default `~/.polymarket-bot`) |
 | `OPENAI_API_KEY` | OpenAI |
 | `GOOGLE_API_KEY` | Google (Gemini) |
@@ -565,7 +575,9 @@ chmod 600 ~/.polymarket-bot/.env
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
 | `TAVILY_API_KEY` | Tavily web search for non-Claude research and the agent |
 
-> **Note:** With a valid private key and `PM_BOT_PAPER` unset, orders are **live**. Without a usable key they default to paper (each still asks for confirmation unless `--yes`).
+> **Note:** Live trading is opt-in. A private key alone does not make orders live: pass `--live`, or set `PM_BOT_LIVE=true`. Every order still asks for confirmation unless `--yes`.
+>
+> **Upgrading:** earlier versions traded live whenever a valid key was set and `PM_BOT_PAPER` was not `true` (`pmbot init` wrote `PM_BOT_PAPER=false` for live). That no longer opts in: commands now default to paper and print a notice on stderr. Add `PM_BOT_LIVE=true` to your `.env` (or re-run `pmbot init`) to keep live as the default. `pmbot cancel --all` still cancels the live orders without `--live`.
 
 ### Research Budget
 
@@ -595,13 +607,17 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `mandate.max_shares_per_order` | `500` | Hard cap on shares per order |
 | `mandate.max_notional_per_order` | `100` | Hard cap on dollars at risk per order |
 | `mandate.max_daily_loss` | `50` | Hard cap on realized loss per day |
-| `mandate.kill_switch` | `false` | Refuse all new orders (`kill` / `resume`) |
+| `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange, resolved/redeemable positions excluded; unreadable → buys refused) |
+| `mandate.kill_switch` | `false` | Refuse new buys; sells and cancels still work (`kill` / `resume`) |
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
 | `research.daily_limit` | `50` | Research runs per UTC day |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
 | `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
+| `risk.max_snapshot_age_seconds` | `300` | A risk snapshot older than this never approves a buy |
+| `risk.wallet_index_lag_seconds` | `300` | Live buys this recent count toward total exposure even before the wallet shows them |
+| `orders.unknown_grace_seconds` | `120` | `sync` marks an order whose submission timed out as rejected once the exchange shows no trace of it after this long |
 | `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
 | `shadow.enabled` | `true` | Open a shadow position for every `analyze` decision that passes the gates (needs `history.enabled`) |
 | `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |

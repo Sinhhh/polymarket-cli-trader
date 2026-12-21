@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from . import now_sec, start_of_utc_day
 
@@ -295,32 +295,53 @@ _SNAP_COLS = (
     "drawdown_max",
     "positions_count",
     "circuit_breaker_on",
+    "mode",
 )
 
+SnapshotMode = Literal["paper", "live"]
 
-def insert_risk_snapshot(db: sqlite3.Connection, s: Row) -> None:
-    db.execute(
+
+def snapshot_mode(paper: bool) -> SnapshotMode:
+    return "paper" if paper else "live"
+
+
+def insert_risk_snapshot(db: sqlite3.Connection, s: Row) -> int:
+    """`s["mode"]` is required: a snapshot always belongs to one account (paper or live)."""
+    if s.get("mode") not in ("paper", "live"):
+        raise ValueError("risk snapshot needs mode 'paper' or 'live'")
+    cur = db.execute(
         f"INSERT INTO risk_snapshots ({', '.join(_SNAP_COLS)}) VALUES ({', '.join('?' for _ in _SNAP_COLS)})",
         tuple(s.get(k) for k in _SNAP_COLS),
     )
+    return int(cur.lastrowid or 0)
 
 
-def get_latest_snapshot(db: sqlite3.Connection) -> Row | None:
+def get_latest_snapshot(db: sqlite3.Connection, mode: SnapshotMode) -> Row | None:
     return _one(
-        db, "SELECT * FROM risk_snapshots ORDER BY timestamp DESC, id DESC LIMIT 1"
+        db,
+        "SELECT * FROM risk_snapshots WHERE mode = ? ORDER BY timestamp DESC, id DESC LIMIT 1",
+        (mode,),
     )
 
 
-def snapshots_since(db: sqlite3.Connection, since: int) -> list[Row]:
+def snapshots_since(
+    db: sqlite3.Connection, since: int, mode: SnapshotMode, after_id: int = 0
+) -> list[Row]:
     return _all(
         db,
-        "SELECT * FROM risk_snapshots WHERE timestamp >= ? ORDER BY timestamp ASC",
-        (since,),
+        "SELECT * FROM risk_snapshots WHERE timestamp >= ? AND mode = ? AND id > ?"
+        " ORDER BY timestamp ASC, id ASC",
+        (since, mode, after_id),
     )
 
 
-def max_portfolio_value(db: sqlite3.Connection) -> float | None:
-    v = db.execute("SELECT MAX(portfolio_value) FROM risk_snapshots").fetchone()[0]
+def max_portfolio_value(
+    db: sqlite3.Connection, mode: SnapshotMode, after_id: int = 0
+) -> float | None:
+    v = db.execute(
+        "SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ?",
+        (mode, after_id),
+    ).fetchone()[0]
     return None if v is None else float(v)
 
 

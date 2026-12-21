@@ -62,11 +62,12 @@ For development:
 | `POLYMARKET_PRIVATE_KEY` | For live trading | Signer private key, `0x` + 64 hex characters |
 | `POLYMARKET_WALLET` | No | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `_SECRET` / `_PASSPHRASE` | No | Reuse existing CLOB API credentials instead of deriving them |
-| `PM_BOT_PAPER` | No | `true` routes all orders to the local paper ledger (no real money) |
+| `PM_BOT_LIVE` | For live by default | `true` makes live trading the default (needs a valid private key); otherwise pass `--live` per command |
+| `PM_BOT_PAPER` | No | `true` forces the local paper ledger (no real money), even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | No | Data directory (default `~/.polymarket-bot`) |
 | `TAVILY_API_KEY` | No | Web search for non-Claude research and the agent |
 
-*With a valid `POLYMARKET_PRIVATE_KEY` and `PM_BOT_PAPER` unset, orders are **live**. With no key, a placeholder or a malformed key, live trading is disabled (with a warning) and every command, including the trade `analyze` offers, defaults to paper.*
+*Live trading is opt-in: every command, including the trade `analyze` offers, defaults to paper unless you pass `--live` or set `PM_BOT_LIVE=true`. With no key, a placeholder or a malformed key, live trading is disabled (with a warning) and `--live` is refused. Upgrading from a version that traded live whenever a key was set: add `PM_BOT_LIVE=true` (or re-run `pmbot init`) to keep live as the default.*
 
 ---
 
@@ -108,15 +109,16 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `alerts` | Edges raised by scans | `/alerts` |
 | `buy <ref> <shares> [price] [yes\|no]` | Buy shares (limit with a price, marketable without) | `/buy <slug> 10 42 yes` |
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold | `/sell <slug> 10 45 yes` |
-| `cancel <order_id>` | Cancel a resting order | `/cancel 0xabc…` |
+| `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order | `/cancel 0xabc…` |
 | `orders` | Resting (open) orders on the exchange | `/orders` |
+| `sync` | Reconcile live orders, fills and wallet positions with the exchange | `/sync` |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker | `/portfolio --paper` |
 | `review` | Hold / exit / reassess for each open position (free; never trades) | `/review --paper` |
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
 | `backtest` | Score the bot's own recorded edges, (`--mode forecast`) its research reports as forecasts, (`--mode kelly`) sizing policies on recorded decisions, or (`--mode exits`) exit rules vs. holding | `/backtest --mode exits` |
-| `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
+| `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch (refuses buys; sells and cancels work) | `/kill news pending` |
 | `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
 | `init` / `setup` | Setup wizard | `/setup` |
 
@@ -233,7 +235,7 @@ For each open position in pmbot's local ledger, `review` compares the model's pr
 | `WATCH` | within `review.ending_soon_hours` (24h) of the expected end |
 | `HOLD` | otherwise; `HOLD ⚠` when the edge is gone at the low end of the range |
 
-`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and live partial fills, are not in the ledger — check `pmbot portfolio` before acting on a live suggestion.
+`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out. The kill switch does not block sells, so the suggestion stays usable while it is on. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and fills after an order was placed, enter the ledger when you run `pmbot sync` — run it before acting on a live suggestion.
 
 `--record` turns a review into a **shadow review**. It records one observation per position: the report, probability and range for the side held, hold edge, action, how many shares the bids absorb, the 2¢ slippage assumption and any data problems. It also writes the book it used to the day's snapshot file. It still never trades, and without `--record` nothing is written. Repeated runs are kept and linked; a run where nothing moved is marked `unchanged_since_prev`. Run it by hand, or from cron (see README, "Historical Data"): it is the raw material for comparing exit rules with holding to resolution later.
 
@@ -366,7 +368,7 @@ The same review as `review`, read-only and free: cached reports only, no researc
 
 ### place_order
 
-Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
+Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switch, circuit breaker). A buy must also be backed by a still-valid research report, pass the six risk gates on fresh order books and stay within the adaptive-Kelly size — a larger order is refused, not reduced. **Always asks you to approve** (`Approve? [y/N]`); if you decline, the agent does not retry.
 
 | Parameter | Description |
 |---|---|
@@ -415,7 +417,7 @@ Polymarket identifies markets by slug rather than by ticker. Anywhere a command 
 
 ## Tips
 
-- **Paper mode**: Set `PM_BOT_PAPER=true` (or pass `--paper`) to trade with a $1000 paper bankroll while learning — fills walk the live order book (a large order pays the VWAP; what the book cannot fill within the limit or slippage is reported `partial`)
+- **Paper mode** (the default; `--live` or `PM_BOT_LIVE=true` for real money): trade with a $1000 paper bankroll while learning — fills walk the live order book (a large order pays the VWAP; what the book cannot fill within the limit or slippage is reported `partial`)
 - **Check the gates, not just the edge**: a huge edge on a near-certain market is almost always a model error; the sanity gate blocks it, and evidence grade D means the estimate is mostly a prior
 - **Watch for anchoring**: when a report quotes Kalshi, Polymarket or bookmaker odds, `analyze` warns of possible market-price anchoring (`*` in `scan`) and sizes at quarter-Kelly — treat that edge as weak. Merely naming a venue does not count
 - **Review open positions**: `pmbot review --paper` is free; it tells you when the bids already pay more than the model thinks the position is worth

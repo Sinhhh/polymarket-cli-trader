@@ -11,7 +11,6 @@ import pytest
 from conftest import make_market
 from pmbot.db import create_db
 from pmbot.db.repo import get_open_positions, recent_trades
-from pmbot.polymarket.public import set_public_client_for_tests
 from pmbot.polymarket.types import BookLevel
 from pmbot.trading import orders
 from pmbot.trading.execution import walk_buy
@@ -22,21 +21,6 @@ from test_history import Prov, analyze, output
 
 ASKS = [("0.44", "10"), ("0.45", "20"), ("0.47", "50"), ("0.50", "200")]
 BIDS = [("0.43", "10"), ("0.42", "20"), ("0.40", "50")]
-
-
-@pytest.fixture
-def stub_book() -> Any:
-    def install(bids: list[tuple[str, str]], asks: list[tuple[str, str]]) -> None:
-        book = NS(
-            asset_id="yes-asset",
-            timestamp=None,
-            bids=[NS(price=p, size=s) for p, s in bids],
-            asks=[NS(price=p, size=s) for p, s in asks],
-        )
-        set_public_client_for_tests(NS(get_order_book=lambda **_: book))
-
-    yield install
-    set_public_client_for_tests(None)
 
 
 def req(**over: Any) -> OrderRequest:
@@ -67,7 +51,10 @@ class TestPaperBuy:
         assert "30 of 100" in o.message
         pos = get_open_positions(db, True)[0]
         assert pos["shares"] == 30 and pos["avg_price"] == pytest.approx(o.price)
-        assert recent_trades(db, 5, True)[0]["status"] == "partial"
+        # A trades row is executed quantity only: the 30 filled shares, not the 100 asked.
+        t = recent_trades(db, 5, True)[0]
+        assert t["status"] == "matched" and t["shares"] == 30
+        assert o.order_status == "cancelled"  # paper never rests: remainder cancelled
 
     def test_limit_at_the_marginal_price_fills_everything_at_the_vwap(
         self, stub_book: Any
@@ -117,7 +104,7 @@ class TestPaperSell:
 
 
 def test_live_orders_never_use_the_paper_simulator(
-    stub_book: Any, monkeypatch: pytest.MonkeyPatch
+    stub_book: Any, monkeypatch: pytest.MonkeyPatch, live_account: Any
 ) -> None:
     stub_book(BIDS, ASKS)
 
@@ -139,11 +126,13 @@ def test_live_orders_never_use_the_paper_simulator(
             raw=None,
         ),
     )
-    o = execute_order(create_db(":memory:"), req(paper=False, shares=10))
+    db = create_db(":memory:")
+    o = execute_order(db, req(paper=False, shares=10))
     assert sent and sent[0]["price_limit"] == 0.46
-    assert (
-        o.price == 0.44 and o.status == "matched"
-    )  # unchanged live behaviour: touch price
+    # "matched" without amounts, and the order cannot be read back: nothing is
+    # booked at an estimated price or size — the order is left for `sync`.
+    assert o.status == "matched" and o.shares == 0 and o.order_status == "unknown"
+    assert get_open_positions(db, False) == [] and recent_trades(db, 5, False) == []
 
 
 @pytest.fixture

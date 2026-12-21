@@ -58,7 +58,7 @@ def _warnings(row: ReviewRow, fetched: FetchedBook | None, paper: bool) -> list[
     if fetched is not None and fetched.book is not None and not fetched.book.bids:
         out.append("no bids in the book")
     if not paper:
-        out.append("live ledger may miss partial fills")
+        out.append("live fills since the last `pmbot sync` are not in the ledger")
     return out
 
 

@@ -59,8 +59,17 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Sell shares you hold.",
         None,
     ),
-    "cancel": ("cancel <order-id>", "Cancel a resting order.", None),
+    "cancel": (
+        "cancel <order-id> | cancel --all",
+        "Cancel a resting order, or every open order (works with the kill switch on).",
+        None,
+    ),
     "orders": ("orders", "Open (resting) orders on the exchange.", None),
+    "sync": (
+        "sync",
+        "Reconcile live orders, fills and wallet positions with the exchange.",
+        None,
+    ),
     "portfolio": (
         "portfolio [--paper] [--verbose]",
         "Balance, positions, P&L, drawdown, circuit breaker, mandate.",
@@ -125,7 +134,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     ),
     "mandate": (
         "mandate | kill [reason] | resume",
-        "Hard order caps and the kill switch, enforced at the order chokepoint.",
+        "Hard order caps and the kill switch, enforced at the order chokepoint. "
+        "The kill switch refuses every BUY; sells and cancels still work.",
         None,
     ),
     "config": (
@@ -144,7 +154,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
     ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
-    ("Trade", ["buy", "sell", "cancel", "orders"]),
+    ("Trade", ["buy", "sell", "cancel", "orders", "sync"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
     ("Other", ["chat", "init"]),
@@ -170,7 +180,7 @@ def build_help(topic: str | None = None) -> str:
     lines += [
         c.bold("Global flags"),
         "  --json        JSON envelope output for scripts and agents",
-        "  --paper       use the paper ledger (or set PM_BOT_PAPER=true); --live forces live",
+        "  --paper       use the paper ledger (the default); --live trades live (or set PM_BOT_LIVE=true)",
         "  --yes, -y     skip confirmation prompts",
         "  --model M     LLM for research and chat (default claude-opus-5-5)",
         "",

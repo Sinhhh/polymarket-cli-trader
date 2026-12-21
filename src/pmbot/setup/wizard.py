@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from ..cli.prompt import ask, confirm
-from ..utils.env import home_env_path
+from ..utils.env import home_env_path, is_valid_private_key
 from ..utils.fmt import c
 from ..utils.paths import ensure_app_home
 
@@ -83,8 +83,14 @@ def run_setup_wizard() -> None:
             env["POLYMARKET_WALLET"] = w
         else:
             env.pop("POLYMARKET_WALLET", None)
-    paper = confirm("Start in paper-trading mode (recommended)?", default_no=False)
-    env["PM_BOT_PAPER"] = "true" if paper else "false"
+    live = is_valid_private_key(env.get("POLYMARKET_PRIVATE_KEY", "")) and confirm(
+        "Make LIVE (real-money) trading the default? Otherwise commands use paper "
+        "and live needs --live each time.",
+    )
+    # Live is opt-in (PM_BOT_LIVE). Drop the pre-opt-in PM_BOT_PAPER switch, so
+    # an old PM_BOT_PAPER=true cannot silently override the choice made here.
+    env.pop("PM_BOT_PAPER", None)
+    env["PM_BOT_LIVE"] = "true" if live else "false"
 
     body = "\n".join(
         [
