@@ -93,7 +93,9 @@ class TestGammaParsing:
     def test_schedule(self) -> None:
         sched = NS(rate="0.02", exponent=1, taker_only=True, rebate_rate="0.25")
         p = fee_params(NS(fees_enabled=True, fee_schedule=sched))
-        assert p == FeeParams(rate=0.02, exponent=1.0, taker_only=True, rebate_rate=0.25)
+        assert p == FeeParams(
+            rate=0.02, exponent=1.0, taker_only=True, rebate_rate=0.25
+        )
 
     def test_missing_data_is_unknown(self) -> None:
         assert fee_params(NS(fees_enabled=True, fee_schedule=None)) is None
@@ -111,7 +113,9 @@ def paper_buy(db: Any, shares: float, market: Any, price: float = 0.5) -> Any:
 
 
 def paper_sell(db: Any, shares: float, market: Any, price: float = 0.5) -> Any:
-    return execute_order(db, req(market=market, action="sell", shares=shares, limit_price=price))
+    return execute_order(
+        db, req(market=market, action="sell", shares=shares, limit_price=price)
+    )
 
 
 class TestPaperAccounting:
@@ -185,7 +189,9 @@ class TestReconcileFees:
     """Fees of fills that `sync` books from the exchange's trades."""
 
     @pytest.fixture
-    def ex(self, monkeypatch: pytest.MonkeyPatch, live_account: Any, stub_book: Any) -> Any:
+    def ex(
+        self, monkeypatch: pytest.MonkeyPatch, live_account: Any, stub_book: Any
+    ) -> Any:
         stub_book([("0.48", "100000")], [("0.50", "100000")])
         fake = FakeExchange()
         monkeypatch.setattr(reconcile_mod, "live_api", fake)
@@ -196,7 +202,10 @@ class TestReconcileFees:
         post(monkeypatch)
         ex.set_order("o1", status="LIVE", matched=0, size=100, price=0.5)
         db = create_db(":memory:")
-        o = execute_order(db, req(market=make_market(fee=fee), paper=False, shares=100, limit_price=0.5))
+        o = execute_order(
+            db,
+            req(market=make_market(fee=fee), paper=False, shares=100, limit_price=0.5),
+        )
         return db, o
 
     def test_a_taker_leg(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,7 +218,9 @@ class TestReconcileFees:
         assert fill["fee_source"] == "estimated" and '"taker"' in fill["fee_detail"]
         assert get_open_positions(db, False)[0]["fees"] == pytest.approx(0.48)
 
-    def test_a_maker_leg_on_a_taker_only_market_is_free(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_a_maker_leg_on_a_taker_only_market_is_free(
+        self, ex: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db, o = self.resting(ex, monkeypatch, FEES)
         ex.set_order("o1", status="MATCHED", matched=100, size=100, price=0.5)
         ex.trades = [maker_trade("o1", 100, 0.5)]
@@ -218,7 +229,9 @@ class TestReconcileFees:
         assert fill["fee"] == 0 and fill["fee_source"] == "estimated"
         assert '"maker"' in fill["fee_detail"]
 
-    def test_no_trades_assumes_taker_at_the_limit(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_no_trades_assumes_taker_at_the_limit(
+        self, ex: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db, o = self.resting(ex, monkeypatch, FEES)
         ex.set_order("o1", status="CANCELED", matched=40, size=100, price=0.5)
         sync_live(db)
@@ -226,7 +239,9 @@ class TestReconcileFees:
         assert fill["fee"] == pytest.approx(0.2)  # 40 × 0.02 × 0.25
         assert '"role_assumed": true' in fill["fee_detail"]
 
-    def test_an_order_without_a_schedule_is_unknown(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_an_order_without_a_schedule_is_unknown(
+        self, ex: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         db, o = self.resting(ex, monkeypatch, None)  # like a pre-v4 order
         assert get_order_row(db, o.order_ref)["fee_schedule"] is None
         ex.set_order("o1", status="MATCHED", matched=100, size=100, price=0.5)

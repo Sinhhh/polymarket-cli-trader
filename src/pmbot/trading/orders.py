@@ -474,9 +474,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 price_source="post_response",
                 # Matched at submission = this order crossed the book: taker.
                 # One average price stands for the levels it took.
-                fee=fill_fee(
-                    market.fee, [(round(sh, 6), round(usd / sh, 6), "taker")]
-                ),
+                fee=fill_fee(market.fee, [(round(sh, 6), round(usd / sh, 6), "taker")]),
             )
             realized_pnl = booked.realized_pnl if booked else None
         # Then read the order back: later fills, or the exact filled size when the
