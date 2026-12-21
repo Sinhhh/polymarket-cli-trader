@@ -44,7 +44,7 @@ Before trusting an estimate (pmbot's or the user's), check for:
 
 ## Not Taken Over from the Source Skill
 
-- **"Polymarket charges 0% fees":** not assumed. pmbot has no fee model, so liquidation figures are gross.
+- **"Polymarket charges 0% fees":** not assumed. pmbot books an estimated fee for each fill from the market's fee schedule, but liquidation figures in `review` and the edge in `analyze` are still gross.
 - **"Buy near-certain favourites" (the favourite–longshot bias):** this conflicts with pmbot's sanity gate (3–97%). Revisit only if `pmbot calibration` shows skill at the extremes.
 - **A Fermi example that raised its own result from 14% to "about 30%" without a reason:** this is exactly the unjustified adjustment the method warns against.
 - **Adding percentage points to a base rate:** replaced by updating in odds.

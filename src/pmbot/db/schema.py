@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -212,10 +212,43 @@ def _migrate_v3(db: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_v4(db: sqlite3.Connection) -> None:
+    """v4: trading fees (docs/architecture/fees.md). Each fill and trade carries
+    its fee and where it came from ('actual' / 'estimated' / 'unknown'); orders
+    keep the market's fee schedule at order time; positions accumulate the fees
+    of their fills. Rows from before v4 are 'unknown', never repriced."""
+    fills = _columns(db, "fills")
+    if "fee_source" not in fills:
+        db.execute(
+            "ALTER TABLE fills ADD COLUMN fee_source TEXT NOT NULL DEFAULT 'unknown'"
+        )
+    if "fee_detail" not in fills:
+        db.execute("ALTER TABLE fills ADD COLUMN fee_detail TEXT")
+    trades = _columns(db, "trades")
+    if "fee" not in trades:
+        db.execute("ALTER TABLE trades ADD COLUMN fee REAL")
+    if "fee_source" not in trades:
+        db.execute(
+            "ALTER TABLE trades ADD COLUMN fee_source TEXT NOT NULL DEFAULT 'unknown'"
+        )
+    if "fee_schedule" not in _columns(db, "orders"):
+        db.execute("ALTER TABLE orders ADD COLUMN fee_schedule TEXT")
+    positions = _columns(db, "positions")
+    if "fees" not in positions:
+        db.execute("ALTER TABLE positions ADD COLUMN fees REAL NOT NULL DEFAULT 0")
+    if "fees_unknown" not in positions:
+        db.execute(
+            "ALTER TABLE positions ADD COLUMN fees_unknown INTEGER NOT NULL DEFAULT 0"
+        )
+        # Every position that exists now was filled before fees were recorded.
+        db.execute("UPDATE positions SET fees_unknown = 1")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
     _migrate_v3(db)
+    _migrate_v4(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

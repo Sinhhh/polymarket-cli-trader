@@ -17,7 +17,8 @@ never took effect on the account and is marked rejected.
 Then it compares wallet positions with the local open live positions: a wallet
 position with no local counterpart (opened outside pmbot) is imported with the
 wallet's average price, so later sells book realized P&L; other differences are
-reported, not silently "fixed". Fees are not modelled: fills carry fee = NULL."""
+reported, not silently "fixed". Fees are priced by trading/fees.py from the order's fee schedule and each
+leg's role (taker or maker); see docs/architecture/fees.md."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from ..db import now_sec
 from ..db.repo import Row, apply_buy_fill, audit, get_open_positions
 from ..polymarket.normalize import num
 from ..utils.bot_config import bool_setting, num_setting
+from .fees import FEE_DECIMALS, FeeQuote, Role, fill_fee, params_from_json
 from .ledger import (
     fills_for,
     get_order_row,
@@ -123,17 +125,40 @@ def _trades_since(api: LiveApi, asset_id: str, since: float) -> list[Any]:
     return out
 
 
-def _legs(trades: list[Any], oid: str) -> list[tuple[float, float]]:
-    """(shares, price) of every execution of order `oid` in the account's trades."""
-    out: list[tuple[float, float]] = []
+@dataclass
+class _Leg:
+    shares: float
+    price: float
+    role: Role  # this order's side of the match
+    fee_rate_bps: float | None  # as the exchange reports it on the trade
+
+
+def _legs(trades: list[Any], oid: str) -> list[_Leg]:
+    """Every execution of order `oid` in the account's trades: as the taker
+    (`taker_order_id`) or as one of the makers (`maker_orders`)."""
+    out: list[_Leg] = []
     for t in trades:
         if str(getattr(t, "status", "")).upper() == "FAILED":
             continue
         if str(t.taker_order_id) == oid:
-            out.append((num(t.size) or 0.0, num(t.price) or 0.0))
+            out.append(
+                _Leg(
+                    num(t.size) or 0.0,
+                    num(t.price) or 0.0,
+                    "taker",
+                    num(getattr(t, "fee_rate_bps", None)),
+                )
+            )
         for mo in getattr(t, "maker_orders", ()) or ():
             if str(mo.order_id) == oid:
-                out.append((num(mo.matched_amount) or 0.0, num(mo.price) or 0.0))
+                out.append(
+                    _Leg(
+                        num(mo.matched_amount) or 0.0,
+                        num(mo.price) or 0.0,
+                        "maker",
+                        num(getattr(mo, "fee_rate_bps", None)),
+                    )
+                )
     return out
 
 
@@ -145,18 +170,51 @@ def _delta_price(
     delta: float,
     limit: float,
     api: LiveApi,
-) -> tuple[float, str]:
+) -> tuple[float, str, FeeQuote]:
+    """Price and fee of the `delta` shares filled since the last booking. When the
+    account's trades account for all `matched` shares, both come from them (minus
+    what is already booked); otherwise the limit price, priced as a taker."""
+    params = params_from_json(o["fee_schedule"])
     try:
         legs = _legs(_trades_since(api, o["asset_id"], int(o["created_at"]) - 60), oid)
     except Exception:  # noqa: BLE001 — fall back to the limit price
         legs = []
-    total = sum(s for s, _ in legs)
+    total = sum(leg.shares for leg in legs)
     if legs and abs(total - matched) < 1e-4:
-        booked = sum(f["shares"] * f["price"] for f in fills_for(db, o["id"]))
-        price = (sum(s * p for s, p in legs) - booked) / delta
+        booked = fills_for(db, o["id"])
+        price = (
+            sum(leg.shares * leg.price for leg in legs)
+            - sum(f["shares"] * f["price"] for f in booked)
+        ) / delta
         if 0 < price < 1:
-            return round(price, 6), "trades"
-    return limit, "order_limit"
+            bps = sorted(
+                {leg.fee_rate_bps for leg in legs if leg.fee_rate_bps is not None}
+            )
+            all_legs = fill_fee(
+                params,
+                [(leg.shares, leg.price, leg.role) for leg in legs],
+                extra={"trade_fee_rate_bps": bps},
+            )
+            return round(price, 6), "trades", _minus_booked(all_legs, booked)
+    fee = fill_fee(params, [(delta, limit, "taker")], role_assumed=True)
+    return limit, "order_limit", fee
+
+
+def _minus_booked(all_legs: FeeQuote, booked: list[Row]) -> FeeQuote:
+    """The fee of the new shares: the fee of every leg less the fees already
+    booked for this order. Unknown if any of those is unknown."""
+    if all_legs.fee is None or any(f["fee"] is None for f in booked):
+        return FeeQuote(
+            None,
+            "unknown",
+            {**all_legs.detail, "reason": "earlier fills have an unknown fee"},
+        )
+    already = sum(f["fee"] for f in booked)
+    return FeeQuote(
+        round(max(0.0, all_legs.fee - already), FEE_DECIMALS),
+        all_legs.source,
+        all_legs.detail,
+    )
 
 
 def _status_from_exchange(o: Row, st: str, matched: float, original: float) -> str:
@@ -185,7 +243,7 @@ def reconcile_order(
     limit = num(eo.price) or o["limit_price"] or o["bound"]
     delta = matched - o["filled_shares"]
     if delta > FILL_TOLERANCE:
-        price, src = _delta_price(db, o, oid, matched, delta, limit, api)
+        price, src, fee = _delta_price(db, o, oid, matched, delta, limit, api)
         record_fill(
             db,
             ref,
@@ -193,6 +251,7 @@ def reconcile_order(
             shares=round(delta, 6),
             price=price,
             price_source=src,
+            fee=fee,
         )
     elif delta < -FILL_TOLERANCE:
         audit(
@@ -384,7 +443,11 @@ def _import_or_compare(
                 "market_prob": None,
             },
         )
-        db.execute("UPDATE positions SET origin = 'wallet' WHERE id = ?", (row["id"],))
+        # Bought outside pmbot: the entry fees are not known here.
+        db.execute(
+            "UPDATE positions SET origin = 'wallet', fees_unknown = 1 WHERE id = ?",
+            (row["id"],),
+        )
         report.imported.append(
             {
                 "market": m.slug,

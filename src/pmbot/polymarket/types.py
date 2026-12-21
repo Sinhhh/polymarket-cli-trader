@@ -10,6 +10,39 @@ from typing import Any, Literal
 Side = Literal["yes", "no"]
 
 
+@dataclass(frozen=True)
+class FeeParams:
+    """A market's trading-fee schedule (Gamma `trading.fee_schedule`). The fee of
+    one match is `shares × rate × (p(1−p))^exponent` in dollars, charged to the
+    taker, and also to the maker unless `taker_only` (see trading/fees.py and
+    docs/architecture/fees.md). A market with fees disabled has rate 0."""
+
+    rate: float
+    exponent: float = 1.0
+    taker_only: bool = True
+    rebate_rate: float = 0.0
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "rate": self.rate,
+            "exponent": self.exponent,
+            "taker_only": self.taker_only,
+            "rebate_rate": self.rebate_rate,
+        }
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> FeeParams:
+        return cls(
+            float(d["rate"]),
+            float(d.get("exponent", 1.0)),
+            bool(d.get("taker_only", True)),
+            float(d.get("rebate_rate", 0.0)),
+        )
+
+
+NO_FEES = FeeParams(rate=0.0)
+
+
 @dataclass
 class PmOutcome:
     label: str
@@ -59,6 +92,9 @@ class PmMarket:
     # When the underlying event starts (sports markets only: `sports.game_start_time`).
     # Not the market's `start_date`, which is when the market was created.
     event_start: str | None = None
+    # Trading-fee schedule; None = unknown (fees enabled without a schedule, or
+    # no fee metadata at all). Never read as "no fees".
+    fee: FeeParams | None = None
 
 
 @dataclass

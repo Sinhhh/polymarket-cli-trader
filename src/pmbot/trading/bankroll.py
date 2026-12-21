@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
-from ..db.repo import get_open_positions, settled_positions
+from ..db.repo import fees_paid_since, get_open_positions, settled_positions
 from ..polymarket.types import PmBalance
 from ..risk.circuit_breaker import take_snapshot
 from ..utils.bot_config import num_setting
@@ -19,7 +19,8 @@ class Bankroll:
 
 
 def paper_balance(db: sqlite3.Connection) -> PmBalance:
-    """Paper account: starting bankroll + realized paper P&L − capital in open paper positions."""
+    """Paper account: starting bankroll + realized paper P&L − fees paid − capital
+    in open paper positions."""
     start = num_setting("paper.bankroll")
     open_ = get_open_positions(db, True)
     realized_closed = db.execute(
@@ -28,7 +29,8 @@ def paper_balance(db: sqlite3.Connection) -> PmBalance:
     realized_settled = sum(p["realized_pnl"] or 0 for p in settled_positions(db, True))
     realized_open = sum(p["realized_pnl"] or 0 for p in open_)
     exposure = sum(p["shares"] * p["avg_price"] for p in open_)
-    cash = start + realized_closed + realized_settled + realized_open - exposure
+    fees = fees_paid_since(db, 0, True).total
+    cash = start + realized_closed + realized_settled + realized_open - fees - exposure
     return PmBalance(
         cash=cash,
         positions_value=exposure,

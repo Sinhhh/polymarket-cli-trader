@@ -59,9 +59,18 @@ def render_order(o: OrderOutcome) -> str:
     lines = [f"{c.green('✓')} {o.message}"]
     if o.order_id:
         lines.append(f"  Order ID: {o.order_id}")
+    if o.fee_source != "none":
+        lines.append(f"  Fee: {fee_text(o.fee, o.fee_source)}")
     if o.realized_pnl is not None:
-        lines.append(f"  Realized P&L: {fmt_signed_usd(o.realized_pnl)}")
+        lines.append(f"  Realized P&L: {fmt_signed_usd(o.realized_pnl)} before fees")
     return "\n".join(lines)
+
+
+def fee_text(fee: float | None, source: str) -> str:
+    """'$0.0350 (estimated)', or 'unknown' — never a silent $0."""
+    if source == "unknown":
+        return "unknown" if fee is None else f"${fee:.4f} known + unknown part"
+    return f"${fee or 0:.4f} ({source})"
 
 
 def handle_cancel(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
@@ -145,7 +154,8 @@ def handle_trades(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                 Column("Shares", "right"),
                 Column("Price", "right"),
                 Column("Status"),
-                Column("P&L", "right"),
+                Column("Fee", "right"),
+                Column("P&L gross", "right"),
             ],
             [
                 [
@@ -156,6 +166,7 @@ def handle_trades(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                     f"{t['shares']:.2f}",
                     fmt_price(t["price"]),
                     t["status"],
+                    "?" if t["fee"] is None else f"${t['fee']:.4f}",
                     pnl(t["realized_pnl"]),
                 ]
                 for t in rows

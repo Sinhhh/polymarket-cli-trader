@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
 from . import now_sec, start_of_utc_day
@@ -106,10 +107,13 @@ _TRADE_COLS = (
     "realized_pnl",
     "model_prob",
     "market_prob",
+    "fee",
+    "fee_source",
 )
 
 
 def log_trade(db: sqlite3.Connection, t: Row) -> int:
+    t = {**t, "fee_source": t.get("fee_source") or "unknown"}
     cur = db.execute(
         f"INSERT INTO trades ({', '.join(_TRADE_COLS)}) VALUES ({', '.join('?' for _ in _TRADE_COLS)})",
         tuple(t.get(k) for k in _TRADE_COLS),
@@ -133,8 +137,51 @@ def recent_trades(
     )
 
 
-def realized_pnl_today(db: sqlite3.Connection, paper: bool = False) -> float:
-    """Realized P&L booked today (UTC), live only unless paper=True. Negative = loss."""
+@dataclass
+class FeesPaid:
+    """Fees of the fills in a period. `total` sums the known fees; `unknown`
+    counts fills whose fee is unknown (not included, never assumed 0)."""
+
+    total: float = 0.0
+    fills: int = 0
+    estimated: int = 0
+    actual: int = 0
+    unknown: int = 0
+
+    def to_dict(self) -> dict[str, float | int]:
+        return {
+            "total": round(self.total, 5),
+            "fills": self.fills,
+            "estimated": self.estimated,
+            "actual": self.actual,
+            "unknown": self.unknown,
+        }
+
+
+def fees_paid_since(db: sqlite3.Connection, since: int, paper: bool) -> FeesPaid:
+    out = FeesPaid()
+    for fee, source in db.execute(
+        "SELECT fee, fee_source FROM fills WHERE mode = ? AND timestamp >= ?",
+        ("paper" if paper else "live", since),
+    ).fetchall():
+        out.fills += 1
+        if fee is None:
+            out.unknown += 1
+            continue
+        out.total += float(fee)
+        if source == "actual":
+            out.actual += 1
+        else:
+            out.estimated += 1
+    return out
+
+
+def realized_pnl_today(
+    db: sqlite3.Connection, paper: bool = False, *, net: bool = True
+) -> float:
+    """Realized P&L booked today (UTC), live only unless paper=True. Negative =
+    loss. Net (default) subtracts the known fees of today's fills: a fee is an
+    expense on the day it is paid, buys included (docs/architecture/fees.md)."""
     since = start_of_utc_day()
     p = 1 if paper else 0
     trades = db.execute(
@@ -149,7 +196,8 @@ def realized_pnl_today(db: sqlite3.Connection, paper: bool = False) -> float:
         " WHERE status = 'settled' AND closed_at >= ? AND paper = ? AND settled_outcome IS NOT NULL",
         (since, p),
     ).fetchone()[0]
-    return float(trades) + float(settled)
+    gross = float(trades) + float(settled)
+    return gross - fees_paid_since(db, since, paper).total if net else gross
 
 
 # ── Positions ────────────────────────────────────────────────────────────────

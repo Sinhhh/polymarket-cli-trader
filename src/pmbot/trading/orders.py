@@ -36,6 +36,7 @@ from . import reconcile
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
+from .fees import fee_total, fill_fee, params_to_json
 from .ledger import (
     create_order,
     fills_for,
@@ -83,6 +84,11 @@ class OrderOutcome:
     requested_shares: float | None = None
     order_ref: int | None = None  # local orders.id
     order_status: str | None = None  # lifecycle status in the local orders table
+    # Fees of this order's fills so far (trading/fees.py). fee is the sum of the
+    # known fees; fee_source is 'unknown' if any fill's fee is unknown,
+    # 'estimated' if all are computed, 'none' when nothing filled.
+    fee: float | None = None
+    fee_source: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -347,6 +353,8 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             "source": req.source,
             "model_prob": model_prob,
             "market_prob": req.market_prob,
+            # The fee schedule in force now: fills booked later use it too.
+            "fee_schedule": params_to_json(market.fee),
         },
     )
     intent_id = get_order_row(db, ref)["intent_id"]
@@ -382,6 +390,11 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 shares=filled_shares,
                 price=fill_price,
                 price_source="paper_book",
+                # A paper fill crosses the book: taker at every level it took.
+                fee=fill_fee(
+                    market.fee,
+                    [(sh, px, "taker") for sh, px in _trim(est.matches, filled_shares)],
+                ),
             )
             realized_pnl = booked.realized_pnl if booked else None
         update_order(
@@ -459,6 +472,9 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 shares=round(sh, 6),
                 price=round(usd / sh, 6),
                 price_source="post_response",
+                # Matched at submission = this order crossed the book: taker.
+                # One average price stands for the levels it took.
+                fee=fill_fee(market.fee, [(round(sh, 6), round(usd / sh, 6), "taker")]),
             )
             realized_pnl = booked.realized_pnl if booked else None
         # Then read the order back: later fills, or the exact filled size when the
@@ -490,6 +506,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         else (req.limit_price if req.limit_price is not None else bound)
     )
     notional = round_to(filled_shares * fill_price, 2)
+    fee, fee_source = fee_total(fills)
     audit(
         db,
         "PAPER_ORDER" if req.paper else "ORDER_PLACED",
@@ -505,6 +522,8 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             "order_status": row["status"],
             "orderId": order_id,
             "order_ref": ref,
+            "fee": fee,
+            "fee_source": fee_source,
         },
     )
     shown = (
@@ -527,7 +546,25 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         requested_shares=req.shares,
         order_ref=ref,
         order_status=row["status"],
+        fee=fee,
+        fee_source=fee_source,
     )
+
+
+def _trim(
+    matches: tuple[tuple[float, float], ...], shares: float
+) -> list[tuple[float, float]]:
+    """The first `shares` of a book walk's matches (paper fills are rounded down
+    to whole cents of a share, so the walk can hold a sliver more)."""
+    out: list[tuple[float, float]] = []
+    left = shares
+    for sh, px in matches:
+        if left <= 1e-9:
+            break
+        take = min(sh, left)
+        out.append((take, px))
+        left -= take
+    return out
 
 
 def _definitely_not_placed(e: Exception) -> bool:

@@ -65,7 +65,7 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 ### Monitoring and Portfolio (read-only)
 - `pmbot portfolio --paper --json` (or without `--paper` for the live wallet)
 - `pmbot orders --json`, `pmbot trades --paper --json`
-- `pmbot mandate --json` — caps, kill switch, today's realized loss
+- `pmbot mandate --json` — caps, kill switch, today's realized P&L net of fees, and today's fees (`fees_today`: total, how many fills are estimated / unknown)
 - `pmbot review --paper --json` (or `--live`) — hold / exit / reassess for each open position in the local ledger; free (cached reports only) unless `--refresh`
 
 `watch` runs until interrupted; only start it with a timeout or in the background, and stop it yourself.
@@ -185,6 +185,7 @@ Reading `review` rows:
 - `liquidatable_shares` / `unliquidated_shares`: what the bids can absorb now. Never quote a VWAP as the price for the whole position.
 - `suggested_command` is a suggestion, not an order. Treat it like any sell: run the safety checklist and, for live, wait for explicit confirmation of that exact command. If `suggestion_blocked` is set (kill switch), say the sell will be rejected.
 - RESEARCH / REFRESH: `pmbot review --refresh` (or `analyze`) costs research runs — ask before running it.
+- Fees: a fill's fee is `estimated` from the market's fee schedule or `unknown` (shown as `?`, never zero). Trade P&L is gross; daily, settle and calibration P&L are net. When a total includes unknown fees, say that the net figure is optimistic.
 - Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) fills since the last `pmbot sync` may be missing — suggest `pmbot sync --live` first.
 
 ## Output Specifications

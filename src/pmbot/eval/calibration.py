@@ -26,9 +26,11 @@ class CalibrationResult:
     brier_model: float | None
     brier_market: float | None
     skill: float | None
-    realized_pnl: float
+    realized_pnl: float  # net of the positions' known fees
     by_category: list[CategoryCalibration] = field(default_factory=list)
     reliability: list[ReliabilityBucket] = field(default_factory=list)
+    fees: float = 0.0
+    fees_unknown: int = 0  # positions with fills of unknown fee
 
 
 def _forecast(p: Row, prob: float) -> Forecast:
@@ -73,7 +75,9 @@ def compute_calibration(
         brier_model=bm,
         brier_market=bk,
         skill=skill_score(bm, bk),
-        realized_pnl=sum(p["realized_pnl"] or 0 for p in rows),
+        realized_pnl=sum((p["realized_pnl"] or 0) - (p["fees"] or 0) for p in rows),
+        fees=sum(p["fees"] or 0 for p in rows),
+        fees_unknown=sum(1 for p in rows if p["fees_unknown"]),
         by_category=sorted(by_category, key=lambda c: -c.n),
         reliability=reliability([_forecast(p, p["model_prob_at_entry"]) for p in rows]),
     )

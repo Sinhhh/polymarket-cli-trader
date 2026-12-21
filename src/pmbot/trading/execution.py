@@ -5,7 +5,8 @@ holds walks up the book, so the price paid is a volume-weighted average (VWAP)
 over the levels used, and the last level touched sets the marginal price, which
 is the limit an order must carry to fill all of it.
 
-Every figure here is gross of fees and assumes the book does not move.
+Every figure here is gross of fees (trading/fees.py prices the matches) and
+assumes the book does not move.
 """
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ class ExecutionEstimate:
     gross_cost: float
     marginal_price: float | None  # price of the last level used
     levels_used: int
+    # (shares, price) taken at each level, in order: one match each, which is
+    # how fees are charged (trading/fees.py).
+    matches: tuple[tuple[float, float], ...] = ()
 
 
 def _valid(asks: list[BookLevel]) -> list[BookLevel]:
@@ -48,6 +52,7 @@ def walk_buy(
     never spending more than `max_cost`."""
     left, cost, filled, used = max(shares, 0.0), 0.0, 0.0, 0
     marginal: float | None = None
+    matches: list[tuple[float, float]] = []
     levels = _valid(asks)
     for lv in levels:
         if left <= _EPS:
@@ -64,6 +69,7 @@ def walk_buy(
         left -= take
         used += 1
         marginal = lv.price
+        matches.append((take, lv.price))
     return ExecutionEstimate(
         requested_shares=shares,
         fillable_shares=round(filled, 6),
@@ -73,6 +79,7 @@ def walk_buy(
         gross_cost=round(cost, 6),
         marginal_price=marginal,
         levels_used=used,
+        matches=tuple(matches),
     )
 
 
@@ -104,6 +111,7 @@ def walk_sell(
     )
     left, proceeds, sold, used = max(shares, 0.0), 0.0, 0.0, 0
     marginal: float | None = None
+    matches: list[tuple[float, float]] = []
     for lv in levels:
         if left <= _EPS:
             break
@@ -115,6 +123,7 @@ def walk_sell(
         left -= take
         used += 1
         marginal = lv.price
+        matches.append((take, lv.price))
     return ExecutionEstimate(
         requested_shares=shares,
         fillable_shares=round(sold, 6),
@@ -124,6 +133,7 @@ def walk_sell(
         gross_cost=round(proceeds, 6),
         marginal_price=marginal,
         levels_used=used,
+        matches=tuple(matches),
     )
 
 
