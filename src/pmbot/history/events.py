@@ -109,7 +109,14 @@ def _kelly_view(d: AnalyzeData) -> dict[str, Any] | None:
         "levels_used": k.levels_used,
         "depth_limited": k.depth_limited,
         "mandate_capped": k.mandate_capped,
+        # Net Kelly (v0.5): executable_edge is net of the estimated taker fee;
+        # earlier decisions recorded it gross (no edge_basis).
+        "edge_basis": "net",
         "executable_edge": k.executable_edge,
+        "gross_edge": k.gross_edge,
+        "fee": k.fee,
+        "fee_per_share": k.fee_per_share,
+        "fee_source": k.fee_source,
         "raw_fraction": k.fraction,
         "multiplier": k.multiplier,
         "multiplier_reasons": list(k.multiplier_reasons),
@@ -158,6 +165,7 @@ def decision_payload(
             "category": m.category,
             "event_id": m.event_id,
             "neg_risk": m.neg_risk,
+            "fee_schedule": m.fee.to_json() if m.fee is not None else None,
             "end_date": m.end_date,
             "event_start": m.event_start,
         },

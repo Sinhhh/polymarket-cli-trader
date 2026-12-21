@@ -38,7 +38,7 @@ share count**, and symmetric around p = 0.50.
 | Question | Answer | Basis |
 |---|---|---|
 | Where does `rate` come from per market? | Gamma `trading.fee_schedule.rate` (public), and CLOB `fd.r` (internal). Both are labelled the platform fee rate | SDK source |
-| How does Gamma `fee_schedule` relate to CLOB `fee_info`? | Same parameters (`rate`, `exponent`) from two APIs. pmbot uses Gamma, the public one | SDK source; equality across the two APIs is **unverified** |
+| How does Gamma `fee_schedule` relate to CLOB `fee_info`? | Same parameters (`rate`, `exponent`) from two APIs. pmbot uses Gamma, the public one | SDK source. Equality is not assumed: before an AI BUY, pmbot reads the CLOB's `fd` and refuses on any difference (section 6) |
 | What is `fee_rate_bps` on a trade? | A per-trade rate field, required on `ClobTrade`. Its relation to `fee_schedule.rate` (for example whether 0.02 shows as 200 bps) is not documented in the SDK | **Unverified**. pmbot stores it with each live fill for later checking but does not compute fees from it |
 | Are makers charged? | `FeeSchedule.taker_only` says per market. Maker rebates exist (`rebate_rate`; account-level `maker_rebate`) | SDK source; the rebate rule per fill is **unverified** |
 | Rounding | The SDK does not round the fee. Two references (Paper Trader, Oracle3) quote the exchange docs: 5 decimals per match, smallest fee 0.00001 | **Unverified** against the exchange |
@@ -103,3 +103,26 @@ share count**, and symmetric around p = 0.50.
 - Check whether a maker fill on a `taker_only = false` market is charged, and
   whether a rebate is paid.
 - If the exchange starts reporting per-fill fee amounts, book them as `actual`.
+
+## 6. Net Kelly: how sizing uses the fee
+
+AI-originated buys are sized net of the taker fee (`risk/kelly.py`). Two
+checks make that rest on the exchange's semantics rather than on this
+document:
+
+- **Formula vs the SDK.** `tests/test_net_kelly.py` drives the SDK's own
+  `adjust_buy_amount_for_fees` (the market-buy path) over a grid of rates,
+  exponents and prices and checks that `fees.fee_per_share` equals the
+  effective rate per share the SDK applies, and that `fees.match_fee` of the
+  shares bought matches the SDK's platform fee. A new SDK version that
+  changes the formula fails this test.
+- **Gamma vs CLOB at order time.** `polymarket/clob_fees.py` reads the CLOB
+  market's `fd` through the SDK internal `fetch_platform_fee_info_sync` (the
+  only use of it; the SDK is pinned `>=0.24,<0.25`). `ai_policy.check_ai_order`
+  refuses an AI BUY when it differs from the Gamma schedule pmbot sized with
+  or cannot be read. Two zero rates agree whatever their exponents.
+
+There is no fallback: an unknown schedule sizes nothing, and a fixed haircut
+on the gross size is never used. The Kelly backtest replays recorded
+decisions, which carry no fee schedule, so it sizes gross (`fee=NO_FEES`).
+Manual orders and AI sells are not affected.

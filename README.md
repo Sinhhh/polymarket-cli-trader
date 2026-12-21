@@ -149,7 +149,7 @@ Position review (paper) — 1 open
 │ cs2-b8-hotu-2026-12-19 │ YES  │     10 │ $0.49 │    $0.47 │ $0.47 │   -$0.20 │   50% (40–60) │ WATCH ⚠ │ expected end in 5h; +3.0pp for hold… │
 └────────────────────────┴──────┴────────┴───────┴──────────┴───────┴──────────┴───────────────┴─────────┴──────────────────────────────────────┘
 Positions from pmbot's local ledger only, not every position in the wallet.
-Prices are an order-book snapshot, gross of fees; a fill is not guaranteed. Fees of fills already made are in the ledger: see [Fees](#fees).
+Prices are an order-book snapshot, gross of fees (the Kelly size and edge are net: see [Net Kelly](#net-kelly)); a fill is not guaranteed. Fees of fills already made are in the ledger: see [Fees](#fees).
 ```
 
 ## Commands
@@ -289,10 +289,10 @@ Research runs with web search, so once a match has started or a result has been 
 
 Every AI-originated trade (`analyze`, the chat agent) must pass all six checks in `src/pmbot/risk/gate.py`:
 
-1. **Kelly** — sized on the **CLOB order books** of both outcome tokens, fetched just before the decision. The side is the one with the larger edge at its best ask. YES buys walk the YES asks and NO buys walk the NO asks.
+1. **Kelly** — sized on the **CLOB order books** of both outcome tokens, fetched just before the decision, **net of the estimated taker fee** (see [Net Kelly](#net-kelly)). The side is the one with the larger net edge at its best ask. YES buys walk the YES asks and NO buys walk the NO asks.
    - **Full-Kelly count:** the share count that maximizes expected log wealth over the real book, solved level by level with no iteration. On a single-level book this is `f* = (q − c)/(1 − c)`.
    - **Fractional Kelly:** `risk.kelly_multiplier` (0.5) × that count, capped at `risk.max_position_pct` (10%) of the bankroll and haircut on thin books. Every share is bought at a level whose own edge clears `risk.min_edge_threshold`.
-   - **One execution price:** the edge, the size and `kelly.conservative_edge` all use the VWAP of the shares sized. `kelly.limit_price` is the marginal price, i.e. the limit the trade offer uses.
+   - **One execution cost:** the edge, the size and `kelly.conservative_edge` all use the VWAP of the shares sized plus their estimated fee per share. `kelly.limit_price` is the marginal price, i.e. the limit the trade offer uses.
    - **No silent fallback:** if either book is missing, failed or older than `risk.max_book_age_seconds` (30s), no size is given. Gamma-quote figures are shown as informational only.
    - **Warnings:** a Gamma/CLOB gap above `risk.max_quote_gap` (2¢) is warned, and so is a book too thin for the target.
    - **Uncertain estimates:** the multiplier drops to `risk.kelly_multiplier_uncertain` (0.25) when the report has low confidence, evidence grade C/D, possible market-price anchoring, a plausible range wider than `research.max_range_width` or no range at all, or method estimates that disagree or are missing. `kelly.multiplier_reasons` says which.
@@ -369,8 +369,18 @@ Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; 
 
 `analyze` and `scan` also show the **edge net of fees**:
 - `scan`'s "Net" column (`net_edge` in `--json`) is the edge less the estimated taker fee per share at the market price, on the side the edge points to. A fee larger than the edge leaves 0, never an edge on the other side.
-- `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not, and when the market's fee schedule is unknown (`?`: net edge unknown, never taken as gross).
-- The net edge is reported and recorded in the decision history only. The signal, the scan filter and sort, alerts, Kelly sizing and the risk gates still use the gross edge; `review` and the backtests are gross.
+- `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not (no size), and when the market's fee schedule is unknown (`?`: no size, never taken as gross).
+- The scan signal, filter and sort, and alerts still use the gross edge; `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
+
+#### Net Kelly
+
+`analyze` and every AI-originated buy are sized on the edge **net of the estimated taker fee**, priced at every level of the book, not on the gross edge reduced by a fixed factor. A share bought at ask `p` costs `c(p) = p + rate × (p(1−p))^exponent` and pays $1, so:
+
+- the side is the one with the larger net edge at its best ask, and a level is bought only while `win − c(p)` clears `risk.min_edge_threshold`;
+- the log-optimal share count is solved over the net costs; on one level it is `f* = (q − c)/(1 − c)`;
+- `kelly.dollars` and the `risk.max_position_pct` cap include the fee; `kelly.executable_edge` is `win − (notional + fee)/shares`, with `kelly.gross_edge`, `kelly.fee` and `kelly.fee_per_share` next to it, and the `DECISION` event records `edge_basis: "net"` and the market's fee schedule.
+
+A market whose fee schedule is unknown gets **no size**: pmbot never falls back to the gross edge. Before an AI buy, `execute_order` also reads the exchange's own fee parameters for the market through the SDK (`/clob-markets/{condition_id}`) and refuses the order when they differ from the Gamma schedule pmbot sized with, or cannot be read. The worst-case price check (the slippage bound) is net of the fee at that price too. The fee formula itself is checked against the SDK's in the test suite. Manual `buy`/`sell` and AI sells are unchanged.
 
 ### Backtesting
 
@@ -445,7 +455,7 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
   - `flat-2%`: a non-Kelly baseline, 2% of the starting bankroll per bet.
 - **Replayed decisions:** made before the event and before the close, with point-in-time data. Their liquidity and sanity gates passed, evidence was not grade D, and the snapshot holds asks. Everything else is counted by reason.
 - **Reported per policy:** bets, resolved and won, staked, P&L, ROI, final equity (open positions at cost), ln(growth) and max drawdown.
-- **Not modelled:** fees, the mandate's caps and loss limit, the circuit breaker, exits, other takers, and depth past `history.book_levels`. Bets that used every recorded level while the live book had more are flagged.
+- **Not modelled:** fees (recorded decisions carry no fee schedule, so the replay sizes gross, unlike live net Kelly), the mandate's caps and loss limit, the circuit breaker, exits, other takers, and depth past `history.book_levels`. Bets that used every recorded level while the live book had more are flagged.
 - **Sample size:** with fewer than 30 resolved bets per policy it says the differences are noise. Expect weeks of `analyze` and `settle` before it means anything.
 
 **Exit backtest.** `--mode exits` replays the observations `review --record` and `review --shadow --record` kept while each position was open, and compares exit rules with holding to resolution.

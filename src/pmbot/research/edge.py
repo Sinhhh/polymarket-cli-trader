@@ -1,10 +1,10 @@
 """Edge: the model's probability against the market's, gross and net of fees.
 
-The gross edge (model − market) drives the signal, the confidence label, the
-scan filter and every gate. The net edge is what is left after the estimated
-taker fee (`trading/fees.py`); it is reported next to the gross edge and
-recorded, but it changes no decision yet (net Kelly is a separate change).
-An unknown fee schedule gives an unknown net edge (None), never the gross one.
+The scan edge (model − market at the Gamma quote) drives the signal, the
+confidence label, the scan filter and alerts; its net value is reported next
+to it. Sizing and the gates use net Kelly (`risk/kelly.py`): the executable
+edge after the estimated taker fee, level by level. An unknown fee schedule
+gives an unknown net edge (None), never the gross one, and no size.
 """
 
 from __future__ import annotations
@@ -17,9 +17,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from ..db import now_sec
 from ..db.repo import insert_edge
 from ..polymarket.normalize import market_probability, round_to
-from ..polymarket.types import BookLevel, PmMarket, Side
-from ..trading.execution import walk_buy
-from ..trading.fees import fee_per_share, fill_fee
+from ..polymarket.types import PmMarket, Side
+from ..trading.fees import fee_per_share
 from .types import Confidence
 
 if TYPE_CHECKING:
@@ -98,7 +97,7 @@ class NetEdge:
 
     basis: `sized_fill` — the fee of the recommended shares, level by level, as
     a paper fill would book it; `best_ask` / `gamma_ask` — no size, so the fee
-    per share at the price the gross edge was measured at."""
+    per share at the best price. This is the edge net Kelly sized on."""
 
     side: Side
     basis: Literal["sized_fill", "best_ask", "gamma_ask"]
@@ -114,44 +113,31 @@ class NetEdge:
         return asdict(self)
 
 
-def net_edge_at_fill(
-    market: PmMarket, kelly: KellyResult | None, asks: list[BookLevel] | None
-) -> NetEdge | None:
-    """Net edge of what `analyze` recommends: on the CLOB, the fee of the sized
-    fill walked over the same levels; otherwise at the price sizing used."""
+def net_edge_at_fill(kelly: KellyResult | None) -> NetEdge | None:
+    """The executable edge of what `analyze` recommends, gross and net of fees,
+    as net Kelly sized it (`risk/kelly.py` prices the fee level by level)."""
     if kelly is None or kelly.entry_price is None:
         return None
-    sized = kelly.pricing_source == "clob" and kelly.shares > 0 and bool(asks)
+    sized = kelly.shares > 0
+    unknown = kelly.fee_source == "unknown"
     basis: Literal["sized_fill", "best_ask", "gamma_ask"] = (
         "sized_fill"
-        if sized
+        if sized and kelly.pricing_source == "clob"
         else "best_ask" if kelly.pricing_source == "clob" else "gamma_ask"
     )
-    out = NetEdge(
+    return NetEdge(
         side=kelly.side,
         basis=basis,
         price=kelly.entry_price,
         shares=kelly.shares if sized else 0.0,
-        gross_edge=kelly.executable_edge,
-        fee=None,
-        fee_per_share=None,
-        net_edge=None,
-        fee_source="unknown",
+        gross_edge=(
+            kelly.gross_edge if kelly.gross_edge is not None else kelly.executable_edge
+        ),
+        fee=kelly.fee if sized else None,
+        fee_per_share=None if unknown else kelly.fee_per_share,
+        net_edge=None if unknown else round(kelly.executable_edge, 4),
+        fee_source="unknown" if unknown else "estimated",
     )
-    if market.fee is None:
-        return out
-    if sized:
-        est = walk_buy(asks or [], kelly.shares, max_price=kelly.limit_price)
-        quote = fill_fee(market.fee, [(s, p, "taker") for s, p in est.matches])
-        assert quote.fee is not None
-        fps = quote.fee / kelly.shares
-        out.fee = quote.fee
-    else:
-        fps = fee_per_share(market.fee, kelly.entry_price)
-    out.fee_per_share = round(fps, 6)
-    out.net_edge = round(kelly.executable_edge - fps, 4)
-    out.fee_source = "estimated"
-    return out
 
 
 def record_edge(
