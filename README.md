@@ -171,6 +171,7 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed. Fees
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
 | `orders` | Open (resting) orders on the exchange |
+| `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
 | `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
@@ -191,6 +192,7 @@ Learning-loop examples:
 ```bash
 pmbot settle                             # settle resolved positions, label edge history
 pmbot calibration --paper                # Brier/skill per category from settled paper positions
+pmbot execution --live --days 7          # slippage and fill rate of the last week's live orders
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
@@ -316,6 +318,36 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 - Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders go to the exchange; their later fills are booked by `sync`.
 - With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
+
+### Execution Quality
+
+Every order records a **pre-trade estimate** (`orders.pretrade`, schema v5) from the same book its caps were checked on, just before it is submitted:
+- the best bid, best ask, mid and touch;
+- the bound (the limit, or the touch ± slippage);
+- the immediate fill the book allows within the bound (shares, VWAP, levels);
+- its estimated fee.
+
+Paper orders fill exactly that walk. A live order records it as an estimate only; what is booked is what the exchange reports.
+
+`pmbot execution` measures each order's fills against that estimate. Every figure is a cost per share, share-weighted, where **+ is worse for pmbot** (paid more on a buy, received less on a sell):
+
+| Metric | Against | Shows |
+|---|---|---|
+| vs mid | the mid when the order was placed | the full cost of crossing the spread and walking the book |
+| vs touch | the best ask (buy) or best bid (sell) | depth beyond the first level, and book movement |
+| vs est. | the VWAP the book promised for the immediate fill | how far the real fill strayed from the estimate (≈0 for paper, by construction) |
+| vs bound | the limit, or touch ± slippage | room left to the bound (never above 0) |
+
+The report also gives:
+- the fill rate (filled ÷ requested shares over filled, cancelled and expired orders);
+- the dollar cost against the mid;
+- fees.
+
+Paper and live, and each order source (`cli`, `analyze`, `agent`), are reported apart. Some fills are left out of the price metrics:
+- Fills booked at the order's limit because `sync` found no trade record have no real price. They are left out of every price metric (but count toward the fill rate), and the report says how many shares that is.
+- Orders placed before schema v5 have no estimate. Only `vs bound` and the fill rate apply to them.
+
+These are metrics only: no decision reads them.
 
 ### Fees
 

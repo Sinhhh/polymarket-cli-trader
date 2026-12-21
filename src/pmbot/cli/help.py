@@ -104,6 +104,16 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Sync resolutions: settle local/paper positions and label edge history with outcomes.",
         None,
     ),
+    "execution": (
+        "execution [--paper|--live] [--days N] [--limit N]",
+        "Execution quality: how orders filled against the book they were placed on (slippage vs mid, touch, the pre-trade estimate and the bound; fill rate; fees). Metrics only.",
+        "Each order since schema v5 stores a pre-trade estimate from the book its caps were checked on.\n"
+        "Costs are per share and share-weighted, + = worse for pmbot. Paper and live, and each order\n"
+        "source (cli, analyze, agent), are reported apart; without --paper/--live both modes are shown.\n"
+        "Paper fills are the estimate by construction (vs est. ≈ 0). Fills booked at the order's limit\n"
+        "with no trade record are left out of the price metrics. Default window 30 days; --limit sets\n"
+        "how many recent orders are listed (default 10).",
+    ),
     "calibration": (
         "calibration [--paper]",
         "Brier score and skill vs. the market from settled positions, by category, with reliability buckets.",
@@ -154,7 +164,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
     ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
-    ("Trade", ["buy", "sell", "cancel", "orders", "sync"]),
+    ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
     ("Other", ["chat", "init"]),

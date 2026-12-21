@@ -15,6 +15,7 @@ from ..commands.discovery import (
     handle_market,
     handle_search,
 )
+from ..commands.execution import handle_execution
 from ..commands.misc import (
     handle_alerts,
     handle_backtest,
@@ -118,6 +119,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_trades(a, db)
     if cmd == "settle":
         return handle_settle(db)
+    if cmd == "execution":
+        return handle_execution(a, db)
     if cmd == "calibration":
         return handle_calibration(a, db)
     if cmd == "backtest":

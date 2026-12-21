@@ -26,6 +26,7 @@ COMMANDS = (
     "cancel",
     "orders",
     "sync",
+    "execution",
     "portfolio",
     "review",
     "trades",

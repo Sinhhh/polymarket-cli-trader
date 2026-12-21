@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 from typing import Any
@@ -14,6 +15,7 @@ from pmbot.db.repo import get_open_positions, recent_trades
 from pmbot.polymarket.types import BookLevel
 from pmbot.trading import orders
 from pmbot.trading.execution import walk_buy
+from pmbot.trading.ledger import fills_for, get_order_row
 from pmbot.trading.liquidation import estimate_liquidation
 from pmbot.trading.orders import OrderRequest, execute_order
 from test_clob_kelly import ob
@@ -103,16 +105,13 @@ class TestPaperSell:
         assert get_open_positions(db, True)[0]["shares"] == 30
 
 
-def test_live_orders_never_use_the_paper_simulator(
+def test_live_orders_never_book_the_paper_simulation(
     stub_book: Any, monkeypatch: pytest.MonkeyPatch, live_account: Any
 ) -> None:
+    """A live order records the simulated walk as its pre-trade estimate, but
+    books only what the exchange reports: never the simulated fill."""
     stub_book(BIDS, ASKS)
-
-    def boom(*a: Any, **k: Any) -> Any:
-        raise AssertionError("simulate_paper_fill called for a live order")
-
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(orders, "simulate_paper_fill", boom)
     monkeypatch.setattr(
         orders,
         "place_market_order",
@@ -133,6 +132,9 @@ def test_live_orders_never_use_the_paper_simulator(
     # booked at an estimated price or size — the order is left for `sync`.
     assert o.status == "matched" and o.shares == 0 and o.order_status == "unknown"
     assert get_open_positions(db, False) == [] and recent_trades(db, 5, False) == []
+    assert fills_for(db, o.order_ref) == []
+    est = json.loads(get_order_row(db, o.order_ref)["pretrade"])
+    assert est["est_shares"] == 10 and est["est_vwap"] == 0.44  # recorded only
 
 
 @pytest.fixture
