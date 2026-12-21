@@ -108,7 +108,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `alerts` | Edges raised by scans | `/alerts` |
 | `buy <ref> <shares> [price] [yes\|no]` | Buy shares (limit with a price, marketable without) | `/buy <slug> 10 42 yes` |
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold | `/sell <slug> 10 45 yes` |
-| `cancel <order_id>` | Cancel a resting order | `/cancel 0xabc…` |
+| `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order | `/cancel 0xabc…` |
 | `orders` | Resting (open) orders on the exchange | `/orders` |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange | `/sync` |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker | `/portfolio --paper` |
@@ -117,7 +117,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `settle` | Settle resolved positions, label edge history | `/settle` |
 | `calibration` | Brier scores and skill vs. the market | `/calibration --paper` |
 | `backtest` | Score the bot's own recorded edges, (`--mode forecast`) its research reports as forecasts, (`--mode kelly`) sizing policies on recorded decisions, or (`--mode exits`) exit rules vs. holding | `/backtest --mode exits` |
-| `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch | `/kill news pending` |
+| `mandate` / `kill [reason]` / `resume` | Hard order caps and the kill switch (refuses buys; sells and cancels work) | `/kill news pending` |
 | `config [key] [value]` | List, read or change settings | `/config risk.kelly_multiplier 0.3` |
 | `init` / `setup` | Setup wizard | `/setup` |
 
@@ -234,7 +234,7 @@ For each open position in pmbot's local ledger, `review` compares the model's pr
 | `WATCH` | within `review.ending_soon_hours` (24h) of the expected end |
 | `HOLD` | otherwise; `HOLD ⚠` when the edge is gone at the low end of the range |
 
-`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and fills after an order was placed, enter the ledger when you run `pmbot sync` — run it before acting on a live suggestion.
+`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). The kill switch does not block sells, so the suggestion stays usable while it is on. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and fills after an order was placed, enter the ledger when you run `pmbot sync` — run it before acting on a live suggestion.
 
 `--record` turns a review into a **shadow review**. It records one observation per position: the report, probability and range for the side held, hold edge, action, how many shares the bids absorb, the 2¢ slippage assumption and any data problems. It also writes the book it used to the day's snapshot file. It still never trades, and without `--record` nothing is written. Repeated runs are kept and linked; a run where nothing moved is marked `unchanged_since_prev`. Run it by hand, or from cron (see README, "Historical Data"): it is the raw material for comparing exit rules with holding to resolution later.
 

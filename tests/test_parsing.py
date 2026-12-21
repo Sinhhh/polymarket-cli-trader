@@ -30,6 +30,11 @@ class TestParseArgs:
         assert a.min_edge == pytest.approx(0.07)
         assert a.limit == 5
 
+    def test_cancel_all_flag(self) -> None:
+        a = parse_args(["cancel", "--all"])
+        assert a.command == "cancel" and a.all and not a.positionals
+        assert not parse_args(["cancel", "abc"]).all
+
     def test_sync_command(self) -> None:
         a = parse_args(["sync", "--json"])
         assert a.command == "sync" and a.json

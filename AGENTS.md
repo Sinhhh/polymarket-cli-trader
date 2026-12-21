@@ -124,8 +124,9 @@ around silently:
    adaptive-Kelly size as a hard cap per position (held shares count),
    six gates, user approval. Manual
    `buy`/`sell` still do not run the six gates.
-2. The kill switch (`check_mandate`) is checked before the sell branch, so it
-   blocks sells too and cannot be used to wind down exposure.
+2. (Fixed) The kill switch (`check_mandate`) refuses buys only; sells and
+   cancels still work, and `cancel --all` cancels every open order. Resting
+   buy orders can still fill after `kill` until they are cancelled.
 3. (Fixed) Risk snapshots carry a `mode` (paper/live); the breaker and the
    drawdown gate read only their own account's snapshot. A BUY refreshes the
    snapshot first and fails closed if it cannot, or if it is older than

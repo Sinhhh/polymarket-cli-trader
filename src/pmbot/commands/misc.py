@@ -78,7 +78,10 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         return CommandResult(
             mandate_status(db),
             c.red(
-                "■ Kill switch ON — all new orders are refused. `resume` to re-enable."
+                "■ Kill switch ON — new exposure is refused: every BUY is blocked. "
+                "Sells and cancels still work, so positions can be wound down. "
+                "Resting BUY orders can still fill: `cancel --all` removes them. "
+                "`resume` to re-enable buying."
             ),
         )
     if a.command == "resume":
@@ -86,7 +89,7 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         audit(db, "KILL_SWITCH", None, {"on": False})
         return CommandResult(
             mandate_status(db),
-            f"{c.green('▶')} Kill switch OFF — trading re-enabled (mandate caps still apply).",
+            f"{c.green('▶')} Kill switch OFF — buying re-enabled (mandate caps still apply).",
         )
     s = mandate_status(db)
     human = "\n".join(

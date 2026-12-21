@@ -233,13 +233,13 @@ class TestRules:
         assert r.action == "EXIT" and r.unliquidated_shares == 70
         assert " 30 yes " in (r.suggested_command or "")
 
-    def test_kill_switch_blocks_the_suggestion(self) -> None:
+    def test_kill_switch_does_not_block_a_sell_suggestion(self) -> None:
+        set_bot_setting("mandate.kill_switch", True)
         r = run(
             rep=report(probability_yes=0.6, probability_low=0.5, probability_high=0.7),
             bids=[(0.7, 500)],
-            kill_switch=True,
         )
-        assert r.suggestion_blocked and "kill switch" in r.suggestion_blocked
+        assert r.action == "EXIT" and r.suggestion_blocked is None
 
     def test_thresholds_are_settings(self) -> None:
         set_bot_setting("review.min_hold_edge", 0.15)

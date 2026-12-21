@@ -170,6 +170,11 @@ def cancel_order(order_id: str) -> list[str]:
     return [str(x) for x in (res.canceled or ())]
 
 
+def cancel_all_orders() -> list[str]:
+    res = secure_client().cancel_all()
+    return [str(x) for x in (res.canceled or ())]
+
+
 @dataclass
 class OpenOrderView:
     id: str

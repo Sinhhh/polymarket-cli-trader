@@ -83,8 +83,8 @@ Each research run counts against `research.daily_limit`. Prefer the free command
 - [Safety Checklist](references/safety-checklist.md) — mandatory before any order or cancel
 - Buy: `pmbot buy <ref> <shares> <price> <yes|no> --paper --yes --json`
 - Sell: `pmbot sell <ref> <shares> <price> <yes|no> --paper --yes --json`
-- Cancel (live only): `pmbot cancel <order_id> --json`
-- Halt everything: `pmbot kill "<reason>"`; resume: `pmbot resume`
+- Cancel (live only): `pmbot cancel <order_id> --json`, or every open order: `pmbot cancel --all --json`
+- Halt new exposure: `pmbot kill "<reason>"` (refuses buys; sells and cancels still work), then `pmbot cancel --all --json` so resting buys cannot fill; resume: `pmbot resume`
 
 Prices accept decimals or cents: `0.42` and `42` both mean $0.42 = 42% implied probability. Without a price the order is marketable, capped at the touch ± `--slippage` (default 2¢).
 

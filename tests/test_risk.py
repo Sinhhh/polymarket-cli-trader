@@ -174,7 +174,11 @@ class TestMandate:
     def test_kill_switch_and_buy_caps(self) -> None:
         db = create_db(":memory:")
         set_bot_setting("mandate.kill_switch", True)
+        # Kill switch: no new exposure, but sells (which only reduce it) go through.
         assert not check_mandate(
+            db, action="buy", shares=1, price=0.5, paper=False
+        ).allowed
+        assert check_mandate(
             db, action="sell", shares=1, price=0.5, paper=False
         ).allowed
         set_bot_setting("mandate.kill_switch", False)

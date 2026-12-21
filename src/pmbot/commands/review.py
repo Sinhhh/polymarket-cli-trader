@@ -34,7 +34,7 @@ from ..research import (
 from ..research.eligibility import market_timing
 from ..research.types import ResearchReport
 from ..trading.liquidation import LiquidationEstimate, estimate_liquidation
-from ..utils.bot_config import bool_setting, num_setting
+from ..utils.bot_config import num_setting
 from ..utils.fmt import (
     Column,
     c,
@@ -142,7 +142,6 @@ def review_position(
     *,
     paper: bool,
     now: float,
-    kill_switch: bool = False,
     market_error: str | None = None,
     book_error: str | None = None,
     shadow: bool = False,
@@ -255,10 +254,6 @@ def review_position(
         row.suggested_command = suggested_sell(
             ref, liq.liquidatable_shares, side, paper
         )
-        if kill_switch:
-            row.suggestion_blocked = (
-                "kill switch is on — sells are blocked too (`pmbot resume` to release)"
-            )
         return row
 
     # 9: hold, but flag when the edge is gone at the unfavourable end of the range.
@@ -414,7 +409,6 @@ def build_review(
                 )
 
     now = now_sec()
-    kill = bool_setting("mandate.kill_switch")
     for p in positions:
         market = fetch.markets.get(p["market_id"])
         book = books.get(p["asset_id"])
@@ -427,7 +421,6 @@ def build_review(
                 liq,
                 paper=paper,
                 now=now,
-                kill_switch=kill,
                 shadow=shadow,
                 market_error=fetch.error if market is None else None,
                 book_error=book_errors.get(p["asset_id"]),

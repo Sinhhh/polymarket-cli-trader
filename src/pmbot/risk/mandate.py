@@ -1,8 +1,13 @@
 """Mandate + kill switch: hard caps enforced at the single order-placement
 chokepoint (trading/orders.py), so no command, agent tool or future code path can
 place an order that violates them. Sells reduce exposure on Polymarket (there is
-no naked shorting — "short" means buying NO), so caps apply to buys; the kill
-switch blocks everything except cancels."""
+no naked shorting — "short" means buying NO), so caps apply to buys.
+
+The kill switch stops NEW exposure: every BUY is refused. Sells stay allowed so
+positions can be wound down, and they can only reduce exposure: execute_order()
+refuses a sell above the shares held (paper ledger; live wallet, less shares
+already offered), and the exchange refuses an oversell in any case. Cancels
+(`cancel`, `cancel --all`) never pass through here."""
 
 from __future__ import annotations
 
@@ -29,13 +34,16 @@ def check_mandate(
     paper: bool,
 ) -> MandateDecision:
     """`price` is the worst-case price per share (limit, or the slippage cap on a market order)."""
+    if action == "sell":
+        return MandateDecision(
+            True, "Sells reduce exposure (allowed with the kill switch on)"
+        )
     if bool_setting("mandate.kill_switch"):
         return MandateDecision(
             False,
-            "Kill switch is ON — all new orders are refused. Run `resume` to re-enable trading.",
+            "Kill switch is ON — new exposure is refused (sells and cancels still work). "
+            "Run `resume` to re-enable buying.",
         )
-    if action == "sell":
-        return MandateDecision(True, "Sells reduce exposure")
 
     max_shares = num_setting("mandate.max_shares_per_order")
     if shares > max_shares:

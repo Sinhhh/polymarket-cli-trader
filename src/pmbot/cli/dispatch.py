@@ -105,7 +105,7 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         o = preview.run()
         return CommandResult(o, render_order(o))
     if cmd == "cancel":
-        return handle_cancel(a)
+        return handle_cancel(a, db, paper)
     if cmd == "orders":
         return handle_orders()
     if cmd == "sync":

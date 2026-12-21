@@ -7,10 +7,10 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 from ..cli.parse_args import ArgError, ParsedArgs, parse_trade_args
-from ..db.repo import recent_trades
+from ..db.repo import audit, recent_trades
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import resolve_market
-from ..polymarket.trading import cancel_order, list_open_orders
+from ..polymarket.trading import cancel_all_orders, cancel_order, list_open_orders
 from ..research import latest_report
 from ..trading.orders import OrderOutcome, OrderRequest, execute_order
 from ..utils.fmt import Column, c, fmt_price, fmt_signed_usd, format_table
@@ -63,9 +63,26 @@ def render_order(o: OrderOutcome) -> str:
     return "\n".join(lines)
 
 
-def handle_cancel(a: ParsedArgs) -> CommandResult:
+def handle_cancel(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
+    if a.all:
+        if a.positionals:
+            raise ArgError("Usage: cancel <order-id>   or   cancel --all")
+        if paper:
+            return CommandResult(
+                {"canceled": []},
+                "Paper orders never rest: there is nothing to cancel.",
+            )
+        canceled = cancel_all_orders()
+        audit(db, "CANCEL_ALL", None, {"canceled": canceled})
+        human = (
+            f"{c.green('✓')} Canceled {len(canceled)} order(s). "
+            "Run `pmbot sync` to record any fills they had before the cancel."
+            if canceled
+            else "No open orders to cancel."
+        )
+        return CommandResult({"canceled": canceled}, human)
     if not a.positionals:
-        raise ArgError("Usage: cancel <order-id>")
+        raise ArgError("Usage: cancel <order-id>   or   cancel --all")
     oid = a.positionals[0]
     canceled = cancel_order(oid)
     human = (
