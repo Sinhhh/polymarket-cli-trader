@@ -302,7 +302,7 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
 
 Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown, buys only, judged on a risk snapshot of the same account — paper or live — taken right before the order; if the live balance cannot be read the BUY is refused), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`, and `mandate.max_total_exposure` across all open positions and unfilled buy orders — for live, measured on the wallet and the exchange, so positions opened elsewhere count; a live sell may not exceed the wallet's shares less those already offered) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
 
-The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the agent's `place_order`): `execute_order` re-sizes on fresh books and the current bankroll, re-runs the six checks, requires a still-valid research report and the user's approval, and refuses (never shrinks) a larger order. Manual `buy`/`sell` keep a user-chosen size, bounded by the mandate caps.
+The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the agent's `place_order`): `execute_order` re-sizes on fresh books and the current bankroll, re-runs the six checks, requires a still-valid research report and the user's approval, and refuses (never shrinks) a larger order. The cap is per position: shares already held on that side of the market count against it. Manual `buy`/`sell` keep a user-chosen size, bounded by the mandate caps.
 
 ### Known Limitations
 
@@ -595,7 +595,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `mandate.max_shares_per_order` | `500` | Hard cap on shares per order |
 | `mandate.max_notional_per_order` | `100` | Hard cap on dollars at risk per order |
 | `mandate.max_daily_loss` | `50` | Hard cap on realized loss per day |
-| `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange; unreadable → buys refused) |
+| `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange, resolved/redeemable positions excluded; unreadable → buys refused) |
 | `mandate.kill_switch` | `false` | Refuse all new orders (`kill` / `resume`) |
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
 | `research.daily_limit` | `50` | Research runs per UTC day |

@@ -121,7 +121,8 @@ around silently:
 
 1. (Fixed for AI orders) `execute_order` runs the AI policy itself for sources
    `agent` and `analyze` (`trading/ai_policy.py`): valid report, fresh
-   adaptive-Kelly size as a hard cap, six gates, user approval. Manual
+   adaptive-Kelly size as a hard cap per position (held shares count),
+   six gates, user approval. Manual
    `buy`/`sell` still do not run the six gates.
 2. The kill switch (`check_mandate`) is checked before the sell branch, so it
    blocks sells too and cannot be used to wind down exposure.
@@ -163,7 +164,9 @@ around silently:
   transaction. Never book a requested size or an estimated price as a fill.
   A submission that fails without proof of rejection is 'unknown': it blocks
   orders on that token, counts at worst case in the exposure cap, and is
-  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it.
+  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
+  read back matches the intent (token, side, price, a limit order's size,
+  created within 60s); maker legs are recognised by the wallet address.
 - History code never imports or calls `execute_order()`. Shadow positions are
   audit events only: never ledger rows, never orders, and `review --shadow`
   suggests no sells.

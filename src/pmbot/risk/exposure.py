@@ -4,8 +4,8 @@ ONE account, so a split order cannot walk past the cap one small slice at a time
 PAPER: the local paper ledger is the account, so it is the source of truth.
 
 LIVE: the exchange is the source of truth, never the local ledger alone:
-    1. cost basis of every wallet position (Data API) — positions opened
-       outside pmbot included;
+    1. cost basis of every wallet position (Data API) in a market that has not
+       resolved — positions opened outside pmbot included;
     2. the unfilled remainder of every open BUY order (CLOB), at its limit;
     3. live BUY fills pmbot recorded within `risk.wallet_index_lag_seconds`:
        the Data API indexes new positions with a delay, so a just-filled order
@@ -74,9 +74,25 @@ def recent_live_buy_fills(db: sqlite3.Connection) -> float:
     return float(v or 0.0)
 
 
+def recent_live_buy_shares(db: sqlite3.Connection, asset_id: str) -> float:
+    """Live shares of one token bought within the wallet-index lag window: they
+    may be held already while the Data API does not list them yet."""
+    since = now_sec() - int(num_setting("risk.wallet_index_lag_seconds"))
+    v = db.execute(
+        "SELECT COALESCE(SUM(shares), 0) FROM trades WHERE paper = 0 AND action = 'buy'"
+        " AND status = 'matched' AND asset_id = ? AND timestamp >= ?",
+        (asset_id, since),
+    ).fetchone()[0]
+    return float(v or 0.0)
+
+
 def live_exposure(db: sqlite3.Connection) -> Exposure:
     positions, orders = live_sources()
-    held = sum(max(0.0, p.cost_basis) for p in positions)
+    # Redeemable = the market resolved: the tokens are worth $1 or $0 and can no
+    # longer be traded, so they hold no capital at risk (a loser's cost is gone).
+    held = sum(
+        max(0.0, p.cost_basis) for p in positions if not getattr(p, "redeemable", False)
+    )
     resting = sum(
         o.price * max(0.0, o.size - o.filled)
         for o in orders
@@ -99,7 +115,11 @@ def live_exposure(db: sqlite3.Connection) -> Exposure:
 def live_held_shares(asset_id: str) -> tuple[float, float]:
     """(shares held in the wallet, shares already offered in open SELL orders) for one token."""
     positions, orders = live_sources()
-    held = sum(p.size for p in positions if p.asset_id == asset_id)
+    held = sum(
+        p.size
+        for p in positions
+        if p.asset_id == asset_id and not getattr(p, "redeemable", False)
+    )
     offered = sum(
         max(0.0, o.size - o.filled)
         for o in orders

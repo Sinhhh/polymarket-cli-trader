@@ -42,8 +42,9 @@ from .ledger import (
 
 class LiveApi(Protocol):
     def get_order(self, order_id: str) -> Any: ...
-    def account_trades(self, asset_id: str, after: int) -> list[Any]: ...
+    def account_trades(self, asset_id: str) -> list[Any]: ...
     def open_orders(self) -> list[Any]: ...
+    def wallet_address(self) -> str: ...
     def wallet_positions(self) -> list[Any]: ...
     def resolve_market(self, ref: str) -> Any: ...
 
@@ -56,15 +57,21 @@ class SdkLiveApi:
 
         return secure_client().get_order(order_id=order_id)
 
-    def account_trades(self, asset_id: str, after: int) -> list[Any]:
+    def account_trades(self, asset_id: str) -> list[Any]:
+        """Every trade of the account on one token. No server-side `after` filter:
+        the SDK passes it through unvalidated and its format is not documented
+        there, so time filtering is done here, on `matched_at`."""
         from ..polymarket.trading import secure_client
 
         out: list[Any] = []
-        for page in secure_client().list_account_trades(
-            asset_id=asset_id, after=str(after)
-        ):
+        for page in secure_client().list_account_trades(asset_id=asset_id):
             out.extend(page.items)
         return out
+
+    def wallet_address(self) -> str:
+        from ..polymarket.trading import account_wallet
+
+        return account_wallet()
 
     def open_orders(self) -> list[Any]:
         from ..polymarket.trading import list_open_orders
@@ -98,6 +105,23 @@ def _ts(v: Any) -> float:
     return float(v or 0)
 
 
+# Quantities closer than this are the same fill (rounding / fee presentation
+# between the post response and the order read-back), not a new execution.
+FILL_TOLERANCE = 0.01
+# An order found on the exchange must have been created this close to pmbot's
+# submission to be taken for it.
+MATCH_WINDOW_SECONDS = 60
+
+
+def _trades_since(api: LiveApi, asset_id: str, since: float) -> list[Any]:
+    out = []
+    for t in api.account_trades(asset_id):
+        at = getattr(t, "matched_at", None)
+        if at is None or _ts(at) >= since:
+            out.append(t)
+    return out
+
+
 def _legs(trades: list[Any], oid: str) -> list[tuple[float, float]]:
     """(shares, price) of every execution of order `oid` in the account's trades."""
     out: list[tuple[float, float]] = []
@@ -122,7 +146,7 @@ def _delta_price(
     api: LiveApi,
 ) -> tuple[float, str]:
     try:
-        legs = _legs(api.account_trades(o["asset_id"], int(o["created_at"]) - 60), oid)
+        legs = _legs(_trades_since(api, o["asset_id"], int(o["created_at"]) - 60), oid)
     except Exception:  # noqa: BLE001 — fall back to the limit price
         legs = []
     total = sum(s for s, _ in legs)
@@ -159,7 +183,7 @@ def reconcile_order(
     original = num(eo.original_size) or o["requested_shares"]
     limit = num(eo.price) or o["limit_price"] or o["bound"]
     delta = matched - o["filled_shares"]
-    if delta > 1e-6:
+    if delta > FILL_TOLERANCE:
         price, src = _delta_price(db, o, oid, matched, delta, limit, api)
         record_fill(
             db,
@@ -169,7 +193,7 @@ def reconcile_order(
             price=price,
             price_source=src,
         )
-    elif delta < -1e-6:
+    elif delta < -FILL_TOLERANCE:
         audit(
             db,
             "LEDGER_MISMATCH",
@@ -183,45 +207,62 @@ def reconcile_order(
     return status
 
 
+def _matches_intent(o: Row, eo: Any) -> bool:
+    """Is exchange order `eo` the one pmbot tried to submit as `o`? Same token,
+    side and price (the limit, or the market order's price cap), a limit
+    order's size, and created within MATCH_WINDOW_SECONDS of the submission."""
+    try:
+        if str(eo.asset_id) != o["asset_id"]:
+            return False
+        if str(eo.side).upper() != o["action"].upper():
+            return False
+        created = _ts(eo.created_at)
+        if abs(created - int(o["created_at"])) > MATCH_WINDOW_SECONDS:
+            return False
+        price = num(eo.price) or 0.0
+        if o["order_type"] == "limit":
+            size = num(eo.original_size) or 0.0
+            return (
+                abs(price - (o["limit_price"] or 0.0)) < 1e-9
+                and abs(size - o["requested_shares"]) < FILL_TOLERANCE
+            )
+        return abs(price - o["bound"]) < 1e-6
+    except AttributeError:
+        return False
+
+
 def _resolve_unknown(db: sqlite3.Connection, o: Row, api: LiveApi) -> str:
-    after = int(o["created_at"]) - 30
+    """Find the exchange order a timed-out submission became, if any. Candidate
+    ids come from open orders and from the account's trades on the token (taker
+    legs, and maker legs of this wallet); each is read back and kept only if it
+    matches the intent (`_matches_intent`), so orders placed elsewhere — the web
+    UI, another bot — are not taken for it."""
+    since = int(o["created_at"]) - MATCH_WINDOW_SECONDS
     known = {
         r[0]
         for r in db.execute(
             "SELECT exchange_order_id FROM orders WHERE exchange_order_id IS NOT NULL"
         ).fetchall()
     }
-    action = o["action"].upper()
-    cands: set[str] = set()
-    for x in api.open_orders():
-        if (
-            x.asset_id == o["asset_id"]
-            and str(x.side).upper() == action
-            and _ts(x.created_at) >= after
-            and x.id not in known
-            and (o["limit_price"] is None or abs(x.price - o["limit_price"]) < 1e-9)
-        ):
-            cands.add(str(x.id))
-    for t in api.account_trades(o["asset_id"], after):
+    wallet = api.wallet_address().lower()
+    ids: set[str] = {
+        str(x.id) for x in api.open_orders() if x.asset_id == o["asset_id"]
+    }
+    for t in _trades_since(api, o["asset_id"], since):
         if str(getattr(t, "status", "")).upper() == "FAILED":
             continue
         if str(t.trader_side).upper() == "TAKER":
-            if str(t.side).upper() == action and str(t.taker_order_id) not in known:
-                cands.add(str(t.taker_order_id))
-        else:
-            for mo in t.maker_orders:
-                if (
-                    str(mo.owner) == str(t.owner)
-                    and str(mo.side).upper() == action
-                    and str(mo.order_id) not in known
-                ):
-                    cands.add(str(mo.order_id))
+            ids.add(str(t.taker_order_id))
+        for mo in getattr(t, "maker_orders", ()) or ():
+            if str(mo.maker_address).lower() == wallet:
+                ids.add(str(mo.order_id))
+    cands = sorted(i for i in ids - known if _matches_intent(o, api.get_order(i)))
     if len(cands) == 1:
-        update_order(db, o["id"], exchange_order_id=cands.pop(), status="unknown")
+        update_order(db, o["id"], exchange_order_id=cands[0], status="unknown")
         return reconcile_order(db, o["id"], api)
     if cands:
         update_order(
-            db, o["id"], status="unknown", note=f"ambiguous: {', '.join(sorted(cands))}"
+            db, o["id"], status="unknown", note=f"ambiguous: {', '.join(cands)}"
         )
         return "unknown"
     grace = num_setting("orders.unknown_grace_seconds")
@@ -245,6 +286,7 @@ class SyncReport:
     imported: list[dict[str, Any]] = field(default_factory=list)
     mismatches: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    resolved: list[str] = field(default_factory=list)  # redeemable wallet positions
 
     @property
     def healthy(self) -> bool:
@@ -268,6 +310,11 @@ def _import_or_compare(
     seen: set[str] = set()
     for wp in wallet:
         seen.add(wp.asset_id)
+        if getattr(wp, "redeemable", False):
+            # Resolved market: nothing left to trade, only to redeem. Not imported
+            # as an open position, and not a mismatch.
+            report.resolved.append(wp.title)
+            continue
         lp = local.get(wp.asset_id)
         if lp is not None:
             if abs(lp["shares"] - wp.size) > 0.01:

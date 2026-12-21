@@ -4,7 +4,8 @@ execute_order() calls check_ai_order() itself, so no caller can skip it. An AI
 BUY must be backed by a research report that is still valid, be re-sized with
 adaptive Kelly on FRESH order books and the current bankroll, pass all six
 risk-gate checks, and stay within that Kelly size: the Kelly share count is a
-hard cap for AI orders (manual CLI orders keep a user-chosen size, bounded by
+hard cap for AI orders, per position: shares already held on that side of
+the market count against it (manual CLI orders keep a user-chosen size, bounded by
 the mandate and the exposure cap). An order above the cap is refused, never
 silently shrunk.
 
@@ -17,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..db import now_sec
+from ..db.repo import find_open_position
 from ..history.snapshots import BookFetch, BookFetcher, fetch_books
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
@@ -167,10 +169,17 @@ def check_ai_order(
         d.reasons.append(
             f"Kelly recommends {kelly.side.upper()}, not {side.upper()}, at current prices"
         )
-    elif shares > kelly.shares + 1e-9:
-        d.reasons.append(
-            f"{shares:g} shares exceed the fresh adaptive-Kelly cap of {kelly.shares:g}"
-        )
+    else:
+        # The cap is per POSITION, not per order: shares already held on this side
+        # of this market count against it, so repeated buys cannot stack past it.
+        pos = find_open_position(db, market.id, side, paper)
+        held = float(pos["shares"]) if pos else 0.0
+        room = max(0.0, kelly.shares - held)
+        if shares > room + 1e-9:
+            d.reasons.append(
+                f"{shares:g} shares exceed the fresh adaptive-Kelly cap of {kelly.shares:g}"
+                + (f" less the {held:g} already held" if held else "")
+            )
     side_prob = report.probability_yes if side == "yes" else 1 - report.probability_yes
     min_edge = num_setting("risk.min_edge_threshold")
     if side_prob - bound < min_edge - 1e-9:

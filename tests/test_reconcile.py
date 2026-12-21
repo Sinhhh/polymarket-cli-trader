@@ -48,10 +48,25 @@ class FakeExchange:
         self.markets: dict[str, Any] = {}
 
     def set_order(
-        self, oid: str, *, status: str, matched: float, size: float, price: float
+        self,
+        oid: str,
+        *,
+        status: str,
+        matched: float,
+        size: float,
+        price: float,
+        side: str = "BUY",
+        asset_id: str = "yes-asset",
+        created_at: datetime | None = None,
     ) -> None:
         self.orders[oid] = NS(
-            status=status, size_matched=matched, original_size=size, price=price
+            status=status,
+            size_matched=matched,
+            original_size=size,
+            price=price,
+            side=side,
+            asset_id=asset_id,
+            created_at=created_at or datetime.now(UTC),
         )
 
     def get_order(self, order_id: str) -> Any:
@@ -59,8 +74,11 @@ class FakeExchange:
             raise RequestRejectedError("not found", status=404)
         return self.orders[order_id]
 
-    def account_trades(self, asset_id: str, after: int) -> list[Any]:
+    def account_trades(self, asset_id: str) -> list[Any]:
         return [t for t in self.trades if t.asset_id == asset_id]
+
+    def wallet_address(self) -> str:
+        return "0xME"
 
     def open_orders(self) -> list[Any]:
         return self.open
@@ -84,6 +102,26 @@ def taker_trade(oid: str, size: float, price: float, side: str = "BUY") -> Any:
         status="CONFIRMED",
         owner="me",
         maker_orders=(),
+        matched_at=datetime.now(UTC),
+    )
+
+
+def maker_trade(oid: str, size: float, price: float, maker: str = "0xme") -> Any:
+    """Someone else's taker order hit our resting order `oid`."""
+    return NS(
+        id=f"m-{oid}-{size}",
+        asset_id="yes-asset",
+        taker_order_id="their-order",
+        trader_side="MAKER",
+        side="SELL",
+        size=size,
+        price=price,
+        status="CONFIRMED",
+        owner="them",
+        maker_orders=(
+            NS(order_id=oid, maker_address=maker, matched_amount=size, price=price),
+        ),
+        matched_at=datetime.now(UTC),
     )
 
 
@@ -302,9 +340,47 @@ class TestTimeouts:
         with pytest.raises(OrderUnknownError):
             live_buy(db)
         ex.trades = [taker_trade("a", 10, 0.5), taker_trade("b", 10, 0.5)]
+        for oid in ("a", "b"):  # both look exactly like pmbot's intent
+            ex.set_order(oid, status="MATCHED", matched=100, size=100, price=0.5)
         r = sync_live(db)
         assert r.orders[0]["status"] == "unknown" and "ambiguous" in r.orders[0]["note"]
         assert not r.healthy
+
+    def test_an_order_placed_elsewhere_is_not_taken_for_it(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        post(monkeypatch, **{"raise": TransportError("read timed out")})
+        db = create_db(":memory:")
+        with pytest.raises(OrderUnknownError):
+            live_buy(db)  # 100 @ 0.50
+        # The user then places 20 @ 0.50 on the same token in the web UI.
+        ex.open = [NS(id="ui", asset_id="yes-asset")]
+        ex.set_order("ui", status="LIVE", matched=0, size=20, price=0.5)
+        set_bot_setting("orders.unknown_grace_seconds", -1)
+        r = sync_live(db)
+        assert r.orders[0]["status"] == "rejected"
+        assert r.orders[0]["exchange_order_id"] is None
+
+    def test_a_maker_only_fill_is_found(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        post(monkeypatch, **{"raise": TransportError("read timed out")})
+        db = create_db(":memory:")
+        with pytest.raises(OrderUnknownError):
+            live_buy(db)
+        # It rested and was filled completely by someone else's taker order:
+        # no open order, no taker leg — only a maker leg of this wallet.
+        ex.trades = [
+            maker_trade("rested", 100, 0.5),
+            maker_trade("not-mine", 100, 0.5, maker="0xother"),
+        ]
+        ex.set_order("rested", status="MATCHED", matched=100, size=100, price=0.5)
+        ex.set_order("not-mine", status="MATCHED", matched=100, size=100, price=0.5)
+        set_bot_setting("orders.unknown_grace_seconds", -1)
+        r = sync_live(db)
+        assert r.orders[0]["exchange_order_id"] == "rested"
+        assert r.orders[0]["status"] == "filled"
+        assert get_open_positions(db, False)[0]["shares"] == 100
 
     def test_a_4xx_rejection_is_final_not_unknown(
         self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
@@ -319,7 +395,37 @@ class TestTimeouts:
         assert "ORDER_REJECTED" in types
 
 
+class TestTolerance:
+    def test_a_rounding_gap_is_not_a_new_fill(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The post reports 99.998 shares; the read-back says 100.
+        post(monkeypatch, status="matched", making_amount="50", taking_amount="99.998")
+        ex.set_order("o1", status="MATCHED", matched=100, size=100, price=0.5)
+        db = create_db(":memory:")
+        o = live_buy(db)
+        assert len(fills_for(db, o.order_ref)) == 1
+        assert o.order_status == "filled"
+        types = [r[0] for r in db.execute("SELECT type FROM audit_log").fetchall()]
+        assert "LEDGER_MISMATCH" not in types
+
+
 class TestWallet:
+    def test_resolved_positions_are_not_imported(self, ex: FakeExchange) -> None:
+        ex.wallet = [
+            NS(
+                asset_id="dead",
+                condition_id="c",
+                slug="old-market",
+                title="Old market",
+                size=500.0,
+                avg_price=0.8,
+                redeemable=True,
+            )
+        ]
+        r = sync_live(create_db(":memory:"))
+        assert r.imported == [] and r.resolved == ["Old market"] and r.healthy
+
     def test_external_position_is_imported_and_its_sale_books_pnl(
         self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -41,6 +41,10 @@ def handle_sync(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandRe
         lines.append(
             f"  Imported from wallet: {i['shares']:g} {i['side'].upper()} of {i['market']} @ ${i['avg_price']:.3f}"
         )
+    if r.resolved:
+        lines.append(
+            f"  Resolved, awaiting redemption in the wallet (not imported): {len(r.resolved)}"
+        )
     for m in r.mismatches:
         lines.append(c.yellow(f"  Mismatch: {m}"))
     for e in r.errors:

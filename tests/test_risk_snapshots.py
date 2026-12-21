@@ -96,3 +96,16 @@ def test_v1_database_gains_a_mode_column_defaulting_to_live() -> None:
     migrate(db)  # idempotent
     row = db.execute("SELECT mode FROM risk_snapshots").fetchone()
     assert row["mode"] == "live"
+
+
+def test_changing_the_paper_bankroll_starts_a_new_paper_account() -> None:
+    from pmbot.utils.bot_config import set_bot_setting
+
+    db = create_db(":memory:")
+    take_snapshot(db, bal(1000), "paper")
+    set_bot_setting("paper.bankroll", 100)
+    s = take_snapshot(db, bal(100), "paper")
+    assert s["drawdown_current"] == 0 and s["daily_pnl"] == 0
+    assert not check_circuit_breaker(db, "paper").active
+    s = take_snapshot(db, bal(70), "paper")  # a real 30% loss in the new account
+    assert s["drawdown_current"] == pytest.approx(0.3)

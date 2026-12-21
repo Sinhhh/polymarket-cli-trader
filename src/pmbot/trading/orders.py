@@ -25,7 +25,11 @@ from ..polymarket.public import fetch_order_book
 from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, Side
 from ..risk.circuit_breaker import check_circuit_breaker
-from ..risk.exposure import live_held_shares, measure_exposure
+from ..risk.exposure import (
+    live_held_shares,
+    measure_exposure,
+    recent_live_buy_shares,
+)
 from ..risk.mandate import check_mandate
 from ..utils.bot_config import num_setting
 from .ai_policy import AI_SOURCES, check_ai_order
@@ -211,10 +215,13 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             raise OrderRejectedError(reason)
     elif not req.paper:
         # A live SELL may not exceed the tokens the wallet holds, less those already
-        # offered in open sells. If the wallet cannot be read the exchange still
-        # refuses an oversell, so a sell (which only reduces exposure) is not blocked.
+        # offered in open sells. The wallet lists new positions late, so shares
+        # bought within the index-lag window count as held. If the wallet cannot be
+        # read the exchange still refuses an oversell, so a sell (which only
+        # reduces exposure) is not blocked.
         try:
             held, offered = live_held_shares(asset_id)
+            held += recent_live_buy_shares(db, asset_id)
         except Exception:  # noqa: BLE001
             held = offered = math.inf
         if req.shares > held - offered + 1e-9:

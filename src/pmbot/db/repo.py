@@ -325,18 +325,22 @@ def get_latest_snapshot(db: sqlite3.Connection, mode: SnapshotMode) -> Row | Non
 
 
 def snapshots_since(
-    db: sqlite3.Connection, since: int, mode: SnapshotMode
+    db: sqlite3.Connection, since: int, mode: SnapshotMode, after_id: int = 0
 ) -> list[Row]:
     return _all(
         db,
-        "SELECT * FROM risk_snapshots WHERE timestamp >= ? AND mode = ? ORDER BY timestamp ASC, id ASC",
-        (since, mode),
+        "SELECT * FROM risk_snapshots WHERE timestamp >= ? AND mode = ? AND id > ?"
+        " ORDER BY timestamp ASC, id ASC",
+        (since, mode, after_id),
     )
 
 
-def max_portfolio_value(db: sqlite3.Connection, mode: SnapshotMode) -> float | None:
+def max_portfolio_value(
+    db: sqlite3.Connection, mode: SnapshotMode, after_id: int = 0
+) -> float | None:
     v = db.execute(
-        "SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ?", (mode,)
+        "SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ?",
+        (mode, after_id),
     ).fetchone()[0]
     return None if v is None else float(v)
 

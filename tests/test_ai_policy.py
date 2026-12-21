@@ -102,6 +102,14 @@ def test_more_than_the_kelly_cap_is_refused_not_shrunk(researched: Any) -> None:
     assert get_open_positions(researched, True) == []
 
 
+def test_the_kelly_cap_is_per_position_not_per_order(researched: Any) -> None:
+    set_bot_setting("risk.max_position_pct", 0.02)  # Kelly ≈ $20 ≈ 38 shares
+    execute_order(researched, ai(shares=30))
+    with pytest.raises(OrderRejectedError, match="already held"):
+        execute_order(researched, ai(shares=30))  # 60 in total > the cap
+    assert get_open_positions(researched, True)[0]["shares"] == 30
+
+
 def test_wrong_side_is_refused(researched: Any) -> None:
     with pytest.raises(OrderRejectedError, match="Kelly recommends YES"):
         execute_order(researched, ai(shares=10, side="no"))

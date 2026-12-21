@@ -19,8 +19,8 @@ BIDS = [("0.48", "100000")]
 ASKS = [("0.50", "100000")]
 
 
-def pos(asset: str, size: float, cost: float) -> Any:
-    return NS(asset_id=asset, size=size, cost_basis=cost)
+def pos(asset: str, size: float, cost: float, redeemable: bool = False) -> Any:
+    return NS(asset_id=asset, size=size, cost_basis=cost, redeemable=redeemable)
 
 
 def order(side: str, price: float, size: float, filled: float, asset: str = "a") -> Any:
@@ -151,3 +151,46 @@ class TestLive:
         assert execute_order(
             db, req(paper=False, action="sell", shares=15, limit_price=0.5)
         ).ok
+
+    def test_resolved_positions_hold_no_exposure(self, live: Any) -> None:
+        set_bot_setting("mandate.max_total_exposure", 150)
+        live["positions"] = [pos("lost", 1000, 400, redeemable=True)]
+        db = create_db(":memory:")
+        assert exposure_mod.live_exposure(db).total == 0
+        assert execute_order(db, req(paper=False, shares=200, limit_price=0.5)).ok
+
+    def test_a_sell_right_after_a_buy_is_not_refused_for_index_lag(
+        self, live: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db = create_db(":memory:")
+        monkeypatch.setattr(
+            orders,
+            "place_limit_order",
+            lambda **kw: NS(
+                order_id=f"o-{kw['side']}",
+                status="matched",
+                making_amount="25" if kw["side"] == "buy" else "50",
+                taking_amount="50" if kw["side"] == "buy" else "25",
+                error=None,
+                raw=None,
+            ),
+        )
+        import pmbot.trading.reconcile as reconcile_mod
+
+        monkeypatch.setattr(
+            reconcile_mod,
+            "live_api",
+            NS(
+                get_order=lambda oid: NS(
+                    status="MATCHED", size_matched=50, original_size=50, price=0.5
+                ),
+                account_trades=lambda asset: [],
+            ),
+        )
+        execute_order(db, req(paper=False, shares=50, limit_price=0.5))
+        # The wallet (Data API) does not list the 50 shares yet.
+        assert live["positions"] == []
+        o = execute_order(
+            db, req(paper=False, action="sell", shares=50, limit_price=0.5)
+        )
+        assert o.ok and o.shares == 50
