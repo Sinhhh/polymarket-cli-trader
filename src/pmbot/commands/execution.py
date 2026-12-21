@@ -6,7 +6,7 @@ import sqlite3
 import time
 
 from ..cli.parse_args import ArgError, ParsedArgs
-from ..eval.execution import ExecutionReport, execution_report
+from ..eval.execution import IMMEDIATE_SECONDS, ExecutionReport, execution_report
 from ..utils.fmt import Column, c, fmt_signed_usd, format_table
 from .types import CommandResult
 
@@ -36,10 +36,26 @@ def handle_execution(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
 def render_execution(r: ExecutionReport, limit: int = 10) -> str:
     scope = r.mode or "paper and live, reported apart"
     head = c.bold(f"Execution quality — last {r.days:g} days ({scope})")
-    if not r.groups:
+    if not r.groups and not r.paper_vs_live:
         return f"{head}\nNo orders in this window."
+    lines = [head]
+    if r.groups:
+        lines += _slippage(r, limit)
+    lines += _paper_vs_live(r)
+    lines += [
+        "",
+        c.dim(
+            "Costs per share, share-weighted, + = worse for pmbot (paid more on a buy, received less on a sell). "
+            "vs mid: spread + depth; vs touch: depth beyond the best level; vs est.: the fill against the VWAP the book "
+            "promised when the order was placed (≈0 for paper by construction); vs bound: room left to the limit (≤ 0). "
+            "Cost vs mid = Σ shares × vs mid. Fill rate over filled, cancelled and expired orders. Fees are separate (estimated)."
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def _slippage(r: ExecutionReport, limit: int) -> list[str]:
     lines = [
-        head,
         "",
         format_table(
             [
@@ -119,13 +135,57 @@ def render_execution(r: ExecutionReport, limit: int = 10) -> str:
                 ],
             ),
         ]
-    lines += [
+    return lines
+
+
+def _paper_vs_live(r: ExecutionReport) -> list[str]:
+    """Live orders: the paper estimate on the same book vs the real execution."""
+    if not r.paper_vs_live:
+        return []
+    lines = [
         "",
-        c.dim(
-            "Costs per share, share-weighted, + = worse for pmbot (paid more on a buy, received less on a sell). "
-            "vs mid: spread + depth; vs touch: depth beyond the best level; vs est.: the fill against the VWAP the book "
-            "promised when the order was placed (≈0 for paper by construction); vs bound: room left to the limit (≤ 0). "
-            "Cost vs mid = Σ shares × vs mid. Fill rate over filled, cancelled and expired orders. Fees are separate (estimated)."
+        c.bold("Paper vs live") + c.dim(" — live orders: the paper estimate on the same book vs the real fills"),
+        format_table(
+            [
+                Column("Source"),
+                Column("Orders", "right"),
+                Column("Est. shares", "right"),
+                Column("Immediate", "right"),
+                Column("Ratio", "right"),
+                Column("As est. / less / more", "right"),
+                Column("Price gap", "right"),
+                Column("Fee gap", "right"),
+                Column("Later (sync)", "right"),
+            ],
+            [
+                [
+                    g.source,
+                    str(g.orders),
+                    f"{g.est_shares:g}",
+                    f"{g.imm_shares:g}",
+                    "--" if g.immediate_ratio is None else f"{g.immediate_ratio * 100:.0f}%",
+                    f"{g.as_estimated} / {g.less} / {g.more}",
+                    cents(g.price_gap),
+                    cents(g.fee_gap),
+                    f"{g.later_shares:g}",
+                ]
+                for g in r.paper_vs_live
+            ],
         ),
     ]
-    return "\n".join(lines)
+    notes = []
+    for g in r.paper_vs_live:
+        if g.unresolved:
+            notes.append(f"{g.source}: {g.unresolved} live order(s) with an unknown outcome, not compared — run `pmbot sync`")
+        if g.no_estimate:
+            notes.append(f"{g.source}: {g.no_estimate} live order(s) from before the estimate was recorded, not compared")
+    lines += [c.yellow(f"  ⚠ {n}") for n in notes]
+    lines.append(
+        c.dim(
+            f"Immediate = fills booked within {IMMEDIATE_SECONDS}s of the order (the post response and the read-back); "
+            "a paper order gets exactly the estimate and never rests. Price gap: immediate VWAP vs the estimated VWAP "
+            "(+ = worse). Fee gap: fee per share booked vs estimated, both estimates until the exchange reports fees. "
+            "Later: shares `sync` booked afterwards (its time is the booking time). No paper trade is created."
+        )
+    )
+    return lines

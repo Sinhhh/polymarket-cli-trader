@@ -21,6 +21,17 @@ Fills booked at the order's limit because no trade record was found
 (`price_source` 'order_limit') have no real price: they count toward the
 filled shares and the fill rate, never toward a price metric. Orders from
 before v5 have no estimate: only `vs bound` and the fill rate apply to them.
+Paper vs live (`paper_vs_live`): for each live order with an estimate, the
+estimate is what a paper order would have got on the same book. It is compared
+with the order's immediate fills — those booked within IMMEDIATE_SECONDS of the
+order, i.e. the post response and the read-back `execute_order` does right
+after submitting — on shares, VWAP and fee per share. Fills `sync` books later
+are the part a paper order (which never rests) would not have had; their time
+is when `sync` booked them, an upper bound on when they matched. Both fees are
+estimates (`trading/fees.py`) until the exchange reports actual fees: the fee
+gap shows the role (maker/taker) and price differences, not an exchange bill.
+No paper trade is created.
+
 Paper fills are the estimate by construction, so paper `vs estimate` is 0
 (up to the 4-decimal rounding of the booked price);
 the paper figures show what the book costs, not how well an exchange filled.
@@ -37,6 +48,12 @@ from typing import Any
 from ..db import now_sec
 
 ASSUMED_PRICE_SOURCES = {"order_limit"}
+# Fills booked this soon after the order count as its immediate execution: the
+# post response and the read-back right after it.
+IMMEDIATE_SECONDS = 30
+# Shares within this (or 1% of the estimate) count as "as estimated".
+SHARE_TOLERANCE = 0.01
+UNRESOLVED_STATUSES = {"submitting", "unknown"}
 FINAL_STATUSES = {"filled", "cancelled", "expired"}
 METRICS = ("vs_mid", "vs_touch", "vs_estimate", "vs_bound")
 
@@ -102,12 +119,68 @@ class ExecutionGroup:
 
 
 @dataclass
+class LiveComparison:
+    """One live order: the paper estimate on its book vs what it really got."""
+
+    order_ref: int
+    source: str
+    action: str
+    market: str
+    created_at: int
+    requested_shares: float
+    est_shares: float
+    est_vwap: float | None
+    est_fee_per_share: float | None
+    imm_shares: float  # booked within IMMEDIATE_SECONDS
+    imm_priced_shares: float
+    imm_vwap: float | None
+    imm_fee_per_share: float | None
+    later_shares: float  # booked by a later `sync`
+    later_booked_after: int | None  # seconds from the order to the last later fill
+    share_gap: float  # imm − est: < 0 the book promised more than the order got
+    outcome: str  # 'as_estimated' | 'less' | 'more'
+    price_gap: float | None  # cost-signed imm VWAP − est VWAP (+ = worse)
+    fee_gap: float | None  # imm − est fee per share (+ = paid more)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class LiveComparisonGroup:
+    source: str
+    orders: int = 0
+    no_estimate: int = 0  # live orders from before the estimate was recorded
+    unresolved: int = 0  # outcome unknown: run `pmbot sync`
+    est_shares: float = 0.0
+    imm_shares: float = 0.0
+    later_shares: float = 0.0
+    as_estimated: int = 0
+    less: int = 0
+    more: int = 0
+    price_gap: float | None = None  # share-weighted
+    price_gap_shares: float = 0.0
+    fee_gap: float | None = None  # share-weighted
+    fee_gap_shares: float = 0.0
+
+    @property
+    def immediate_ratio(self) -> float | None:
+        return self.imm_shares / self.est_shares if self.est_shares else None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "immediate_ratio": self.immediate_ratio}
+
+
+@dataclass
 class ExecutionReport:
     since: int
     days: float
     mode: str | None  # None: both, reported apart
     groups: list[ExecutionGroup]
     orders: list[OrderExecution]
+    # Live orders only: the paper estimate vs the real execution.
+    paper_vs_live: list[LiveComparisonGroup] = field(default_factory=list)
+    live_comparisons: list[LiveComparison] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -116,6 +189,8 @@ class ExecutionReport:
             "mode": self.mode,
             "groups": [g.to_dict() for g in self.groups],
             "orders": [o.to_dict() for o in self.orders],
+            "paper_vs_live": [g.to_dict() for g in self.paper_vs_live],
+            "live_comparisons": [c.to_dict() for c in self.live_comparisons],
         }
 
 
@@ -187,7 +262,7 @@ def execution_report(
     if orders:
         refs = [o["id"] for o in orders]
         for r in db.execute(
-            "SELECT order_ref, shares, price, fee, price_source FROM fills "
+            "SELECT order_ref, shares, price, fee, price_source, timestamp FROM fills "
             f"WHERE order_ref IN ({', '.join('?' for _ in refs)}) ORDER BY id",
             refs,
         ).fetchall():
@@ -235,10 +310,114 @@ def execution_report(
         for attr in ("filled_shares", "priced_shares", "assumed_shares", "fees"):
             setattr(g, attr, round(getattr(g, attr), 6))
     ordered = sorted(groups.values(), key=lambda g: (g.mode != "live", g.source))
+    comparisons, compared = paper_vs_live(
+        [o for o in orders if o["mode"] == "live"], fills
+    )
     return ExecutionReport(
         since=since,
         days=days,
         mode=None if paper is None else ("paper" if paper else "live"),
         groups=[g for g in ordered if g.orders or g.final_orders],
         orders=rows,
+        paper_vs_live=compared,
+        live_comparisons=comparisons,
     )
+
+
+def _vwap(fills: list[dict[str, Any]]) -> tuple[float, float | None]:
+    priced = [f for f in fills if f["price_source"] not in ASSUMED_PRICE_SOURCES]
+    n = sum(f["shares"] for f in priced)
+    return n, (sum(f["shares"] * f["price"] for f in priced) / n if n > 0 else None)
+
+
+def _per_share(fills: list[dict[str, Any]], shares: float) -> float | None:
+    if shares <= 0 or any(f["fee"] is None for f in fills):
+        return None
+    return sum(f["fee"] for f in fills) / shares
+
+
+def compare_live_order(
+    order: dict[str, Any], fills: list[dict[str, Any]]
+) -> LiveComparison | None:
+    """The paper estimate of one live order against its real execution, or None
+    when the order has no estimate."""
+    if not order.get("pretrade"):
+        return None
+    est = json.loads(order["pretrade"])
+    cutoff = order["created_at"] + IMMEDIATE_SECONDS
+    imm = [f for f in fills if f["timestamp"] <= cutoff]
+    later = [f for f in fills if f["timestamp"] > cutoff]
+    imm_shares = sum(f["shares"] for f in imm)
+    priced, vwap = _vwap(imm)
+    est_shares = est.get("est_shares") or 0.0
+    est_fee = est.get("est_fee")
+    gap = imm_shares - est_shares
+    tol = max(SHARE_TOLERANCE, 0.01 * est_shares)
+    imm_fps = _per_share(imm, imm_shares)
+    est_fps = est_fee / est_shares if est_fee is not None and est_shares > 0 else None
+    return LiveComparison(
+        order_ref=order["id"],
+        source=order["source"],
+        action=order["action"],
+        market=order.get("slug") or order.get("question") or order["market_id"],
+        created_at=order["created_at"],
+        requested_shares=order["requested_shares"],
+        est_shares=est_shares,
+        est_vwap=est.get("est_vwap"),
+        est_fee_per_share=round(est_fps, 6) if est_fps is not None else None,
+        imm_shares=round(imm_shares, 6),
+        imm_priced_shares=round(priced, 6),
+        imm_vwap=round(vwap, 6) if vwap is not None else None,
+        imm_fee_per_share=round(imm_fps, 6) if imm_fps is not None else None,
+        later_shares=round(sum(f["shares"] for f in later), 6),
+        later_booked_after=(
+            max(f["timestamp"] for f in later) - order["created_at"] if later else None
+        ),
+        share_gap=round(gap, 6),
+        outcome="as_estimated" if abs(gap) <= tol else ("less" if gap < 0 else "more"),
+        price_gap=_cost(order["action"], vwap, est.get("est_vwap")),
+        fee_gap=(
+            round(imm_fps - est_fps, 6)
+            if imm_fps is not None and est_fps is not None
+            else None
+        ),
+    )
+
+
+def paper_vs_live(
+    live_orders: list[dict[str, Any]], fills: dict[int, list[dict[str, Any]]]
+) -> tuple[list[LiveComparison], list[LiveComparisonGroup]]:
+    groups: dict[str, LiveComparisonGroup] = {}
+    rows: list[LiveComparison] = []
+    for o in live_orders:
+        if o["status"] == "rejected":
+            continue  # never on the exchange: nothing to compare
+        g = groups.setdefault(o["source"], LiveComparisonGroup(source=o["source"]))
+        if o["status"] in UNRESOLVED_STATUSES:
+            g.unresolved += 1
+            continue
+        cmp = compare_live_order(o, fills.get(o["id"], []))
+        if cmp is None:
+            g.no_estimate += 1
+            continue
+        rows.append(cmp)
+        g.orders += 1
+        g.est_shares += cmp.est_shares
+        g.imm_shares += cmp.imm_shares
+        g.later_shares += cmp.later_shares
+        setattr(g, cmp.outcome, getattr(g, cmp.outcome) + 1)
+        if cmp.price_gap is not None and cmp.imm_priced_shares > 0:
+            w = cmp.imm_priced_shares
+            g.price_gap = (g.price_gap or 0.0) + cmp.price_gap * w
+            g.price_gap_shares += w
+        if cmp.fee_gap is not None and cmp.imm_shares > 0:
+            g.fee_gap = (g.fee_gap or 0.0) + cmp.fee_gap * cmp.imm_shares
+            g.fee_gap_shares += cmp.imm_shares
+    for g in groups.values():
+        if g.price_gap is not None:
+            g.price_gap = round(g.price_gap / g.price_gap_shares, 6)
+        if g.fee_gap is not None:
+            g.fee_gap = round(g.fee_gap / g.fee_gap_shares, 6)
+        for attr in ("est_shares", "imm_shares", "later_shares", "price_gap_shares", "fee_gap_shares"):
+            setattr(g, attr, round(getattr(g, attr), 6))
+    return rows, sorted(groups.values(), key=lambda g: g.source)
