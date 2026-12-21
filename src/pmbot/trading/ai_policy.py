@@ -158,7 +158,9 @@ def check_ai_order(
     # (CLOB) schedule, or nothing is sized. No fallback to the gross edge.
     mismatch = clob_fees.fee_schedule_mismatch(market)
     if mismatch:
-        d.reasons.append(f"Fee schedule not verified: {mismatch}. Net Kelly cannot size this buy")
+        d.reasons.append(
+            f"Fee schedule not verified: {mismatch}. Net Kelly cannot size this buy"
+        )
         return d
 
     fetched = fetch_books(market, book_fetcher or fetch_order_book)

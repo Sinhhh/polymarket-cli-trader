@@ -62,7 +62,8 @@ class TestKellyCore:
         assert "below" in (r.skipped_reason or "")
 
     def test_size_below_market_minimum(self) -> None:
-        r = kelly_core(fee=NO_FEES,
+        r = kelly_core(
+            fee=NO_FEES,
             **{**BASE, "bankroll": 10},
             model_prob=0.7,
             yes_ask=0.55,
@@ -73,8 +74,8 @@ class TestKellyCore:
         assert "minimum" in (r.skipped_reason or "")
 
     def test_no_quotes_skips(self) -> None:
-        assert kelly_core(fee=NO_FEES,
-            **BASE, model_prob=0.9, yes_ask=None, no_ask=None
+        assert kelly_core(
+            fee=NO_FEES, **BASE, model_prob=0.9, yes_ask=None, no_ask=None
         ).skipped_reason
 
     def test_no_ask_implied_from_yes_bid(self) -> None:
@@ -91,7 +92,9 @@ class TestKellyCore:
 
 class TestRiskGate:
     def kelly(self) -> Any:
-        return kelly_core(fee=NO_FEES, **BASE, model_prob=0.7, yes_ask=0.51, no_ask=0.51)
+        return kelly_core(
+            fee=NO_FEES, **BASE, model_prob=0.7, yes_ask=0.51, no_ask=0.51
+        )
 
     def test_passes_all_six(self) -> None:
         r = risk_gate(

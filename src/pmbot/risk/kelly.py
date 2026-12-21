@@ -99,7 +99,9 @@ def _net_price(fee: FeeParams, p: float) -> float:
     return p + fee_per_share(fee, p)
 
 
-def _net_levels(asks: list[BookLevel], fee: FeeParams) -> list[tuple[BookLevel, BookLevel]]:
+def _net_levels(
+    asks: list[BookLevel], fee: FeeParams
+) -> list[tuple[BookLevel, BookLevel]]:
     """(raw level, net level) pairs, cheapest raw price first. The net price is
     made non-decreasing so the net walk keeps the exchange's fill order."""
     out: list[tuple[BookLevel, BookLevel]] = []
@@ -317,9 +319,7 @@ def kelly_on_books(
     target = n_full * multiplier * liquidity_haircut
     depth_limited = exhausted
     # The position cap counts the fee: notional + fee ≤ max_position_pct × bankroll.
-    capped = walk_buy(
-        net_eligible, target, max_cost=max_position_pct * bankroll
-    )
+    capped = walk_buy(net_eligible, target, max_cost=max_position_pct * bankroll)
     shares = capped.fillable_shares
     # The order must also pass the mandate, which measures shares × limit (the
     # marginal price), not the VWAP cost: size within it so the offer can execute.

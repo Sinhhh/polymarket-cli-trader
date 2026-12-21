@@ -134,7 +134,9 @@ class TestKellyOnBooks:
             "min_order_size": 5.0,
         }
         old = kelly_core(fee=NO_FEES, yes_ask=0.48, no_ask=0.53, **kw)
-        new = kelly_on_books(fee=NO_FEES, yes_asks=lv((0.48, 1e9)), no_asks=lv((0.53, 1e9)), **kw)
+        new = kelly_on_books(
+            fee=NO_FEES, yes_asks=lv((0.48, 1e9)), no_asks=lv((0.53, 1e9)), **kw
+        )
         assert (new.side, new.shares, new.dollars, new.skipped_reason is None) == (
             old.side,
             old.shares,

@@ -149,7 +149,9 @@ class TestReportedAndRecorded:
         free = analyze(db, market=make_market(fee=NO_FEES))
         d = analyze(db, market=make_market(fee=FEES))
         assert unknown.kelly.shares == 0  # no gross fallback
-        assert "Fee schedule unknown" in " ".join(unknown.warnings + [unknown.kelly.skipped_reason or ""])
+        assert "Fee schedule unknown" in " ".join(
+            unknown.warnings + [unknown.kelly.skipped_reason or ""]
+        )
         assert 0 < d.kelly.shares < free.kelly.shares  # the fee shrinks the size
         assert d.net_edge.basis == "sized_fill"
         assert d.net_edge.net_edge < d.net_edge.gross_edge
