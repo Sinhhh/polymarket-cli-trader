@@ -36,7 +36,8 @@ class TestPretradeEstimate:
         stub_book(BIDS, ASKS)
         db = create_db(":memory:")
         o = execute_order(
-            db, req(market=make_market(fee=FeeParams(0.02)), shares=30, limit_price=0.45)
+            db,
+            req(market=make_market(fee=FeeParams(0.02)), shares=30, limit_price=0.45),
         )
         est = pretrade(db, o.order_ref)
         assert est["best_ask"] == 0.44 and est["best_bid"] == 0.42
@@ -44,10 +45,17 @@ class TestPretradeEstimate:
         assert est["bound"] == 0.45 and est["requested_shares"] == 30
         assert est["est_shares"] == 30 and est["est_levels"] == 2
         assert est["est_vwap"] == pytest.approx((10 * 0.44 + 20 * 0.45) / 30)
-        assert est["est_fee"] == pytest.approx(o.fee) and est["est_fee_source"] == "estimated"
-        assert o.price == pytest.approx(est["est_vwap"], abs=1e-4)  # paper = the estimate
+        assert (
+            est["est_fee"] == pytest.approx(o.fee)
+            and est["est_fee_source"] == "estimated"
+        )
+        assert o.price == pytest.approx(
+            est["est_vwap"], abs=1e-4
+        )  # paper = the estimate
 
-    def test_a_limit_that_does_not_cross_estimates_nothing(self, stub_book: Any) -> None:
+    def test_a_limit_that_does_not_cross_estimates_nothing(
+        self, stub_book: Any
+    ) -> None:
         stub_book(BIDS, ASKS)
         db = create_db(":memory:")
         o = execute_order(db, req(limit_price=0.40))
@@ -67,7 +75,9 @@ class TestPaperSlippage:
         assert (g.mode, g.source, g.orders, g.final_orders) == ("paper", "cli", 1, 2)
         assert g.means["vs_mid"] == pytest.approx(vwap - 0.43, abs=1e-4)
         assert g.means["vs_touch"] == pytest.approx(vwap - 0.44, abs=1e-4)
-        assert g.means["vs_estimate"] == pytest.approx(0.0, abs=1e-4)  # price rounding only
+        assert g.means["vs_estimate"] == pytest.approx(
+            0.0, abs=1e-4
+        )  # price rounding only
         assert g.means["vs_bound"] == pytest.approx(vwap - 0.45, abs=1e-4)
         assert g.means["vs_bound"] <= 0
         assert g.fill_rate == pytest.approx(30 / 50)
@@ -81,7 +91,9 @@ class TestPaperSlippage:
         sell = execution_report(db, paper=True).orders[-1]
         assert sell.action == "sell"
         assert sell.fill_vwap == pytest.approx((10 * 0.42 + 20 * 0.40) / 30, abs=1e-4)
-        assert sell.vs_mid == pytest.approx(0.43 - sell.fill_vwap, abs=1e-6)  # received less
+        assert sell.vs_mid == pytest.approx(
+            0.43 - sell.fill_vwap, abs=1e-6
+        )  # received less
         assert sell.vs_touch > 0 and sell.vs_bound <= 0  # type: ignore[operator]
 
 
@@ -161,7 +173,10 @@ class TestReport:
         o = execute_order(db, req(shares=10, limit_price=0.45))
         db.execute("UPDATE orders SET source = 'agent' WHERE id = ?", (o.order_ref,))
         r = execution_report(db)
-        assert [(g.mode, g.source) for g in r.groups] == [("paper", "agent"), ("paper", "cli")]
+        assert [(g.mode, g.source) for g in r.groups] == [
+            ("paper", "agent"),
+            ("paper", "cli"),
+        ]
         assert execution_report(db, paper=False).groups == []
         db.execute("UPDATE orders SET created_at = created_at - 40 * 86400")
         assert execution_report(db, days=30).groups == []

@@ -173,7 +173,9 @@ def pretrade_estimate(
         "book_ts": book.timestamp,
         "best_bid": bid,
         "best_ask": ask,
-        "mid": round((bid + ask) / 2, 6) if bid is not None and ask is not None else None,
+        "mid": (
+            round((bid + ask) / 2, 6) if bid is not None and ask is not None else None
+        ),
         "touch": ask if action == "buy" else bid,
         "bound": bound,
         "requested_shares": shares,

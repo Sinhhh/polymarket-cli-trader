@@ -67,7 +67,8 @@ def render_execution(r: ExecutionReport, limit: int = 10) -> str:
                     cents(g.means.get("vs_estimate")),
                     cents(g.means.get("vs_bound")),
                     "--" if g.cost_vs_mid is None else fmt_signed_usd(-g.cost_vs_mid),
-                    f"${g.fees:.2f}" + (f" +{g.fees_unknown}?" if g.fees_unknown else ""),
+                    f"${g.fees:.2f}"
+                    + (f" +{g.fees_unknown}?" if g.fees_unknown else ""),
                 ]
                 for g in r.groups
             ],
@@ -77,9 +78,13 @@ def render_execution(r: ExecutionReport, limit: int = 10) -> str:
     for g in r.groups:
         tag = f"{g.mode}/{g.source}"
         if g.no_estimate:
-            notes.append(f"{tag}: {g.no_estimate} order(s) from before the pre-trade estimate was recorded (vs bound and fill rate only)")
+            notes.append(
+                f"{tag}: {g.no_estimate} order(s) from before the pre-trade estimate was recorded (vs bound and fill rate only)"
+            )
         if g.assumed_shares > 0:
-            notes.append(f"{tag}: {g.assumed_shares:g} shares booked at the order's limit with no trade record, left out of every price metric")
+            notes.append(
+                f"{tag}: {g.assumed_shares:g} shares booked at the order's limit with no trade record, left out of every price metric"
+            )
     lines += [""] + [c.yellow(f"  ⚠ {n}") for n in notes] if notes else []
     if r.orders:
         recent = r.orders[-limit:]

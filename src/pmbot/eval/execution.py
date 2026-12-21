@@ -93,7 +93,9 @@ class ExecutionGroup:
 
     @property
     def fill_rate(self) -> float | None:
-        return self.filled_final / self.requested_final if self.requested_final else None
+        return (
+            self.filled_final / self.requested_final if self.requested_final else None
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "fill_rate": self.fill_rate}
@@ -124,7 +126,9 @@ def _cost(action: str, fill: float | None, ref: float | None) -> float | None:
     return round(sign * (fill - ref), 6)
 
 
-def order_execution(order: dict[str, Any], fills: list[dict[str, Any]]) -> OrderExecution:
+def order_execution(
+    order: dict[str, Any], fills: list[dict[str, Any]]
+) -> OrderExecution:
     """The execution metrics of one order from its row and its fills."""
     priced = [f for f in fills if f["price_source"] not in ASSUMED_PRICE_SOURCES]
     priced_shares = sum(f["shares"] for f in priced)
@@ -190,7 +194,9 @@ def execution_report(
             fills[r["order_ref"]].append(dict(r))
 
     groups: dict[tuple[str, str], ExecutionGroup] = {}
-    sums: dict[tuple[str, str], dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    sums: dict[tuple[str, str], dict[str, float]] = defaultdict(
+        lambda: defaultdict(float)
+    )
     rows: list[OrderExecution] = []
     for o in orders:
         key = (o["mode"], o["source"])
