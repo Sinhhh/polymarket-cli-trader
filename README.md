@@ -327,7 +327,12 @@ Every fill stores its fee and where the figure comes from:
 | `actual` | A fee read from the exchange. The SDK gives rates, not the fee charged per trade, so nothing is `actual` yet. |
 | `unknown` | The market's fee schedule was not available (and every fill recorded before schema v4). The fee is blank, never counted as 0. |
 
-Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; the "Fee" column shows each fill's fee (`?` when unknown). The day's realized P&L used by the mandate's daily loss limit is **net of fees** (gross − the fees of the day's fills), and `pmbot mandate` prints today's fees with how many are unknown. `settle` and `calibration` report net P&L and the fees subtracted. Paper cash pays paper fees. `analyze`, `scan`, sizing and the backtests do not model fees yet.
+Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; the "Fee" column shows each fill's fee (`?` when unknown). The day's realized P&L used by the mandate's daily loss limit is **net of fees** (gross − the fees of the day's fills), and `pmbot mandate` prints today's fees with how many are unknown. `settle` and `calibration` report net P&L and the fees subtracted. Paper cash pays paper fees.
+
+`analyze` and `scan` also show the **edge net of fees**:
+- `scan`'s "Net" column (`net_edge` in `--json`) is the edge less the estimated taker fee per share at the market price, on the side the edge points to. A fee larger than the edge leaves 0, never an edge on the other side.
+- `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not, and when the market's fee schedule is unknown (`?`: net edge unknown, never taken as gross).
+- The net edge is reported and recorded in the decision history only. The signal, the scan filter and sort, alerts, Kelly sizing and the risk gates still use the gross edge; `review` and the backtests are gross.
 
 ### Backtesting
 

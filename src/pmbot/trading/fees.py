@@ -1,6 +1,6 @@
 """The one place that turns fee data into dollars. Everything that prices a fee
-(paper fills, live fills booked at submission or by `sync`, and later analyze
-and scans) calls this module; there is no second fee model.
+(paper fills, live fills booked at submission or by `sync`, and the edge net
+of fees in `analyze` and `scan`) calls this module; there is no second fee model.
 
 Model (see docs/architecture/fees.md for the SDK audit behind it):
 
@@ -29,16 +29,23 @@ FeeSource = Literal["actual", "estimated", "unknown"]
 FEE_DECIMALS = 5  # per match (exchange docs as quoted by two references; unverified)
 
 
+def fee_per_share(params: FeeParams, price: float, role: Role = "taker") -> float:
+    """Fee in dollars per share at one price, unrounded: for pricing an edge.
+    Booking a fill uses `match_fee`, which rounds per match."""
+    if not 0 < price < 1 or params.rate <= 0:
+        return 0.0
+    if role == "maker" and params.taker_only:
+        return 0.0
+    return params.rate * (price * (1.0 - price)) ** params.exponent
+
+
 def match_fee(
     params: FeeParams, *, shares: float, price: float, role: Role = "taker"
 ) -> float:
     """Fee in dollars of one match at one price."""
-    if shares <= 0 or not 0 < price < 1 or params.rate <= 0:
+    if shares <= 0:
         return 0.0
-    if role == "maker" and params.taker_only:
-        return 0.0
-    curve = (price * (1.0 - price)) ** params.exponent
-    return round(shares * params.rate * curve, FEE_DECIMALS)
+    return round(shares * fee_per_share(params, price, role), FEE_DECIMALS)
 
 
 @dataclass
