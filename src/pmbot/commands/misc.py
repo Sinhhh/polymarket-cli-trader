@@ -153,7 +153,11 @@ def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         f"  Brier (market)  {_f3(cal.brier_market)}",
         f"  Skill vs market {_pct_or_dash(cal.skill)}",
         f"  Realized P&L    {fmt_signed_usd(cal.realized_pnl)} net of ${cal.fees:.2f} fees"
-        + (f" ({cal.fees_unknown} positions with unknown fees)" if cal.fees_unknown else ""),
+        + (
+            f" ({cal.fees_unknown} positions with unknown fees)"
+            if cal.fees_unknown
+            else ""
+        ),
         "",
         format_table(
             [
