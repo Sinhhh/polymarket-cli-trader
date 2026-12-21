@@ -299,15 +299,14 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
 5. **Drawdown** — latest snapshot below `risk.max_drawdown`.
 6. **Sanity** — the market is not near-certain (outside `risk.min_market_prob`–`risk.max_market_prob`), and the model's gap to the market is not above `risk.max_edge` (usually a model error, such as a probability for the wrong side).
 
-Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
+Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): the circuit breaker (daily loss / drawdown, buys only, judged on a risk snapshot of the same account — paper or live — taken right before the order; if the live balance cannot be read the BUY is refused), the mandate (`mandate.max_shares_per_order`, `mandate.max_notional_per_order`, `mandate.max_daily_loss`) and the kill switch apply to **every** order, manual ones included. An estimate built on evidence grade D is flagged as mostly a prior, and a report that cites market or bookmaker odds (Kalshi, Polymarket, Betfair, sportsbooks, "implied probability" …) is flagged as possibly anchored to the crowd. Both are warnings, not gates; with `--json` they are in `data.warnings` and `data.market_odds_mentions`. A venue name alone (`Polymarket documentation`, `Kalshi's rules`) is not counted: it needs a price cue in the same sentence, and URLs are not scanned.
 
 The adaptive Kelly size is a **recommendation** in `analyze` and the agent's `analyze_market`. A direct `buy` or the agent's `place_order` can still order more shares, up to the mandate caps.
 
 ### Known Limitations
 
-- Direct `buy`/`sell` and the agent's `place_order` do not run the six risk gates; only `analyze` does. The mandate, kill switch and circuit breaker do apply to every order.
+- Direct `buy`/`sell` and the agent's `place_order` do not run the six risk gates; only `analyze` does. The mandate and kill switch apply to every order, the circuit breaker to every buy.
 - The kill switch blocks sells too, so it cannot be used to wind down exposure; `review` marks its suggested sells as blocked while it is on.
-- The circuit breaker reads the latest stored risk snapshot, which can be old.
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
 - Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
 - The book can move between `analyze` and the order. `execute_order` re-reads the book and the slippage cap bounds the price, but not whether the recommended size is still optimal.
@@ -602,6 +601,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
 | `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
+| `risk.max_snapshot_age_seconds` | `300` | A risk snapshot older than this never approves a buy |
 | `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
 | `shadow.enabled` | `true` | Open a shadow position for every `analyze` decision that passes the gates (needs `history.enabled`) |
 | `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |

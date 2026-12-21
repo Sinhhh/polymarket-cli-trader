@@ -42,8 +42,8 @@ def handle_portfolio(
     bankroll = get_bankroll(db, False)
     wallet = account_wallet()
     positions = list_wallet_positions(wallet)
-    snap = get_latest_snapshot(db)
-    cb = check_circuit_breaker(db)
+    snap = get_latest_snapshot(db, "live")
+    cb = check_circuit_breaker(db, "live")
     local = {p["asset_id"]: p for p in get_open_positions(db, False)}
     b = bankroll.balance
     assert b is not None

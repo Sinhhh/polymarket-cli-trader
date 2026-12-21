@@ -106,3 +106,38 @@ def _no_network_books(monkeypatch: pytest.MonkeyPatch) -> None:
         return real(m, fetcher, **kw)
 
     monkeypatch.setattr(analyze_mod, "fetch_books", fake)
+
+
+def fresh_live_snapshot(db: Any, **over: Any) -> None:
+    """A just-taken live risk snapshot with no losses, so a live BUY in a test is
+    judged on current account state without a wallet or network."""
+    from pmbot.db import now_sec
+    from pmbot.db.repo import insert_risk_snapshot
+
+    snap: dict[str, Any] = {
+        "timestamp": now_sec(),
+        "cash_balance": 1000.0,
+        "portfolio_value": 1000.0,
+        "open_exposure": 0.0,
+        "available_bankroll": 1000.0,
+        "daily_pnl": 0.0,
+        "drawdown_current": 0.0,
+        "drawdown_max": 0.0,
+        "positions_count": 0,
+        "circuit_breaker_on": 0,
+        "mode": "live",
+    }
+    snap.update(over)
+    insert_risk_snapshot(db, snap)
+
+
+@pytest.fixture
+def live_account(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Stand in for the live wallet refresh in execute_order(): writes a fresh live snapshot."""
+    import pmbot.trading.orders as orders_mod
+
+    monkeypatch.setattr(
+        orders_mod,
+        "refresh_risk_snapshot",
+        lambda db, paper: fresh_live_snapshot(db) if not paper else None,
+    )

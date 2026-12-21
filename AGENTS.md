@@ -123,7 +123,10 @@ around silently:
    gates; only `analyze` does. Adaptive Kelly is a recommended size, not a cap.
 2. The kill switch (`check_mandate`) is checked before the sell branch, so it
    blocks sells too and cannot be used to wind down exposure.
-3. The circuit breaker reads the latest stored risk snapshot, which can be old.
+3. (Fixed) Risk snapshots carry a `mode` (paper/live); the breaker and the
+   drawdown gate read only their own account's snapshot. A BUY refreshes the
+   snapshot first and fails closed if it cannot, or if it is older than
+   `risk.max_snapshot_age_seconds`.
 4. Live positions not opened through pmbot are missing from the local ledger:
    the concentration gate and `review` do not see them.
 5. Live partial fills: `orders.py` updates the ledger only when the order

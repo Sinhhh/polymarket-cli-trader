@@ -21,6 +21,7 @@ from ..db.repo import (
     audit,
     find_open_position,
     log_trade,
+    snapshot_mode,
 )
 from ..polymarket.normalize import is_tradable, num, round_to
 from ..polymarket.public import fetch_order_book
@@ -28,6 +29,7 @@ from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, PmOrderResult, Side
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import check_mandate
+from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
 
 
@@ -121,7 +123,22 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         )
 
     if action == "buy":
-        cb = check_circuit_breaker(db)
+        # A BUY is judged on fresh account state of ITS OWN mode: refresh the
+        # snapshot now, and fail closed when that is not possible.
+        mode = snapshot_mode(req.paper)
+        try:
+            refresh_risk_snapshot(db, req.paper)
+        except Exception as e:  # noqa: BLE001 — any failure means unknown state
+            audit(
+                db,
+                "ORDER_BLOCKED",
+                market.id,
+                {"reason": f"account state unavailable: {e}", "mode": mode},
+            )
+            raise OrderRejectedError(
+                f"Cannot refresh the {mode} account state ({e}); new exposure is blocked"
+            ) from e
+        cb = check_circuit_breaker(db, mode, require_fresh=True)
         if cb.active:
             raise OrderRejectedError(f"Circuit breaker active: {cb.reason}")
     mandate = check_mandate(

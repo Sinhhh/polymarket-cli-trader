@@ -163,6 +163,7 @@ class TestRiskGate:
                 "drawdown_current": 0.5,
                 "drawdown_max": 0.5,
                 "circuit_breaker_on": 0,
+                "mode": "live",
             },
         )
         r = risk_gate(market=make_market(), kelly=self.kelly(), db=db)

@@ -41,6 +41,8 @@ def paper_balance(db: sqlite3.Connection) -> PmBalance:
 def get_bankroll(db: sqlite3.Connection, paper: bool) -> Bankroll:
     if paper:
         b = paper_balance(db)
+        # The paper account has its own drawdown / daily P&L history: never the live one.
+        take_snapshot(db, b, "paper")
         return Bankroll(max(0.0, b.cash), "paper", b)
     if not has_trading_keys():
         return Bankroll(num_setting("paper.bankroll"), "hypothetical")
@@ -48,6 +50,14 @@ def get_bankroll(db: sqlite3.Connection, paper: bool) -> Bankroll:
 
     b = fetch_balance()
     take_snapshot(
-        db, b
+        db, b, "live"
     )  # keeps drawdown/daily-loss inputs fresh for the gate and circuit breaker
     return Bankroll(max(0.0, b.cash), "live", b)
+
+
+def refresh_risk_snapshot(db: sqlite3.Connection, paper: bool) -> Bankroll:
+    """Write a fresh risk snapshot for the account an order is about to use.
+    Live needs a wallet: without one there is no live account state to judge."""
+    if not paper and not has_trading_keys():
+        raise RuntimeError("no live wallet is configured")
+    return get_bankroll(db, paper)

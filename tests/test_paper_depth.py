@@ -117,7 +117,7 @@ class TestPaperSell:
 
 
 def test_live_orders_never_use_the_paper_simulator(
-    stub_book: Any, monkeypatch: pytest.MonkeyPatch
+    stub_book: Any, monkeypatch: pytest.MonkeyPatch, live_account: Any
 ) -> None:
     stub_book(BIDS, ASKS)
 

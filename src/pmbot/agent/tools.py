@@ -242,7 +242,9 @@ def _portfolio(_i: EmptyIn, ctx: ToolContext) -> Any:
         "mode": "paper" if ctx.paper else bankroll.source,
         "bankroll": bankroll,
         "positions": positions,
-        "circuit_breaker": check_circuit_breaker(ctx.db),
+        "circuit_breaker": check_circuit_breaker(
+            ctx.db, "paper" if ctx.paper else "live"
+        ),
         "mandate": mandate_status(ctx.db),
     }
 

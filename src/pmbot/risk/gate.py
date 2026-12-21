@@ -17,7 +17,7 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ..db.repo import get_latest_snapshot, get_open_positions
+from ..db.repo import get_latest_snapshot, get_open_positions, snapshot_mode
 from ..polymarket.normalize import market_probability
 from ..polymarket.types import PmMarket
 from ..utils.bot_config import num_setting
@@ -165,7 +165,8 @@ def risk_gate(
         )
     )
 
-    snap = get_latest_snapshot(db)
+    # paper=None (tests, callers without a mode) reads the live account, as before.
+    snap = get_latest_snapshot(db, snapshot_mode(bool(paper)))
     dd = snap["drawdown_current"] if snap else None
     if dd is None:
         checks.append(

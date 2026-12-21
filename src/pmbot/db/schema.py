@@ -1,11 +1,12 @@
 """Idempotent migrations. Bump SCHEMA_VERSION and append a step to add more.
-Same schema as the TypeScript version, so an existing polymarket-bot.db keeps working."""
+Same schema as the TypeScript version, so an existing polymarket-bot.db keeps working.
+"""
 
 from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -106,7 +107,8 @@ CREATE TABLE IF NOT EXISTS risk_snapshots (
   drawdown_current   REAL,
   drawdown_max       REAL,
   positions_count    INTEGER,
-  circuit_breaker_on INTEGER NOT NULL DEFAULT 0
+  circuit_breaker_on INTEGER NOT NULL DEFAULT 0,
+  mode               TEXT NOT NULL DEFAULT 'live' CHECK (mode IN ('paper','live'))
 );
 
 CREATE TABLE IF NOT EXISTS alerts (
@@ -132,8 +134,26 @@ CREATE TABLE IF NOT EXISTS audit_log (
 """
 
 
+def _columns(db: sqlite3.Connection, table: str) -> set[str]:
+    return {r[1] for r in db.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _migrate_v2(db: sqlite3.Connection) -> None:
+    """v2: risk snapshots carry their account mode. Rows written before v2 came
+    only from the live bankroll path, so they default to 'live'."""
+    if "mode" not in _columns(db, "risk_snapshots"):
+        db.execute(
+            "ALTER TABLE risk_snapshots ADD COLUMN mode TEXT NOT NULL DEFAULT 'live'"
+            " CHECK (mode IN ('paper','live'))"
+        )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_snapshots_mode ON risk_snapshots(mode, timestamp DESC)"
+    )
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
+    _migrate_v2(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
