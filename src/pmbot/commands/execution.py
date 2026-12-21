@@ -144,7 +144,10 @@ def _paper_vs_live(r: ExecutionReport) -> list[str]:
         return []
     lines = [
         "",
-        c.bold("Paper vs live") + c.dim(" — live orders: the paper estimate on the same book vs the real fills"),
+        c.bold("Paper vs live")
+        + c.dim(
+            " — live orders: the paper estimate on the same book vs the real fills"
+        ),
         format_table(
             [
                 Column("Source"),
@@ -163,7 +166,11 @@ def _paper_vs_live(r: ExecutionReport) -> list[str]:
                     str(g.orders),
                     f"{g.est_shares:g}",
                     f"{g.imm_shares:g}",
-                    "--" if g.immediate_ratio is None else f"{g.immediate_ratio * 100:.0f}%",
+                    (
+                        "--"
+                        if g.immediate_ratio is None
+                        else f"{g.immediate_ratio * 100:.0f}%"
+                    ),
                     f"{g.as_estimated} / {g.less} / {g.more}",
                     cents(g.price_gap),
                     cents(g.fee_gap),
@@ -176,9 +183,13 @@ def _paper_vs_live(r: ExecutionReport) -> list[str]:
     notes = []
     for g in r.paper_vs_live:
         if g.unresolved:
-            notes.append(f"{g.source}: {g.unresolved} live order(s) with an unknown outcome, not compared — run `pmbot sync`")
+            notes.append(
+                f"{g.source}: {g.unresolved} live order(s) with an unknown outcome, not compared — run `pmbot sync`"
+            )
         if g.no_estimate:
-            notes.append(f"{g.source}: {g.no_estimate} live order(s) from before the estimate was recorded, not compared")
+            notes.append(
+                f"{g.source}: {g.no_estimate} live order(s) from before the estimate was recorded, not compared"
+            )
     lines += [c.yellow(f"  ⚠ {n}") for n in notes]
     lines.append(
         c.dim(

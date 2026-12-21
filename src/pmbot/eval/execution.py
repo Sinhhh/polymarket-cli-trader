@@ -418,6 +418,12 @@ def paper_vs_live(
             g.price_gap = round(g.price_gap / g.price_gap_shares, 6)
         if g.fee_gap is not None:
             g.fee_gap = round(g.fee_gap / g.fee_gap_shares, 6)
-        for attr in ("est_shares", "imm_shares", "later_shares", "price_gap_shares", "fee_gap_shares"):
+        for attr in (
+            "est_shares",
+            "imm_shares",
+            "later_shares",
+            "price_gap_shares",
+            "fee_gap_shares",
+        ):
             setattr(g, attr, round(getattr(g, attr), 6))
     return rows, sorted(groups.values(), key=lambda g: g.source)
