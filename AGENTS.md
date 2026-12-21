@@ -130,7 +130,9 @@ around silently:
    snapshot first and fails closed if it cannot, or if it is older than
    `risk.max_snapshot_age_seconds`.
 4. Live positions not opened through pmbot are missing from the local ledger:
-   the concentration gate and `review` do not see them.
+   the concentration gate and `review` do not see them. (The total exposure
+   cap in `risk/exposure.py` does see them: it reads the wallet and open
+   orders, and refuses buys when it cannot.)
 5. Live partial fills: `orders.py` updates the ledger only when the order
    reports `matched`. Do not rely on live `review` exit suggestions until this
    is fixed.

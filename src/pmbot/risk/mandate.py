@@ -75,6 +75,7 @@ def mandate_status(db: sqlite3.Connection) -> dict[str, float | bool]:
         "max_shares_per_order": num_setting("mandate.max_shares_per_order"),
         "max_notional_per_order": num_setting("mandate.max_notional_per_order"),
         "max_daily_loss": num_setting("mandate.max_daily_loss"),
+        "max_total_exposure": num_setting("mandate.max_total_exposure"),
         "realized_pnl_today": round(realized_pnl_today(db, False), 2),
         "paper_realized_pnl_today": round(realized_pnl_today(db, True), 2),
     }

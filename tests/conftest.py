@@ -134,8 +134,10 @@ def fresh_live_snapshot(db: Any, **over: Any) -> None:
 @pytest.fixture
 def live_account(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Stand in for the live wallet refresh in execute_order(): writes a fresh live snapshot."""
+    import pmbot.risk.exposure as exposure_mod
     import pmbot.trading.orders as orders_mod
 
+    monkeypatch.setattr(exposure_mod, "live_sources", lambda: ([], []))
     monkeypatch.setattr(
         orders_mod,
         "refresh_risk_snapshot",

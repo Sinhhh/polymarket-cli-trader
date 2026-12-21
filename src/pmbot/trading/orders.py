@@ -28,7 +28,9 @@ from ..polymarket.public import fetch_order_book
 from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, PmOrderResult, Side
 from ..risk.circuit_breaker import check_circuit_breaker
+from ..risk.exposure import live_held_shares, measure_exposure
 from ..risk.mandate import check_mandate
+from ..utils.bot_config import num_setting
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
@@ -162,6 +164,49 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             },
         )
         raise OrderRejectedError(mandate.reason)
+
+    if action == "buy":
+        # Total exposure of this account, measured on its source of truth (the
+        # exchange for live). Unknown state never approves new exposure.
+        try:
+            exposure = measure_exposure(db, req.paper)
+        except Exception as e:  # noqa: BLE001 — any failure means unknown state
+            audit(
+                db,
+                "ORDER_BLOCKED",
+                market.id,
+                {"reason": f"exposure unavailable: {e}", "source": req.source},
+            )
+            raise OrderRejectedError(
+                f"Cannot measure total exposure ({e}); new exposure is blocked"
+            ) from e
+        cap = num_setting("mandate.max_total_exposure")
+        added = req.shares * bound
+        if exposure.total + added > cap + 1e-9:
+            reason = (
+                f"Total exposure ${exposure.total:.2f} + this order ${added:.2f} "
+                f"exceeds the cap of ${cap:.2f}"
+            )
+            audit(
+                db,
+                "ORDER_BLOCKED",
+                market.id,
+                {"reason": reason, "exposure": exposure.to_dict(), "added": added},
+            )
+            raise OrderRejectedError(reason)
+    elif not req.paper:
+        # A live SELL may not exceed the tokens the wallet holds, less those already
+        # offered in open sells. If the wallet cannot be read the exchange still
+        # refuses an oversell, so a sell (which only reduces exposure) is not blocked.
+        try:
+            held, offered = live_held_shares(asset_id)
+        except Exception:  # noqa: BLE001
+            held = offered = math.inf
+        if req.shares > held - offered + 1e-9:
+            raise OrderRejectedError(
+                f"Wallet holds {held:g} {side.upper()} shares ({offered:g} already offered "
+                f"in open sells); cannot sell {req.shares:g}"
+            )
 
     model_prob = req.model_prob
     if req.source in AI_SOURCES:
