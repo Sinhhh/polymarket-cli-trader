@@ -34,7 +34,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.max_book_age_seconds": 30,  # an order book older than this is not used to size
     "risk.max_quote_gap": 0.02,
     "risk.max_snapshot_age_seconds": 300,
-    "risk.wallet_index_lag_seconds": 300,  # live buys this recent count even if the wallet does not show them yet  # a risk snapshot older than this never approves a BUY  # warn when the Gamma quote and the CLOB best ask differ by more
+    "risk.wallet_index_lag_seconds": 300,
+    "orders.unknown_grace_seconds": 120,  # sync marks an unknown order rejected when the exchange has no trace of it after this  # live buys this recent count even if the wallet does not show them yet  # a risk snapshot older than this never approves a BUY  # warn when the Gamma quote and the CLOB best ask differ by more
     "mandate.kill_switch": False,
     "mandate.max_shares_per_order": 500,
     "mandate.max_notional_per_order": 100,  # dollars at risk per order

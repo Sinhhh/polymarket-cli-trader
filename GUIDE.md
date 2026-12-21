@@ -110,6 +110,7 @@ Commands bypass the AI agent and call Polymarket (and, for `analyze`/`scan`, you
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold | `/sell <slug> 10 45 yes` |
 | `cancel <order_id>` | Cancel a resting order | `/cancel 0xabc…` |
 | `orders` | Resting (open) orders on the exchange | `/orders` |
+| `sync` | Reconcile live orders, fills and wallet positions with the exchange | `/sync` |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker | `/portfolio --paper` |
 | `review` | Hold / exit / reassess for each open position (free; never trades) | `/review --paper` |
 | `trades` | Local trade ledger | `/trades --paper --limit 20` |
@@ -233,7 +234,7 @@ For each open position in pmbot's local ledger, `review` compares the model's pr
 | `WATCH` | within `review.ending_soon_hours` (24h) of the expected end |
 | `HOLD` | otherwise; `HOLD ⚠` when the edge is gone at the low end of the range |
 
-`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and live partial fills, are not in the ledger — check `pmbot portfolio` before acting on a live suggestion.
+`review` never places an order. EXIT and REASSESS print a suggested `pmbot sell … --paper|--live --slippage 0.02`: a marketable order priced from a fresh book when you run it, with the mode always spelled out (live is the default). While the kill switch is on, the suggestion is marked blocked, because the kill switch rejects sells too. Figures are a book snapshot, gross of fees. Live positions not opened through pmbot, and fills after an order was placed, enter the ledger when you run `pmbot sync` — run it before acting on a live suggestion.
 
 `--record` turns a review into a **shadow review**. It records one observation per position: the report, probability and range for the side held, hold edge, action, how many shares the bids absorb, the 2¢ slippage assumption and any data problems. It also writes the book it used to the day's snapshot file. It still never trades, and without `--record` nothing is written. Repeated runs are kept and linked; a run where nothing moved is marked `unchanged_since_prev`. Run it by hand, or from cron (see README, "Historical Data"): it is the raw material for comparing exit rules with holding to resolution later.
 

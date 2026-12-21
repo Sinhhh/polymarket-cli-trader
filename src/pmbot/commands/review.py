@@ -337,7 +337,7 @@ def build_review(
         )
     if not paper and not shadow:
         data.limitations.append(
-            "Live partial fills may not be reflected in the ledger: check `pmbot portfolio` before selling."
+            "Live fills since the last `pmbot sync` (resting or partially filled orders) are not in the ledger: run `pmbot sync` before selling."
         )
     if not positions:
         return data

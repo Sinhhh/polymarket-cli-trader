@@ -151,7 +151,10 @@ class TestShadowReview:
         obs = observations(db)
         assert [o["mode"] for o in obs] == ["paper", "live"]
         assert obs[1]["prev_event_id"] is None  # not chained to the paper position
-        assert "live ledger may miss partial fills" in obs[1]["data_warnings"]
+        assert (
+            "live fills since the last `pmbot sync` are not in the ledger"
+            in obs[1]["data_warnings"]
+        )
 
     def test_output_unchanged_apart_from_the_note(self, env: dict[str, Any]) -> None:
         db = env["db"]

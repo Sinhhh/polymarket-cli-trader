@@ -3,7 +3,11 @@ prompt, the agent's trade tool — calls execute_order(), which:
     1. validates the request against the market (tick, min size, tradability)
     2. checks the circuit breaker and the mandate (kill switch + hard caps)
     3. routes to the paper ledger or the live exchange
-    4. writes the trade ledger, local positions and the audit trail
+    4. records the order (orders table) before submitting, then books only what
+       executed (fills → positions + trades) and the audit trail.
+An order is not a fill: an unfilled or resting order changes no position and
+writes no `trades` row. A submission that times out is left 'unknown' and
+blocks further orders on the token until `pmbot sync` resolves it.
 """
 
 from __future__ import annotations
@@ -15,18 +19,11 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from ..db import now_sec
-from ..db.repo import (
-    apply_buy_fill,
-    apply_sell_fill,
-    audit,
-    find_open_position,
-    log_trade,
-    snapshot_mode,
-)
+from ..db.repo import audit, find_open_position, snapshot_mode
 from ..polymarket.normalize import is_tradable, num, round_to
 from ..polymarket.public import fetch_order_book
 from ..polymarket.trading import place_limit_order, place_market_order
-from ..polymarket.types import PmMarket, PmOrderResult, Side
+from ..polymarket.types import PmMarket, Side
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.exposure import live_held_shares, measure_exposure
 from ..risk.mandate import check_mandate
@@ -34,6 +31,16 @@ from ..utils.bot_config import num_setting
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import refresh_risk_snapshot
 from .execution import simulate_paper_fill
+from .ledger import (
+    create_order,
+    fills_for,
+    get_order_row,
+    record_fill,
+    status_for,
+    unresolved_orders,
+    update_order,
+)
+from .reconcile import reconcile_order
 
 
 @dataclass
@@ -68,6 +75,9 @@ class OrderOutcome:
     notional: float
     realized_pnl: float | None
     message: str
+    requested_shares: float | None = None
+    order_ref: int | None = None  # local orders.id
+    order_status: str | None = None  # lifecycle status in the local orders table
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,6 +85,11 @@ class OrderOutcome:
 
 class OrderRejectedError(Exception):
     pass
+
+
+class OrderUnknownError(OrderRejectedError):
+    """The order may or may not be on the exchange (timeout after submit).
+    Never resubmit: `pmbot sync` finds it."""
 
 
 def _on_tick(price: float, tick: float | None) -> bool:
@@ -258,12 +273,45 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
                 f"Paper account holds {held:g} {side.upper()} shares of this market; cannot sell {req.shares:g}"
             )
 
-    filled_shares = req.shares
+    mode = snapshot_mode(req.paper)
+    if not req.paper:
+        pending = unresolved_orders(db, "live", asset_id)
+        if pending:
+            raise OrderRejectedError(
+                f"Order #{pending[0]['id']} on this token has an unknown outcome: it may be "
+                "on the exchange. Run `pmbot sync` first — resubmitting could duplicate it."
+            )
+    order_type = "limit" if req.limit_price is not None else "market"
+    ref = create_order(
+        db,
+        {
+            "market_id": market.id,
+            "slug": market.slug,
+            "question": market.question,
+            "category": market.category,
+            "event_id": market.event_id,
+            "asset_id": asset_id,
+            "side": side,
+            "action": action,
+            "order_type": order_type,
+            "requested_shares": req.shares,
+            "limit_price": req.limit_price,
+            "bound": bound,
+            "mode": mode,
+            "source": req.source,
+            "model_prob": model_prob,
+            "market_prob": req.market_prob,
+        },
+    )
+    intent_id = get_order_row(db, ref)["intent_id"]
+
+    realized_pnl: float | None = None
     paper_note = ""
     if req.paper:
         # Paper fills walk the real book up to the bound (the limit, or touch ±
         # slippage): the same walk analyze sizes with and review estimates with.
-        # What the book cannot fill within the bound is not filled.
+        # What the book cannot fill within the bound is not filled, and paper
+        # orders never rest: the remainder is cancelled.
         est = simulate_paper_fill(book, action, req.shares, bound)
         filled_shares = math.floor(est.fillable_shares * 100 + 1e-6) / 100
         filled = filled_shares > 0 and est.gross_vwap is not None
@@ -274,106 +322,128 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         )
         partial = filled and filled_shares + 1e-9 < req.shares
         if not filled:
-            filled_shares = req.shares
+            filled_shares = 0.0
         elif partial:
             paper_note = f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${bound:.3f})"
-        result = PmOrderResult(
-            order_id=f"paper-{now_sec()}-{secrets.token_hex(3)}",
-            status=("partial" if partial else "matched") if filled else "unfilled",
-            making_amount=None,
-            taking_amount=None,
-            raw=None,
+        order_id: str | None = f"paper-{now_sec()}-{secrets.token_hex(3)}"
+        status = ("partial" if partial else "matched") if filled else "unfilled"
+        update_order(db, ref, exchange_order_id=order_id)
+        if filled:
+            booked = record_fill(
+                db,
+                ref,
+                fill_id=f"{intent_id}:paper",
+                shares=filled_shares,
+                price=fill_price,
+                price_source="paper_book",
+            )
+            realized_pnl = booked.realized_pnl if booked else None
+        update_order(
+            db, ref, status=status_for(req.shares, filled_shares, resting=False)
         )
     else:
-        if req.limit_price is not None:
-            result = place_limit_order(
-                asset_id=asset_id, side=action, price=req.limit_price, shares=req.shares
+        try:
+            if req.limit_price is not None:
+                result = place_limit_order(
+                    asset_id=asset_id,
+                    side=action,
+                    price=req.limit_price,
+                    shares=req.shares,
+                )
+            else:
+                amount = (
+                    round_to(req.shares * bound, 2) if action == "buy" else req.shares
+                )
+                result = place_market_order(
+                    asset_id=asset_id, side=action, amount=amount, price_limit=bound
+                )
+        except Exception as e:
+            if _definitely_not_placed(e):
+                update_order(db, ref, status="rejected", note=str(e)[:300])
+                audit(
+                    db,
+                    "ORDER_REJECTED",
+                    market.id,
+                    {"error": str(e), "order_ref": ref, "side": side, "action": action},
+                )
+                raise OrderRejectedError(f"Exchange rejected the order — {e}") from e
+            # Timeout / transport failure: the exchange may have accepted it.
+            update_order(db, ref, status="unknown", note=str(e)[:300])
+            audit(
+                db,
+                "ORDER_UNKNOWN",
+                market.id,
+                {"error": str(e), "order_ref": ref, "side": side, "action": action},
             )
-        else:
-            amount = round_to(req.shares * bound, 2) if action == "buy" else req.shares
-            result = place_market_order(
-                asset_id=asset_id, side=action, amount=amount, price_limit=bound
-            )
+            raise OrderUnknownError(
+                f"Order #{ref}: the submission outcome is unknown ({type(e).__name__}: {e}). "
+                "It may be on the exchange. Run `pmbot sync` — do not resubmit."
+            ) from e
         if result.error:
+            update_order(db, ref, status="rejected", note=result.error[:300])
             audit(
                 db,
                 "ORDER_REJECTED",
                 market.id,
                 {
                     "error": result.error,
+                    "order_ref": ref,
                     "side": side,
                     "action": action,
                     "shares": req.shares,
                 },
             )
             raise OrderRejectedError(f"Exchange rejected the order — {result.error}")
-        filled = result.status == "matched"
-        fill_price = (
-            req.limit_price
-            if req.limit_price is not None
-            else (touch if touch is not None else bound)
-        )
-        # A matched order reports what changed hands: on a BUY the maker side is
-        # pUSD and the taker side is shares; on a SELL it is the reverse. Use the
-        # real average price and size when they are present.
+        order_id = result.order_id or None
+        status = result.status
+        update_order(db, ref, exchange_order_id=order_id)
+        # A matched post reports what changed hands: on a BUY the maker side is
+        # pUSD and the taker side is shares; on a SELL the reverse. Book exactly
+        # that — never the requested size or an estimated price.
         making, taking = (
             num(result.making_amount) or 0.0,
             num(result.taking_amount) or 0.0,
         )
-        if filled and making > 0 and taking > 0:
+        if order_id and making > 0 and taking > 0:
             usd, sh = (making, taking) if action == "buy" else (taking, making)
-            fill_price = round_to(usd / sh, 4)
-            filled_shares = round_to(sh, 2)
-
-    realized_pnl: float | None = None
-    # Positions are recorded for fills only; resting limit orders show up under `orders`.
-    if filled:
-        if action == "buy":
-            apply_buy_fill(
+            booked = record_fill(
                 db,
-                {
-                    "market_id": market.id,
-                    "slug": market.slug,
-                    "question": market.question,
-                    "category": market.category,
-                    "event_id": market.event_id,
-                    "asset_id": asset_id,
-                    "side": side,
-                    "shares": filled_shares,
-                    "price": fill_price,
-                    "paper": req.paper,
-                    "model_prob": model_prob,
-                    "market_prob": req.market_prob,
-                },
+                ref,
+                fill_id=f"{order_id}:{sh:.6f}",
+                shares=round(sh, 6),
+                price=round(usd / sh, 6),
+                price_source="post_response",
             )
-        else:
-            realized_pnl = apply_sell_fill(
-                db, market.id, side, filled_shares, fill_price, req.paper
-            )
-    notional = round_to(filled_shares * fill_price, 2)
-    log_trade(
-        db,
-        {
-            "timestamp": now_sec(),
-            "market_id": market.id,
-            "slug": market.slug,
-            "question": market.question,
-            "category": market.category,
-            "asset_id": asset_id,
-            "side": side,
-            "action": action,
-            "shares": filled_shares,
-            "price": fill_price,
-            "notional": notional,
-            "order_type": "limit" if req.limit_price is not None else "market",
-            "order_id": result.order_id or None,
-            "status": result.status,
-            "paper": 1 if req.paper else 0,
-            "realized_pnl": realized_pnl,
-            "model_prob": model_prob,
-            "market_prob": req.market_prob,
-        },
+            realized_pnl = booked.realized_pnl if booked else None
+        # Then read the order back: later fills, or the exact filled size when the
+        # response had no amounts. If that fails, the order stays to be synced.
+        try:
+            if not order_id:
+                raise RuntimeError("the exchange returned no order id")
+            reconcile_order(db, ref)
+        except Exception as e:  # noqa: BLE001
+            row = get_order_row(db, ref)
+            settled = status == "live" and row["filled_shares"] == 0
+            fallback = "open" if settled else "unknown"
+            if (
+                status == "matched"
+                and order_type == "market"
+                and row["filled_shares"] > 0
+            ):
+                fallback = "filled"  # FAK: what did not match was killed
+            update_order(db, ref, status=fallback, note=f"read-back failed: {e}"[:300])
+            if fallback == "unknown":
+                paper_note = " — fill not confirmed yet: run `pmbot sync`"
+
+    row = get_order_row(db, ref)
+    filled_shares = row["filled_shares"]
+    fills = fills_for(db, ref)
+    fill_price = (
+        round_to(sum(f["shares"] * f["price"] for f in fills) / filled_shares, 4)
+        if fills and filled_shares > 0
+        else (req.limit_price if req.limit_price is not None else bound)
     )
+    notional = round_to(filled_shares * fill_price, 2)
     audit(
         db,
         "PAPER_ORDER" if req.paper else "ORDER_PLACED",
@@ -383,21 +453,55 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             "side": side,
             "action": action,
             "shares": req.shares,
+            "filled_shares": filled_shares,
             "price": fill_price,
-            "status": result.status,
-            "orderId": result.order_id,
+            "status": status,
+            "order_status": row["status"],
+            "orderId": order_id,
+            "order_ref": ref,
         },
+    )
+    shown = (
+        f"{filled_shares:g} {side.upper()} @ ${fill_price:.3f}"
+        if filled_shares > 0
+        else f"{req.shares:g} {side.upper()} @ ${fill_price:.3f} (nothing filled)"
     )
     return OrderOutcome(
         ok=True,
         paper=req.paper,
-        order_id=result.order_id or None,
-        status=result.status,
+        order_id=order_id,
+        status=status,
         side=side,
         action=action,
         shares=filled_shares,
         price=fill_price,
         notional=notional,
         realized_pnl=realized_pnl,
-        message=f"{'[PAPER] ' if req.paper else ''}{action.upper()} {filled_shares:g} {side.upper()} @ ${fill_price:.3f} — {result.status}{paper_note}",
+        message=f"{'[PAPER] ' if req.paper else ''}{action.upper()} {shown} — {status}{paper_note}",
+        requested_shares=req.shares,
+        order_ref=ref,
+        order_status=row["status"],
+    )
+
+
+def _definitely_not_placed(e: Exception) -> bool:
+    """True only when the error proves the exchange did not accept the order:
+    a 4xx rejection (not a timeout) or a failure before anything was sent."""
+    from polymarket import errors as pe
+
+    from ..polymarket.trading import TradingNotConfiguredError
+
+    if isinstance(e, pe.RequestRejectedError):
+        return 400 <= e.status < 500 and e.status != 408
+    return isinstance(
+        e,
+        (
+            pe.UserInputError,
+            pe.SigningError,
+            pe.CancelledSigningError,
+            pe.InsufficientAllowanceError,
+            pe.InsufficientLiquidityError,
+            pe.RateLimitError,
+            TradingNotConfiguredError,
+        ),
     )

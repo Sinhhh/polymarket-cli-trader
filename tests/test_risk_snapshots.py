@@ -15,7 +15,7 @@ from pmbot.polymarket.types import PmBalance
 from pmbot.risk.circuit_breaker import check_circuit_breaker, take_snapshot
 from pmbot.trading.bankroll import get_bankroll
 from pmbot.trading.orders import OrderRejectedError, execute_order
-from test_paper_depth import ASKS, BIDS, req, stub_book  # noqa: F401
+from test_paper_depth import ASKS, BIDS, req
 
 
 def bal(value: float) -> PmBalance:
@@ -66,7 +66,7 @@ def test_stale_or_missing_snapshot_never_approves_when_freshness_is_required() -
     assert not check_circuit_breaker(db, "live", require_fresh=True).active
 
 
-def test_paper_buy_ignores_a_tripped_live_breaker(stub_book: Any) -> None:  # noqa: F811
+def test_paper_buy_ignores_a_tripped_live_breaker(stub_book: Any) -> None:
     stub_book(BIDS, ASKS)
     db = create_db(":memory:")
     fresh_live_snapshot(db, drawdown_current=0.9)
@@ -74,7 +74,7 @@ def test_paper_buy_ignores_a_tripped_live_breaker(stub_book: Any) -> None:  # no
     assert o.status == "matched"
 
 
-def test_live_buy_without_a_wallet_fails_closed(stub_book: Any) -> None:  # noqa: F811
+def test_live_buy_without_a_wallet_fails_closed(stub_book: Any) -> None:
     stub_book(BIDS, ASKS)
     db = create_db(":memory:")
     fresh_live_snapshot(db)  # an old wallet's snapshot is not current account state

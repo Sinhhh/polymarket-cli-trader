@@ -129,13 +129,14 @@ around silently:
    drawdown gate read only their own account's snapshot. A BUY refreshes the
    snapshot first and fails closed if it cannot, or if it is older than
    `risk.max_snapshot_age_seconds`.
-4. Live positions not opened through pmbot are missing from the local ledger:
-   the concentration gate and `review` do not see them. (The total exposure
-   cap in `risk/exposure.py` does see them: it reads the wallet and open
-   orders, and refuses buys when it cannot.)
-5. Live partial fills: `orders.py` updates the ledger only when the order
-   reports `matched`. Do not rely on live `review` exit suggestions until this
-   is fixed.
+4. Live positions not opened through pmbot enter the local ledger only when
+   `pmbot sync` imports them (origin 'wallet', the wallet's average price);
+   until then the concentration gate and `review` do not see them. The total
+   exposure cap (`risk/exposure.py`) always does: it reads the wallet and open
+   orders, and refuses buys when it cannot.
+5. Live fills after submission (resting limit orders, partial fills) are
+   booked by `pmbot sync`, not in the background: run it before relying on
+   the live ledger. Fees are not modelled (fills carry fee NULL).
 6. Sizing uses the CLOB books at analyze time. The book can move before the
    order; `execute_order` re-reads it and the slippage cap bounds the price,
    not the size.
@@ -156,11 +157,19 @@ around silently:
   after the close or the scheduled end are not scored.
 - `RESOLUTION` events are written only for outcomes the exchange marks
   resolved, once per market, keeping the close time apart from `observed_at`.
+- Orders are not fills (`trading/ledger.py`). `execute_order()` writes an
+  `orders` row ('submitting') BEFORE submitting; only fills — each with a
+  unique `fill_id` — move positions and write `trades` rows, in one
+  transaction. Never book a requested size or an estimated price as a fill.
+  A submission that fails without proof of rejection is 'unknown': it blocks
+  orders on that token, counts at worst case in the exposure cap, and is
+  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it.
 - History code never imports or calls `execute_order()`. Shadow positions are
   audit events only: never ledger rows, never orders, and `review --shadow`
   suggests no sells.
 - Paper fills: the paper branch of `execute_order()` walks the book through
-  `trading/execution.simulate_paper_fill` (partial fills are `partial`). The live
+  `trading/execution.simulate_paper_fill` (partial fills are `partial`; paper
+  orders never rest, the remainder is cancelled). The live
   branch never calls it. Sizing, paper fills and `review`'s liquidation
   estimate share `trading/execution.py`; keep them on that one walk.
 - Sizing: `analyze` sizes only on the CLOB books (`kelly_on_books`, walking

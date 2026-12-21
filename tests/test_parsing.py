@@ -30,6 +30,12 @@ class TestParseArgs:
         assert a.min_edge == pytest.approx(0.07)
         assert a.limit == 5
 
+    def test_sync_command(self) -> None:
+        a = parse_args(["sync", "--json"])
+        assert a.command == "sync" and a.json
+        with pytest.raises(ArgError):
+            parse_args(["sync", "--nope"])
+
     def test_unknown_flag_or_command(self) -> None:
         with pytest.raises(ArgError):
             parse_args(["search", "--nope"])

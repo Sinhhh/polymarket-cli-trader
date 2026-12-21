@@ -381,9 +381,7 @@ class TestBuildReview:
         apply_buy_fill(db, fill(paper=False))
         assert len(build_review(db, paper=True).rows) == 1
         live = build_review(db, paper=False)
-        assert len(live.rows) == 1 and any(
-            "partial fills" in x for x in live.limitations
-        )
+        assert len(live.rows) == 1 and any("pmbot sync" in x for x in live.limitations)
 
     def test_never_places_an_order_and_renders(self, env: dict[str, Any]) -> None:
         db = create_db(":memory:")

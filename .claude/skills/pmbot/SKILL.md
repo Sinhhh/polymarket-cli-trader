@@ -185,7 +185,7 @@ Reading `review` rows:
 - `liquidatable_shares` / `unliquidated_shares`: what the bids can absorb now. Never quote a VWAP as the price for the whole position.
 - `suggested_command` is a suggestion, not an order. Treat it like any sell: run the safety checklist and, for live, wait for explicit confirmation of that exact command. If `suggestion_blocked` is set (kill switch), say the sell will be rejected.
 - RESEARCH / REFRESH: `pmbot review --refresh` (or `analyze`) costs research runs — ask before running it.
-- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) partial fills may be missing.
+- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) fills since the last `pmbot sync` may be missing — suggest `pmbot sync --live` first.
 
 ## Output Specifications
 

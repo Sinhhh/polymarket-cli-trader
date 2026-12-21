@@ -10,7 +10,9 @@ LIVE: the exchange is the source of truth, never the local ledger alone:
     3. live BUY fills pmbot recorded within `risk.wallet_index_lag_seconds`:
        the Data API indexes new positions with a delay, so a just-filled order
        may be neither an open order nor a wallet position yet. Counting it can
-       double-count for that window; that errs on the safe side.
+       double-count for that window; that errs on the safe side;
+    4. every local BUY whose submission outcome is unknown, at its full size and
+       bound (worst case) until `pmbot sync` resolves it.
 If any live source cannot be read, the caller must refuse the BUY."""
 
 from __future__ import annotations
@@ -23,6 +25,12 @@ from typing import Any
 from ..db import now_sec
 from ..db.repo import get_open_positions
 from ..utils.bot_config import num_setting
+
+
+def unresolved_buy_worst_case(db: sqlite3.Connection, mode: str) -> float:
+    from ..trading.ledger import unresolved_buy_worst_case as worst
+
+    return worst(db, mode)
 
 
 @dataclass
@@ -75,10 +83,16 @@ def live_exposure(db: sqlite3.Connection) -> Exposure:
         if str(o.side).upper() == "BUY"
     )
     recent = recent_live_buy_fills(db)
+    unknown = unresolved_buy_worst_case(db, "live")
     return Exposure(
         "live",
-        held + resting + recent,
-        {"positions": held, "open_buy_orders": resting, "recent_fills": recent},
+        held + resting + recent + unknown,
+        {
+            "positions": held,
+            "open_buy_orders": resting,
+            "recent_fills": recent,
+            "unknown_orders": unknown,
+        },
     )
 
 

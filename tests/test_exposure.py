@@ -13,7 +13,7 @@ from pmbot.db.repo import log_trade
 from pmbot.trading import orders
 from pmbot.trading.orders import OrderRejectedError, execute_order
 from pmbot.utils.bot_config import set_bot_setting
-from test_paper_depth import req, stub_book  # noqa: F401
+from test_paper_depth import req
 
 BIDS = [("0.48", "100000")]
 ASKS = [("0.50", "100000")]
@@ -31,8 +31,8 @@ def order(side: str, price: float, size: float, filled: float, asset: str = "a")
 def live(
     monkeypatch: pytest.MonkeyPatch,
     live_account: Any,
-    stub_book: Any,  # noqa: F811
-) -> Any:  # noqa: F811
+    stub_book: Any,
+) -> Any:
     """A live wallet whose positions/open orders the test sets; orders 'match' at the limit."""
     stub_book(BIDS, ASKS)
     state: dict[str, Any] = {"positions": [], "orders": []}
@@ -60,8 +60,8 @@ def live(
 class TestPaper:
     def test_split_orders_cannot_walk_past_the_cap(
         self,
-        stub_book: Any,  # noqa: F811
-    ) -> None:  # noqa: F811
+        stub_book: Any,
+    ) -> None:
         stub_book(BIDS, ASKS)
         set_bot_setting("mandate.max_total_exposure", 300)
         db = create_db(":memory:")
@@ -73,7 +73,7 @@ class TestPaper:
         assert n.fetchone()[0] == 1
 
     def test_paper_never_reads_the_live_account(
-        self, stub_book: Any, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+        self, stub_book: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         stub_book(BIDS, ASKS)
 
@@ -83,7 +83,7 @@ class TestPaper:
         monkeypatch.setattr(exposure_mod, "live_sources", boom)
         assert execute_order(create_db(":memory:"), req(shares=10)).ok
 
-    def test_sells_are_not_capped(self, stub_book: Any) -> None:  # noqa: F811
+    def test_sells_are_not_capped(self, stub_book: Any) -> None:
         stub_book(BIDS, ASKS)
         db = create_db(":memory:")
         execute_order(db, req(shares=200, limit_price=0.5))

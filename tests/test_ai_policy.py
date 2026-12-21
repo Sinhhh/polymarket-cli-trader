@@ -14,8 +14,8 @@ from pmbot.db import create_db
 from pmbot.db.repo import get_open_positions
 from pmbot.trading.orders import OrderRejectedError, execute_order
 from pmbot.utils.bot_config import set_bot_setting
-from test_history import Prov, analyze, home, output, prov  # noqa: F401
-from test_paper_depth import req, stub_book  # noqa: F401
+from test_history import Prov, analyze, output
+from test_paper_depth import req
 
 BIDS = [("0.48", "1000")]
 ASKS = [("0.52", "100000")]
@@ -35,21 +35,36 @@ def audits(db: Any, type_: str) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-def researched(home: Path, prov: Prov, stub_book: Any) -> Any:  # noqa: F811
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def prov(monkeypatch: pytest.MonkeyPatch) -> Prov:
+    import pmbot.research as research
+
+    p = Prov(output())  # P(yes) = 0.6
+    monkeypatch.setattr(research, "create_research_provider", lambda model=None: p)
+    return p
+
+
+@pytest.fixture
+def researched(home: Path, prov: Prov, stub_book: Any) -> Any:
     stub_book(BIDS, ASKS)
     db = create_db(":memory:")
     analyze(db)  # stores a fresh report: P(yes) = 0.6 against a 0.5 market
     return db
 
 
-def test_manual_cli_order_needs_no_research(stub_book: Any) -> None:  # noqa: F811
+def test_manual_cli_order_needs_no_research(stub_book: Any) -> None:
     stub_book(BIDS, ASKS)
     db = create_db(":memory:")
     assert execute_order(db, req(shares=10)).status == "matched"
 
 
 def test_agent_order_without_research_is_refused_and_audited(
-    stub_book: Any,  # noqa: F811
+    stub_book: Any,
 ) -> None:
     stub_book(BIDS, ASKS)
     db = create_db(":memory:")

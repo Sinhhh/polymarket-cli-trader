@@ -61,6 +61,11 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     ),
     "cancel": ("cancel <order-id>", "Cancel a resting order.", None),
     "orders": ("orders", "Open (resting) orders on the exchange.", None),
+    "sync": (
+        "sync",
+        "Reconcile live orders, fills and wallet positions with the exchange.",
+        None,
+    ),
     "portfolio": (
         "portfolio [--paper] [--verbose]",
         "Balance, positions, P&L, drawdown, circuit breaker, mandate.",
@@ -144,7 +149,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
     ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
-    ("Trade", ["buy", "sell", "cancel", "orders"]),
+    ("Trade", ["buy", "sell", "cancel", "orders", "sync"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
     ("Other", ["chat", "init"]),

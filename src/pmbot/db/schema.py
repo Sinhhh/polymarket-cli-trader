@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -151,9 +151,71 @@ def _migrate_v2(db: sqlite3.Connection) -> None:
     )
 
 
+_DDL_V3 = """
+-- One row per order pmbot submits (or tries to): the intent, its exchange id
+-- once known, and where it is in its lifecycle. An order is not a fill.
+CREATE TABLE IF NOT EXISTS orders (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  intent_id         TEXT NOT NULL UNIQUE,
+  exchange_order_id TEXT UNIQUE,
+  market_id         TEXT NOT NULL,
+  slug              TEXT,
+  question          TEXT,
+  category          TEXT,
+  event_id          TEXT,
+  asset_id          TEXT NOT NULL,
+  side              TEXT NOT NULL CHECK (side IN ('yes','no')),
+  action            TEXT NOT NULL CHECK (action IN ('buy','sell')),
+  order_type        TEXT NOT NULL,
+  requested_shares  REAL NOT NULL,
+  limit_price       REAL,
+  bound             REAL NOT NULL,
+  filled_shares     REAL NOT NULL DEFAULT 0,
+  status            TEXT NOT NULL CHECK (status IN (
+                      'submitting','open','partially_filled','filled',
+                      'cancelled','rejected','expired','unknown')),
+  mode              TEXT NOT NULL CHECK (mode IN ('paper','live')),
+  source            TEXT NOT NULL,
+  model_prob        REAL,
+  market_prob       REAL,
+  note              TEXT,
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(mode, status);
+CREATE INDEX IF NOT EXISTS idx_orders_asset ON orders(asset_id, status);
+
+-- One row per executed quantity, keyed so the same fill can never be booked twice.
+CREATE TABLE IF NOT EXISTS fills (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  fill_id      TEXT NOT NULL UNIQUE,
+  order_ref    INTEGER NOT NULL REFERENCES orders(id),
+  shares       REAL NOT NULL CHECK (shares > 0),
+  price        REAL NOT NULL,
+  fee          REAL,
+  price_source TEXT NOT NULL,
+  mode         TEXT NOT NULL CHECK (mode IN ('paper','live')),
+  timestamp    INTEGER NOT NULL,
+  trade_ref    INTEGER REFERENCES trades(id)
+);
+CREATE INDEX IF NOT EXISTS idx_fills_order ON fills(order_ref);
+"""
+
+
+def _migrate_v3(db: sqlite3.Connection) -> None:
+    """v3: orders and fills tables; positions record where they came from
+    ('pmbot' fills, or 'wallet' when imported from a live wallet by `sync`)."""
+    db.executescript(_DDL_V3)
+    if "origin" not in _columns(db, "positions"):
+        db.execute(
+            "ALTER TABLE positions ADD COLUMN origin TEXT NOT NULL DEFAULT 'pmbot'"
+        )
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
+    _migrate_v3(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

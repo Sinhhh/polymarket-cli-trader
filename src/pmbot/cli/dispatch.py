@@ -26,6 +26,7 @@ from ..commands.misc import (
 from ..commands.portfolio import handle_portfolio
 from ..commands.review import handle_review
 from ..commands.scan import handle_edges, handle_scan
+from ..commands.sync import handle_sync
 from ..commands.trade import (
     handle_cancel,
     handle_orders,
@@ -107,6 +108,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_cancel(a)
     if cmd == "orders":
         return handle_orders()
+    if cmd == "sync":
+        return handle_sync(a, db, paper)
     if cmd in ("portfolio", "status"):
         return handle_portfolio(a, db, paper)
     if cmd == "review":

@@ -171,9 +171,10 @@ Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` | Cancel a resting order |
 | `orders` | Open (resting) orders on the exchange |
+| `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
 | `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
-| `trades` | Local trade ledger |
+| `trades` | Local trade ledger: executed fills only (an unfilled or resting order is an order, not a trade) |
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations |
@@ -308,9 +309,9 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 - Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate and kill switch apply to every order, the circuit breaker to every buy.
 - The kill switch blocks sells too, so it cannot be used to wind down exposure; `review` marks its suggested sells as blocked while it is on.
 - Live positions not opened through pmbot are not in the local ledger: the concentration gate and `review` do not see them.
-- Live partial fills: the ledger is updated only when an order reports `matched`. Until that is fixed, check `pmbot portfolio` before acting on a live `review` suggestion.
+- Live fills that happen after an order is placed (a resting limit order, the rest of a partial fill) are booked when you run `pmbot sync`, which also resolves orders whose submission timed out and imports wallet positions opened outside pmbot. Run it before acting on a live `review` suggestion.
 - The book can move between `analyze` and the order. `execute_order` re-reads the book and the slippage cap bounds the price, but not whether the recommended size is still optimal.
-- Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders are unchanged: they go to the exchange, and live partial fills remain the limitation above.
+- Paper fills are simulated against the visible book with no queue position, latency or market impact beyond the levels taken, so they are still optimistic. Live orders go to the exchange; their later fills are booked by `sync`.
 - With order-book depth, fractional Kelly has no single definition. pmbot uses multiplier × the log-optimal share count, which equals the usual formula on a single-level book.
 - The pre-event gate knows an event's start only for sports markets. Elsewhere it relies on the scheduled end, so an event that happens early in an `OPEN_WINDOW` market is not detected.
 
@@ -604,6 +605,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
 | `risk.max_snapshot_age_seconds` | `300` | A risk snapshot older than this never approves a buy |
 | `risk.wallet_index_lag_seconds` | `300` | Live buys this recent count toward total exposure even before the wallet shows them |
+| `orders.unknown_grace_seconds` | `120` | `sync` marks an order whose submission timed out as rejected once the exchange shows no trace of it after this long |
 | `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
 | `shadow.enabled` | `true` | Open a shadow position for every `analyze` decision that passes the gates (needs `history.enabled`) |
 | `history.book_levels` | `5` | Order-book levels per side kept in a snapshot (`0` = no book snapshots) |
