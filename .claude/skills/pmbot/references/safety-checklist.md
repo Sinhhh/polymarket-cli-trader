@@ -21,13 +21,13 @@ Never:
 
 ## Paper or Live
 
-pmbot trades live by default. It uses the paper ledger only when:
-- the command has `--paper`, or
-- `PM_BOT_PAPER=true` is set and the command does not have `--live`.
+pmbot uses the paper ledger by default. A command trades live only when:
+- it has `--live`, or
+- `PM_BOT_LIVE=true` is set with a usable private key, `PM_BOT_PAPER` is not `true`, and the command does not have `--paper`.
 
 Before any order, state which of the two applies. If the user has not said "live", use `--paper`.
 
-`cancel` and `orders` always act on the live exchange; paper orders fill immediately or not at all, so there is nothing to cancel.
+`cancel` and `orders` act on the live exchange whenever a private key is set (only `cancel --all --paper` skips it); paper orders fill immediately or not at all, so there is nothing to cancel.
 
 ## Live Trade Gate
 

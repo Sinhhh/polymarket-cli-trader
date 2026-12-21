@@ -13,6 +13,7 @@ from ..polymarket.public import resolve_market
 from ..polymarket.trading import cancel_all_orders, cancel_order, list_open_orders
 from ..research import latest_report
 from ..trading.orders import OrderOutcome, OrderRequest, execute_order
+from ..utils.env import has_trading_keys
 from ..utils.fmt import Column, c, fmt_price, fmt_signed_usd, format_table
 from .types import CommandResult
 
@@ -67,7 +68,10 @@ def handle_cancel(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> Command
     if a.all:
         if a.positionals:
             raise ArgError("Usage: cancel <order-id>   or   cancel --all")
-        if paper:
+        # Paper orders never rest. Only an explicit --paper (or no wallet) skips
+        # the exchange: with live opt-in, a bare `cancel --all` after `kill`
+        # defaults to paper, and must still cancel the resting live orders.
+        if a.paper is True or (paper and not has_trading_keys()):
             return CommandResult(
                 {"canceled": []},
                 "Paper orders never rest: there is nothing to cancel.",

@@ -77,8 +77,28 @@ def test_cancel_all(monkeypatch: pytest.MonkeyPatch) -> None:
     assert r.data["canceled"] == ["a", "b"]
     n = db.execute("SELECT COUNT(*) FROM audit_log WHERE type='CANCEL_ALL'")
     assert n.fetchone()[0] == 1
+    monkeypatch.delenv("POLYMARKET_PRIVATE_KEY", raising=False)
     paper = handle_cancel(parse_args(["cancel", "--all"]), db, True)
     assert paper.data["canceled"] == []
+
+
+def test_cancel_all_reaches_the_exchange_when_paper_is_only_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live is opt-in, so a bare `cancel --all` after `kill` runs in paper mode
+    by default. With a wallet configured it must still cancel the live orders;
+    only an explicit --paper skips the exchange."""
+    db = create_db(":memory:")
+    monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "ab" * 32)
+    monkeypatch.setattr(trade_cmd, "cancel_all_orders", lambda: ["a"])
+    r = handle_cancel(parse_args(["cancel", "--all"]), db, True)
+    assert r.data["canceled"] == ["a"]
+    explicit = handle_cancel(parse_args(["cancel", "--all", "--paper"]), db, True)
+    assert explicit.data["canceled"] == []
+
+
+def test_cancel_all_errors() -> None:
+    db = create_db(":memory:")
     with pytest.raises(ArgError):
         handle_cancel(parse_args(["cancel", "x", "--all"]), db, False)
     with pytest.raises(ArgError):

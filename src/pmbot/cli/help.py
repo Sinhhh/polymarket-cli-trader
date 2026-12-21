@@ -180,7 +180,7 @@ def build_help(topic: str | None = None) -> str:
     lines += [
         c.bold("Global flags"),
         "  --json        JSON envelope output for scripts and agents",
-        "  --paper       use the paper ledger (or set PM_BOT_PAPER=true); --live forces live",
+        "  --paper       use the paper ledger (the default); --live trades live (or set PM_BOT_LIVE=true)",
         "  --yes, -y     skip confirmation prompts",
         "  --model M     LLM for research and chat (default claude-opus-5-5)",
         "",

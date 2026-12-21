@@ -206,7 +206,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 |------|-------------|
 | `--json` | JSON output for scripts and agents |
 | `--refresh` | Force a fresh research run (analyze) |
-| `--paper` / `--live` | Use the paper ledger / force live (default: paper when `PM_BOT_PAPER` is set or there is no usable private key, live otherwise) |
+| `--paper` / `--live` | Use the paper ledger / trade live for this command. Paper is the default: live needs `--live`, or `PM_BOT_LIVE=true` with a usable private key (`PM_BOT_PAPER=true` still wins) |
 | `--yes`, `-y` | Skip confirmation prompts (required for orders in `--json` mode) |
 | `--verbose` | Verbose output (market description, performance in portfolio) |
 | `--dry-run` | Cached research only — no new research runs (scan, watch --scan) |
@@ -457,7 +457,7 @@ Shadow positions still cover only markets someone analyzed. Their sizes follow t
 
 ### Paper Mode
 
-Set `PM_BOT_PAPER=true` in your `.env` (or pass `--paper`) to route orders to the local paper ledger. Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) every command defaults to paper, as if `PM_BOT_PAPER=true`, and sizes against a hypothetical `paper.bankroll`; only an explicit `--live` asks for live, and that is refused.
+Paper is the default: orders go to the local paper ledger unless you pass `--live` or set `PM_BOT_LIVE=true` (and `PM_BOT_PAPER=true` forces paper even then). Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) paper sizes against a hypothetical `paper.bankroll`; an explicit `--live` is refused.
 
 ## Scripting & Parallel Use
 
@@ -565,7 +565,8 @@ chmod 600 ~/.polymarket-bot/.env
 | `POLYMARKET_PRIVATE_KEY` | Signer private key (0x + 64 hex) — only for live trading. A placeholder or malformed key disables live trading |
 | `POLYMARKET_WALLET` | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `POLYMARKET_API_SECRET` / `POLYMARKET_API_PASSPHRASE` | Reuse existing CLOB API credentials instead of deriving them |
-| `PM_BOT_PAPER` | `true` routes orders to the paper ledger |
+| `PM_BOT_LIVE` | `true` makes live trading the default (needs a usable private key); otherwise live needs `--live` on each command |
+| `PM_BOT_PAPER` | `true` forces the paper ledger, even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | Data directory (default `~/.polymarket-bot`) |
 | `OPENAI_API_KEY` | OpenAI |
 | `GOOGLE_API_KEY` | Google (Gemini) |
@@ -574,7 +575,9 @@ chmod 600 ~/.polymarket-bot/.env
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
 | `TAVILY_API_KEY` | Tavily web search for non-Claude research and the agent |
 
-> **Note:** With a valid private key and `PM_BOT_PAPER` unset, orders are **live**. Without a usable key they default to paper (each still asks for confirmation unless `--yes`).
+> **Note:** Live trading is opt-in. A private key alone does not make orders live: pass `--live`, or set `PM_BOT_LIVE=true`. Every order still asks for confirmation unless `--yes`.
+>
+> **Upgrading:** earlier versions traded live whenever a valid key was set and `PM_BOT_PAPER` was not `true` (`pmbot init` wrote `PM_BOT_PAPER=false` for live). That no longer opts in: commands now default to paper and print a notice on stderr. Add `PM_BOT_LIVE=true` to your `.env` (or re-run `pmbot init`) to keep live as the default. `pmbot cancel --all` still cancels the live orders without `--live`.
 
 ### Research Budget
 

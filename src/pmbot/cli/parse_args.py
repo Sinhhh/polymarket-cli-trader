@@ -92,7 +92,9 @@ class ParsedArgs:
     positionals: list[str] = field(default_factory=list)
     json: bool = False
     refresh: bool = False
-    paper: bool | None = None  # None → use PM_BOT_PAPER
+    paper: bool | None = (
+        None  # None → default_paper_mode() (PM_BOT_LIVE / PM_BOT_PAPER)
+    )
     yes: bool = False  # skip confirmations
     verbose: bool = False
     dry_run: bool = False
