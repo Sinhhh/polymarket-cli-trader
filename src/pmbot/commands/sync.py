@@ -45,8 +45,17 @@ def handle_sync(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandRe
         lines.append(
             f"  Resolved, awaiting redemption in the wallet (not imported): {len(r.resolved)}"
         )
+    for m in r.pending:
+        lines.append(c.dim(f"  Pending: {m}"))
     for m in r.mismatches:
         lines.append(c.yellow(f"  Mismatch: {m}"))
+    if r.mismatch_assets:
+        lines.append(
+            c.yellow(
+                "  Live buys of a mismatched token are refused until a sync finds "
+                "the ledger and the wallet in agreement."
+            )
+        )
     for e in r.errors:
         lines.append(c.red(f"  Error: {e}"))
     lines.append(
