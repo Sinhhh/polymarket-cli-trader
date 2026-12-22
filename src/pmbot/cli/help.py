@@ -104,6 +104,14 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Sync resolutions: settle local/paper positions and label edge history with outcomes.",
         None,
     ),
+    "fee-check": (
+        "fee-check [--limit N]",
+        "Read-only: does each top market's Gamma fee schedule match the exchange's (CLOB)? Only matching markets can be bought by analyze or the agent.",
+        "Checks the top N tradable markets by 24h volume (default 50, max 200) with the same check that\n"
+        "runs before every AI BUY: Gamma fee schedule vs the CLOB market's fee parameters, read through\n"
+        "the SDK. Statuses: match, mismatch, unknown on Gamma, no condition id, CLOB unavailable.\n"
+        "Net Kelly sizes only 'match' markets; it never falls back to the gross edge. --json lists every market.",
+    ),
     "execution": (
         "execution [--paper|--live] [--days N] [--limit N]",
         "Execution quality: how orders filled against the book they were placed on (slippage vs mid, touch, the pre-trade estimate and the bound; fill rate; fees). Metrics only.",
@@ -167,7 +175,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
     ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
-    ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution"]),
+    ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
     ("Other", ["chat", "init"]),

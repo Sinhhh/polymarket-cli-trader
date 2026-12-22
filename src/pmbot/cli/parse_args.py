@@ -27,6 +27,7 @@ COMMANDS = (
     "orders",
     "sync",
     "execution",
+    "fee-check",
     "portfolio",
     "review",
     "trades",
