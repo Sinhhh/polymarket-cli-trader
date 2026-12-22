@@ -163,6 +163,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `history <ref> [1h\|6h\|1d\|1w\|1m\|max]` | YES price history as a sparkline |
 | `analyze <ref>` | Deep research → independent probability with a plausible range and three method estimates → edge vs. market → half- or quarter-Kelly size → 6 risk gates. Offers to place the trade when every gate passes. `--refresh` forces a new research run |
 | `scan` | Research the most active markets and rank them by edge; raises alerts above `alerts.min_edge`. `--dry-run` uses cached research only (free) |
+| `arb-scan [event]` | Research only: across the outcomes of neg-risk events (top `--limit` by 24h volume, default 50, or one event), price the YES-on-all and NO-on-all baskets on the real books, net of fees, and say which events are structurally verified. Never places an order. See [Event Baskets](#event-baskets) |
 | `edges` | Latest stored edge per market (no research, no cost) |
 | `watch <ref>` | Live order-book ticker for one market |
 | `watch --scan` | Recurring edge scan every `--interval` minutes |
@@ -260,8 +261,21 @@ pmbot history cfb-uconn-flatl-2026-12-18-total-67pt5 1w
 pmbot analyze https://polymarket.com/event/<event-slug>/<market-slug> --paper
 pmbot scan --limit 15 --min-edge 5 --category Sports
 pmbot scan --dry-run                     # re-rank cached research only (free)
+pmbot arb-scan --limit 100               # basket prices across neg-risk outcomes (no research, no orders)
+pmbot arb-scan fed-decision-in-march-2027  # one event
 pmbot edges --min-edge 5                 # stored edges, no research
 ```
+
+### Event Baskets
+
+`pmbot arb-scan` looks across the outcomes of one event instead of at a single market. It needs no LLM and never places, previews or sizes an order.
+
+- **Structural only.** An event is *verified* when exactly one of its outcomes must resolve YES: a neg-risk event that is **not augmented** (an augmented event can hold placeholder or "Other" outcomes and gain new ones), every outcome open, active and accepting orders, no resolution in progress, and not a cumulative ("by date") event. Every other event is listed with the reason and not priced. Nothing is inferred from similar wording.
+- **Baskets without CTF operations**, bought as a taker and held to resolution: **YES on every outcome** pays exactly $1 per basket; **NO on every outcome** pays exactly $(n − 1).
+- **Priced on the books, not the touch.** Every leg holds the same number of shares. Baskets are added while the summed marginal ask plus taker fee is below the payoff; that size is then priced with the same book walk and per-match fees as paper fills. "Touch" columns show the best asks only, for comparison.
+- **Fees verified, or no size.** Each leg's Gamma fee schedule is checked against the CLOB's (as in [Net Kelly](#net-kelly)). An unverified leg, or an event whose `negRiskFeeBips` is set (its meaning is not audited), leaves the basket unsized: never priced gross.
+- **Reported:** size, cost, profit, profit per basket, whether a book ran out (`depth`), whether the size is below an outcome's minimum order, **leg risk** (the worst P&L if one leg does not fill), days to the latest end date and a simple yearly return. Resolution risks (50-50 or disputed resolutions, different end dates) are in `--json`.
+- **Recommendation:** `monitor` (a positive net edge on the current books) or `reject`. Prices are a REST snapshot and faster traders take most gaps within seconds, so `monitor` is a candidate to watch, not a fill. Each scan is recorded (`ARB_SCAN`) so later versions can measure how long candidates last. There is no paper trading of baskets.
 
 ### Pre-Event Gate
 
@@ -493,6 +507,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
 | `SHADOW_OPEN` | an `analyze` decision passes the gates with a CLOB size (one open per market) | the hypothetical position: side, shares, entry VWAP, cost, the decision and report it came from, sizing policy |
+| `ARB_SCAN` | each `arb-scan` | the structurally verified events checked, with each basket's touch edges, size, cost, profit and fee source; the count of unverified events |
 | `REVIEW_OBSERVATION` | `review --record` (`mode` paper, live or shadow) | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
 
 - **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing prices on these same books. With `history.book_levels 0` they are still fetched for sizing, and only the snapshot file is skipped.
@@ -741,7 +756,7 @@ Default model is `claude-opus-5-5`. Switch with `--model`, `DEFAULT_MODEL`, or `
 .venv/bin/mypy src                 # Type checking
 ```
 
-Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `eval` (settlement, Brier, log loss, backtest, forecast evaluation, calibration), `history` (point-in-time events and order-book snapshots), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
+Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `arb` (event basket research, no orders), `eval` (settlement, Brier, log loss, backtest, forecast evaluation, calibration), `history` (point-in-time events and order-book snapshots), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
 
 ## Telemetry
 

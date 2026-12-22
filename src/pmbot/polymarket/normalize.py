@@ -180,7 +180,15 @@ def normalize_event(e: Any) -> PmEvent:
         liquidity=_num0(_get(e, "metrics", "liquidity")),
         markets=[normalize_market(m) for m in (_get(e, "markets") or ())],
         tags=tags,
+        neg_risk=_opt_bool(_get(e, "trading", "neg_risk")),
+        neg_risk_augmented=_opt_bool(_get(e, "trading", "neg_risk_augmented")),
+        cumulative_markets=_opt_bool(_get(e, "trading", "cumulative_markets")),
+        neg_risk_fee_bips=num(_get(e, "trading", "neg_risk_fee_bips")),
     )
+
+
+def _opt_bool(v: Any) -> bool | None:
+    return None if v is None else bool(v)
 
 
 def normalize_book(b: Any) -> PmOrderBook:

@@ -37,6 +37,10 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/trading/` — `orders.py` (`execute_order`, the single order
   chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
   used by `review`).
+- `src/pmbot/arb/` — event intelligence, research only (v0.7): `relations.py`
+  (structural verification of an event's outcomes), `baskets.py` (YES-on-all /
+  NO-on-all baskets at a common size on real asks, with fees), `scanner.py`
+  (`arb-scan`, ARB_SCAN history events). See "Event Basket Invariants".
 - `src/pmbot/history/` — point-in-time data for backtesting: `store.py`
   (events in `audit_log`, order-book snapshots in
   `PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl`), `events.py` (forecast, decision,
@@ -245,6 +249,24 @@ around silently:
   and the read-only `pmbot fee-check` report both use it.
   `tests/test_net_kelly.py` checks `fee_per_share` against the SDK's
   `adjust_buy_amount_for_fees`; update both when the SDK pin moves.
+
+## Event Basket Invariants (`arb/`)
+
+- `arb/` is research only: it never imports `trading.orders`, never calls
+  `execute_order`, and never sizes, previews or places an order
+  (`tests/test_arb.py` checks the imports). A basket cannot go through the
+  order chokepoint as it stands (the correlation gate refuses a second leg of a
+  neg-risk event; AI buys need a report and a Kelly cap per market).
+- Only `arb/relations.py` decides that a relation is verified, from Gamma
+  structure (neg-risk, not augmented, every outcome open and tradable, no
+  resolution in progress, not cumulative) — never from wording or an LLM.
+  An unverified event is never priced.
+- Baskets are priced with `trading/execution.walk_buy` and `trading/fees` at a
+  common share count; the best ask alone never decides. A leg fee not verified
+  against the CLOB (`clob_fees.check_fee_schedule`), or a set
+  `negRiskFeeBips`, leaves the basket unsized: no gross fallback.
+- No paper trades for baskets. A later simulation is a separate shadow ledger,
+  and only after persistence across scans (`ARB_SCAN`) is measured.
 
 ## Historical Data Invariants
 

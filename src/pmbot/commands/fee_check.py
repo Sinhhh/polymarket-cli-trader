@@ -88,7 +88,9 @@ def fee_check_report(limit: int = DEFAULT_LIMIT) -> FeeCheckReport:
         skipped_untradable=len(markets) - len(tradable),
         counts={s: counts.get(s, 0) for s in STATUSES},
         sizable=counts.get("match", 0),
-        charging=sum(1 for r in rows if r.status == "match" and (r.gamma_rate or 0) > 0),
+        charging=sum(
+            1 for r in rows if r.status == "match" and (r.gamma_rate or 0) > 0
+        ),
         rows=rows,
     )
 
@@ -115,7 +117,9 @@ LABELS: dict[str, str] = {
 
 
 def render_fee_check(r: FeeCheckReport) -> str:
-    head = c.bold(f"Fee schedule check — {r.checked} tradable top markets ({r.checked_at})")
+    head = c.bold(
+        f"Fee schedule check — {r.checked} tradable top markets ({r.checked_at})"
+    )
     if not r.checked:
         return f"{head}\nNo tradable markets returned."
     pct = r.sizable / r.checked * 100

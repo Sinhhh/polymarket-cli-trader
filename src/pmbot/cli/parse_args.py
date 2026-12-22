@@ -19,6 +19,7 @@ COMMANDS = (
     "history",
     "analyze",
     "scan",
+    "arb-scan",
     "edges",
     "watch",
     "buy",

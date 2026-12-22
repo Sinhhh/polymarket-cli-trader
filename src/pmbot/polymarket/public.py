@@ -308,8 +308,12 @@ def list_events(
         req["tag_slug"] = tag_slug
     if end_date_max:
         req["end_date_max"] = end_date_max
-    page = public_client().list_events(**req).first_page()
-    return [normalize_event(e) for e in page.items][:limit]
+    out: list[PmEvent] = []
+    for page in public_client().list_events(**req):
+        out.extend(normalize_event(e) for e in page.items)
+        if len(out) >= limit or not page.items:
+            break
+    return out[:limit]
 
 
 @dataclass
@@ -351,6 +355,23 @@ def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:
 
 def fetch_order_book(asset_id: str) -> PmOrderBook:
     return normalize_book(public_client().get_order_book(asset_id=asset_id))
+
+
+BOOKS_PER_REQUEST = 50
+
+
+def fetch_order_books(asset_ids: list[str]) -> dict[str, PmOrderBook]:
+    """Several books in one request per chunk (the CLOB's POST /books), keyed by
+    asset id. An asset the CLOB returns no book for is absent from the result."""
+    out: dict[str, PmOrderBook] = {}
+    ids = list(dict.fromkeys(asset_ids))
+    for i in range(0, len(ids), BOOKS_PER_REQUEST):
+        for raw in public_client().get_order_books(
+            token_ids=ids[i : i + BOOKS_PER_REQUEST]
+        ):
+            book = normalize_book(raw)
+            out[book.asset_id] = book
+    return out
 
 
 def fetch_executable_price(asset_id: str, side: Literal["buy", "sell"]) -> float | None:

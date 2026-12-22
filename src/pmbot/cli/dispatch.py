@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from types import FrameType
 
 from ..commands.analyze import AnalyzeData, handle_analyze
+from ..commands.arb_scan import handle_arb_scan
 from ..commands.discovery import (
     handle_book,
     handle_events,
@@ -122,6 +123,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_settle(db)
     if cmd == "execution":
         return handle_execution(a, db)
+    if cmd == "arb-scan":
+        return handle_arb_scan(a, db)
     if cmd == "fee-check":
         return handle_fee_check(a)
     if cmd == "calibration":
