@@ -64,7 +64,9 @@ def classify_event(ev: PmEvent) -> EventRelation:
     if any(not m.neg_risk for m in ms):
         reasons.append("an outcome market is not flagged neg-risk")
     resolving = sum(
-        1 for m in ms if not m.closed and (m.uma_resolution_status or m.resolution_status)
+        1
+        for m in ms
+        if not m.closed and (m.uma_resolution_status or m.resolution_status)
     )
     if resolving:
         reasons.append(

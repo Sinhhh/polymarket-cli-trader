@@ -86,14 +86,17 @@ def _levels(asks: list[BookLevel], fee: FeeParams) -> list[tuple[float, float]]:
     out: list[tuple[float, float]] = []
     floor = 0.0
     for lv in sorted(
-        (lv for lv in asks if 0 < lv.price < 1 and lv.size > _EPS), key=lambda lv: lv.price
+        (lv for lv in asks if 0 < lv.price < 1 and lv.size > _EPS),
+        key=lambda lv: lv.price,
     ):
         floor = max(floor, lv.price + fee_per_share(fee, lv.price))
         out.append((floor, lv.size))
     return out
 
 
-def basket_size(levels: list[list[tuple[float, float]]], payoff: float) -> tuple[float, bool]:
+def basket_size(
+    levels: list[list[tuple[float, float]]], payoff: float
+) -> tuple[float, bool]:
     """Baskets bought while the summed marginal net cost is below the payoff.
     Returns (size, depth_limited)."""
     idx = [0] * len(levels)
@@ -120,10 +123,22 @@ def price_basket(
     """Price the YES-on-all or NO-on-all basket of one event's outcomes."""
     n = len(legs)
     payoff = 1.0 if kind == "yes_all" else float(n - 1)
-    bests = [min((lv.price for lv in leg.asks if 0 < lv.price < 1 and lv.size > 0), default=None) for leg in legs]
-    touch = None if any(b is None for b in bests) else sum(b for b in bests if b is not None)
+    bests = [
+        min(
+            (lv.price for lv in leg.asks if 0 < lv.price < 1 and lv.size > 0),
+            default=None,
+        )
+        for leg in legs
+    ]
+    touch = (
+        None
+        if any(b is None for b in bests)
+        else sum(b for b in bests if b is not None)
+    )
     unknown = fee_unknown_reason or (
-        "a leg's fee schedule is unknown" if any(leg.fee is None for leg in legs) else None
+        "a leg's fee schedule is unknown"
+        if any(leg.fee is None for leg in legs)
+        else None
     )
     touch_net = None
     if touch is not None and unknown is None:
@@ -175,7 +190,14 @@ def price_basket(
         est = walk_buy(leg.asks, size)
         q = fill_fee(leg.fee, [(s, p, "taker") for s, p in est.matches])
         fills.append(
-            LegFill(leg.market_id, leg.label, est.fillable_shares, est.gross_vwap, est.gross_cost, q.fee)
+            LegFill(
+                leg.market_id,
+                leg.label,
+                est.fillable_shares,
+                est.gross_vwap,
+                est.gross_cost,
+                q.fee,
+            )
         )
     gross = sum(f.gross_cost for f in fills)
     fee = round(sum(f.fee or 0.0 for f in fills), 5)

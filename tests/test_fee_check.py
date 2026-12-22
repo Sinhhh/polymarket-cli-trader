@@ -21,7 +21,11 @@ def markets(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         make_market(id="1", slug="match", condition_id=CID["a"], fee=FeeParams(0.02)),
         make_market(id="2", slug="free", condition_id=CID["b"], fee=NO_FEES),
         make_market(
-            id="3", slug="differs", condition_id=CID["c"], fee=FeeParams(0.02), neg_risk=True
+            id="3",
+            slug="differs",
+            condition_id=CID["c"],
+            fee=FeeParams(0.02),
+            neg_risk=True,
         ),
         make_market(id="4", slug="unknown", condition_id=CID["d"], fee=None),
         make_market(id="5", slug="down", condition_id=CID["e"], fee=FeeParams(0.02)),

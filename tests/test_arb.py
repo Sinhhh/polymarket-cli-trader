@@ -66,7 +66,9 @@ def event(n: int = 3, markets: list[Any] | None = None, **over: Any) -> PmEvent:
     return PmEvent(**{**kw, **over})
 
 
-def leg(asks: list[tuple[float, float]], fee: FeeParams | None = NO_FEES, **kw: Any) -> LegBook:
+def leg(
+    asks: list[tuple[float, float]], fee: FeeParams | None = NO_FEES, **kw: Any
+) -> LegBook:
     return LegBook(
         market_id=kw.pop("market_id", "m"),
         label=kw.pop("label", "x"),
@@ -107,7 +109,9 @@ class TestRelations:
             ({"uma_resolution_status": "proposed"}, "resolution in progress"),
         ],
     )
-    def test_one_outcome_that_breaks_it(self, over: dict[str, Any], reason: str) -> None:
+    def test_one_outcome_that_breaks_it(
+        self, over: dict[str, Any], reason: str
+    ) -> None:
         ms = [outcome(0), outcome(1), outcome(2, **over)]
         rel = classify_event(event(markets=ms))
         assert not rel.verified and any(reason in r for r in rel.reasons)
@@ -116,7 +120,10 @@ class TestRelations:
         assert not classify_event(event(1)).verified
 
     def test_different_end_dates_are_a_risk_not_a_rejection(self) -> None:
-        ms = [outcome(0, end_date="2027-01-01T00:00:00Z"), outcome(1, end_date="2027-06-01T00:00:00Z")]
+        ms = [
+            outcome(0, end_date="2027-01-01T00:00:00Z"),
+            outcome(1, end_date="2027-06-01T00:00:00Z"),
+        ]
         rel = classify_event(event(markets=ms))
         assert rel.verified and any("different dates" in r for r in rel.risks)
 
@@ -155,11 +162,16 @@ class TestBasketPricing:
         assert q.touch_net_edge == pytest.approx(0.04 - fee_unit)
         assert q.size == 1000
         expected_fee = 3 * (
-            fill_fee(FEES, [(s, p, "taker") for s, p in walk_buy(legs[0].asks, 1000).matches]).fee or 0
+            fill_fee(
+                FEES, [(s, p, "taker") for s, p in walk_buy(legs[0].asks, 1000).matches]
+            ).fee
+            or 0
         )
         assert q.fee == pytest.approx(expected_fee, abs=1e-5)
         assert q.profit == pytest.approx(1000 - 960 - expected_fee, abs=1e-4)
-        heavy = price_basket("yes_all", [leg([(0.32, 1000)], FeeParams(0.2)) for _ in range(3)])
+        heavy = price_basket(
+            "yes_all", [leg([(0.32, 1000)], FeeParams(0.2)) for _ in range(3)]
+        )
         assert heavy.touch_gross_edge == pytest.approx(0.04) and heavy.touch_net_edge < 0  # type: ignore[operator]
         assert heavy.size == 0 and heavy.profit is None
 
@@ -174,7 +186,9 @@ class TestBasketPricing:
         assert q.fee_source == "unknown" and q.size == 0 and q.profit is None
         assert q.touch_gross_edge == pytest.approx(0.1) and q.touch_net_edge is None
         q2 = price_basket(
-            "yes_all", [leg([(0.3, 100)]) for _ in range(3)], fee_unknown_reason="bips set"
+            "yes_all",
+            [leg([(0.3, 100)]) for _ in range(3)],
+            fee_unknown_reason="bips set",
         )
         assert q2.size == 0 and "bips set" in (q2.note or "")
 
@@ -183,7 +197,9 @@ class TestBasketPricing:
         assert q.size == 0 and q.touch_cost is None and "no ask" in (q.note or "")
 
     def test_leg_risk_is_the_worst_one_missing_leg(self) -> None:
-        q = price_basket("yes_all", [leg([(0.2, 100)]), leg([(0.3, 100)]), leg([(0.4, 100)])])
+        q = price_basket(
+            "yes_all", [leg([(0.2, 100)]), leg([(0.3, 100)]), leg([(0.4, 100)])]
+        )
         # missing the cheapest leg (the 0.2 outcome wins): paid 70, receive 0
         assert q.leg_risk_pnl == pytest.approx(-70)
         n = price_basket("no_all", [leg([(0.6, 100)]) for _ in range(4)])
@@ -199,7 +215,9 @@ class TestBasketPricing:
 
 def book(asset: str, asks: list[tuple[float, float]]) -> PmOrderBook:
     lv = [BookLevel(p, s) for p, s in asks]
-    return PmOrderBook(asset, [], lv, None, lv[0].price if lv else None, None, None, None)
+    return PmOrderBook(
+        asset, [], lv, None, lv[0].price if lv else None, None, None, None
+    )
 
 
 @pytest.fixture
@@ -232,10 +250,19 @@ def scan_env(monkeypatch: pytest.MonkeyPatch, home: Path) -> dict[str, Any]:
 class TestArbScan:
     def test_only_structural_events_are_priced(self, scan_env: dict[str, Any]) -> None:
         r = scanner.run_arb_scan(create_db(":memory:"), limit=10)
-        assert (r.events_checked, r.neg_risk_events, r.structural, r.monitor) == (3, 2, 1, 1)
+        assert (r.events_checked, r.neg_risk_events, r.structural, r.monitor) == (
+            3,
+            2,
+            1,
+            1,
+        )
         good = r.rows[0]
         assert good.slug == "good" and good.recommendation == "monitor"
-        assert good.best == "yes_all" and good.yes_all and good.yes_all.profit == pytest.approx(10)
+        assert (
+            good.best == "yes_all"
+            and good.yes_all
+            and good.yes_all.profit == pytest.approx(10)
+        )
         assert good.no_all and good.no_all.profit is None  # 2.1 for a payoff of 2
         aug = next(x for x in r.rows if x.slug == "aug")
         assert aug.yes_all is None and "augmented" in aug.why
@@ -247,7 +274,11 @@ class TestArbScan:
         monkeypatch.setattr(clob_fees, "clob_fee_params", lambda cid: FeeParams(0.05))
         good = scanner.run_arb_scan(create_db(":memory:"), limit=10).rows[0]
         assert good.recommendation == "reject" and "fee unknown" in good.why
-        assert good.yes_all and good.yes_all.size == 0 and good.yes_all.fee_source == "unknown"
+        assert (
+            good.yes_all
+            and good.yes_all.size == 0
+            and good.yes_all.fee_source == "unknown"
+        )
 
     def test_neg_risk_fee_bips_are_not_assumed(self, scan_env: dict[str, Any]) -> None:
         ev = event(3, slug="good", neg_risk_fee_bips=25.0)
@@ -271,14 +302,18 @@ class TestArbScan:
         assert r.neg_risk_events == 0 and "not neg-risk" in " ".join(r.warnings)
 
     def test_render(self, scan_env: dict[str, Any]) -> None:
-        text = arb_scan.render_arb_scan(scanner.run_arb_scan(create_db(":memory:"), limit=10))
+        text = arb_scan.render_arb_scan(
+            scanner.run_arb_scan(create_db(":memory:"), limit=10)
+        )
         assert "1 structurally verified, 1 to monitor" in text
         assert "monitor" in text and "augmented neg-risk event" in text
         assert "never places an order" in text
 
     def test_limit_is_bounded(self) -> None:
         with pytest.raises(ArgError):
-            arb_scan.handle_arb_scan(parse_args(["arb-scan", "--limit", "500"]), create_db(":memory:"))
+            arb_scan.handle_arb_scan(
+                parse_args(["arb-scan", "--limit", "500"]), create_db(":memory:")
+            )
 
 
 def test_the_arb_package_never_touches_the_order_path() -> None:
@@ -286,4 +321,6 @@ def test_the_arb_package_never_touches_the_order_path() -> None:
     for f in src.glob("*.py"):
         text = f.read_text()
         assert "execute_order" not in text.replace("`trading.orders.execute_order`", "")
-        assert "trading.orders" not in text.replace("`trading.orders.execute_order`", "")
+        assert "trading.orders" not in text.replace(
+            "`trading.orders.execute_order`", ""
+        )

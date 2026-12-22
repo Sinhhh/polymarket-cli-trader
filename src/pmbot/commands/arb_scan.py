@@ -67,7 +67,11 @@ def _structural(rows: list[ArbRow]) -> str:
                 "--" if r.days_to_end is None else f"{r.days_to_end:.0f}",
                 "--" if r.yearly_return is None else f"{r.yearly_return * 100:.1f}%",
                 _usd(_leg_risk(r), True),
-                c.green(r.recommendation) if r.recommendation == "monitor" else r.recommendation,
+                (
+                    c.green(r.recommendation)
+                    if r.recommendation == "monitor"
+                    else r.recommendation
+                ),
             ]
             for r in rows
         ],
@@ -75,7 +79,9 @@ def _structural(rows: list[ArbRow]) -> str:
 
 
 def _best(r: ArbRow) -> BasketQuote | None:
-    return r.yes_all if r.best == "yes_all" else r.no_all if r.best == "no_all" else None
+    return (
+        r.yes_all if r.best == "yes_all" else r.no_all if r.best == "no_all" else None
+    )
 
 
 def _leg_risk(r: ArbRow) -> float | None:

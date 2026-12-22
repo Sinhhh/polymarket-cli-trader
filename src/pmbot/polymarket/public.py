@@ -366,7 +366,9 @@ def fetch_order_books(asset_ids: list[str]) -> dict[str, PmOrderBook]:
     out: dict[str, PmOrderBook] = {}
     ids = list(dict.fromkeys(asset_ids))
     for i in range(0, len(ids), BOOKS_PER_REQUEST):
-        for raw in public_client().get_order_books(token_ids=ids[i : i + BOOKS_PER_REQUEST]):
+        for raw in public_client().get_order_books(
+            token_ids=ids[i : i + BOOKS_PER_REQUEST]
+        ):
             book = normalize_book(raw)
             out[book.asset_id] = book
     return out

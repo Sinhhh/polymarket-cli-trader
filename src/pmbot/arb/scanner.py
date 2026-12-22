@@ -161,7 +161,11 @@ def run_arb_scan(
         key=lambda r: (
             r.recommendation != "monitor",
             r.verification != "structural",
-            -max((q.profit or 0.0) for q in (r.yes_all, r.no_all) if q) if r.yes_all else 0.0,
+            (
+                -max((q.profit or 0.0) for q in (r.yes_all, r.no_all) if q)
+                if r.yes_all
+                else 0.0
+            ),
         )
     )
     rep = ArbScanReport(
@@ -173,7 +177,9 @@ def run_arb_scan(
         rows=rows,
     )
     if event_ref and not neg:
-        rep.warnings.append("This event is not neg-risk: no structural relation to check.")
+        rep.warnings.append(
+            "This event is not neg-risk: no structural relation to check."
+        )
     if history_enabled():
         err = record_event(db, ARB_SCAN, None, _record(rep))
         if err:
