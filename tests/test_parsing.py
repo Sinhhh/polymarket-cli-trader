@@ -49,6 +49,13 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["execution", "--mode", "x", "--nope"])
 
+    def test_fee_check_command(self) -> None:
+        a = parse_args(["fee-check", "--limit", "20", "--json"])
+        assert a.command == "fee-check" and a.limit == 20 and a.json
+        assert parse_args(["fee-check"]).limit is None  # the command's default
+        with pytest.raises(ArgError):
+            parse_args(["fee-check", "--nope"])
+
     def test_unknown_flag_or_command(self) -> None:
         with pytest.raises(ArgError):
             parse_args(["search", "--nope"])

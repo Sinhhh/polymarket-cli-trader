@@ -241,6 +241,8 @@ around silently:
   the CLOB's (`polymarket/clob_fees.py`, the one use of the SDK internal
   `fetch_platform_fee_info_sync`) and refuses on a mismatch or when it cannot
   be read. The worst-case bound check is net of the fee at the bound.
+  `clob_fees.check_fee_schedule` is that one check: `fee_schedule_mismatch`
+  and the read-only `pmbot fee-check` report both use it.
   `tests/test_net_kelly.py` checks `fee_per_share` against the SDK's
   `adjust_buy_amount_for_fees`; update both when the SDK pin moves.
 

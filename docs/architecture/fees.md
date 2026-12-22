@@ -121,6 +121,8 @@ document:
   only use of it; the SDK is pinned `>=0.24,<0.25`). `ai_policy.check_ai_order`
   refuses an AI BUY when it differs from the Gamma schedule pmbot sized with
   or cannot be read. Two zero rates agree whatever their exponents.
+  `pmbot fee-check` runs the same check (`check_fee_schedule`) over the top
+  markets, read-only, to measure how many net Kelly can size.
 
 There is no fallback: an unknown schedule sizes nothing, and a fixed haircut
 on the gross size is never used. The Kelly backtest replays recorded

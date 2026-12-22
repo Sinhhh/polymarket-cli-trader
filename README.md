@@ -171,6 +171,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
 | `orders` | Open (resting) orders on the exchange |
+| `fee-check` | Read-only: for the top N tradable markets by 24h volume (`--limit`, default 50, max 200), whether the Gamma fee schedule pmbot sizes with matches the exchange's own (CLOB) fee parameters — the same check that runs before every AI buy. Only matching markets can be bought by `analyze` or the agent. See [Net Kelly](#net-kelly) |
 | `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source, and for live orders the paper estimate vs the real immediate and later fills. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
@@ -193,6 +194,7 @@ Learning-loop examples:
 pmbot settle                             # settle resolved positions, label edge history
 pmbot calibration --paper                # Brier/skill per category from settled paper positions
 pmbot execution --live --days 7          # slippage and fill rate of the last week's live orders
+pmbot fee-check --limit 100              # how many top markets net Kelly can size (Gamma fee = CLOB fee)
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
@@ -380,7 +382,7 @@ Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; 
 - the log-optimal share count is solved over the net costs; on one level it is `f* = (q − c)/(1 − c)`;
 - `kelly.dollars` and the `risk.max_position_pct` cap include the fee; `kelly.executable_edge` is `win − (notional + fee)/shares`, with `kelly.gross_edge`, `kelly.fee` and `kelly.fee_per_share` next to it, and the `DECISION` event records `edge_basis: "net"` and the market's fee schedule.
 
-A market whose fee schedule is unknown gets **no size**: pmbot never falls back to the gross edge. Before an AI buy, `execute_order` also reads the exchange's own fee parameters for the market through the SDK (`/clob-markets/{condition_id}`) and refuses the order when they differ from the Gamma schedule pmbot sized with, or cannot be read. The worst-case price check (the slippage bound) is net of the fee at that price too. The fee formula itself is checked against the SDK's in the test suite. Manual `buy`/`sell` and AI sells are unchanged.
+A market whose fee schedule is unknown gets **no size**: pmbot never falls back to the gross edge. Before an AI buy, `execute_order` also reads the exchange's own fee parameters for the market through the SDK (`/clob-markets/{condition_id}`) and refuses the order when they differ from the Gamma schedule pmbot sized with, or cannot be read. The worst-case price check (the slippage bound) is net of the fee at that price too. The fee formula itself is checked against the SDK's in the test suite. `pmbot fee-check` runs the order-time check over the top markets and reports how many can be sized, how many charge a fee, and which differ, have no schedule on Gamma, or could not be read. Manual `buy`/`sell` and AI sells are unchanged.
 
 ### Backtesting
 
