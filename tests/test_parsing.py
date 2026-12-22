@@ -49,6 +49,14 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["execution", "--mode", "x", "--nope"])
 
+    def test_arb_scan_command(self) -> None:
+        a = parse_args(["arb-scan", "fed-decision", "--limit", "20", "--json"])
+        assert a.command == "arb-scan" and a.positionals == ["fed-decision"]
+        assert a.limit == 20 and a.json
+        assert parse_args(["arb-scan"]).limit is None  # the command's default
+        with pytest.raises(ArgError):
+            parse_args(["arb-scan", "--nope"])
+
     def test_fee_check_command(self) -> None:
         a = parse_args(["fee-check", "--limit", "20", "--json"])
         assert a.command == "fee-check" and a.limit == 20 and a.json

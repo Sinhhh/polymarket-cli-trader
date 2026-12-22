@@ -112,6 +112,13 @@ class PmEvent:
     liquidity: float
     markets: list[PmMarket] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    # Gamma event trading flags (v0.7 structural checks). None = not reported.
+    neg_risk: bool | None = None
+    # An augmented neg-risk event can hold placeholder or "Other" outcomes and
+    # gain outcomes later: its outcomes are not known to be exhaustive.
+    neg_risk_augmented: bool | None = None
+    cumulative_markets: bool | None = None
+    neg_risk_fee_bips: float | None = None  # semantics unaudited: see arb/baskets.py
 
 
 @dataclass

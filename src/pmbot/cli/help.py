@@ -39,6 +39,17 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Research the most active markets and rank them by edge. --dry-run uses cached research only (free).",
         None,
     ),
+    "arb-scan": (
+        "arb-scan [event-slug|url|id] [--limit N]",
+        "Research only: across the outcomes of neg-risk events, price the YES-on-all and NO-on-all baskets on real books, net of fees. Never places an order.",
+        "Checks the top N events by 24h volume (default 50, max 200), or one event. Only a neg-risk event that is\n"
+        "not augmented, with every outcome open and tradable, is structurally verified (exactly one outcome\n"
+        "resolves YES); every other event is listed with the reason and not priced. Each leg's Gamma fee\n"
+        "schedule is checked against the CLOB's; an unverified fee leaves the basket unsized.\n"
+        "A basket holds the same shares of every outcome to resolution: YES on all pays 1, NO on all pays n−1.\n"
+        "Recommendation: monitor (positive net edge on the current books) or reject. Each scan is recorded\n"
+        "(history event ARB_SCAN) when history.enabled is on.",
+    ),
     "edges": (
         "edges [--limit N] [--min-edge PP]",
         "Latest stored edge per market (no research, no cost).",
@@ -174,7 +185,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
-    ("Research & edge", ["analyze", "scan", "edges", "watch", "alerts"]),
+    ("Research & edge", ["analyze", "scan", "arb-scan", "edges", "watch", "alerts"]),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
