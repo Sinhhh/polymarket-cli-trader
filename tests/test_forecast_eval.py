@@ -293,8 +293,10 @@ class TestDataset:
     def test_legacy_labels_use_observation_time_as_cutoff(self) -> None:
         db = create_db(":memory:")
         add_report(db, "a", 0.7, created=NOW - 5 * DAY, event=False)
-        mark_edges_resolved(db, "a", True)  # resolved_at = now
-        add_report(db, "a", 0.8, created=NOW + 10, event=False)  # after pmbot saw it
+        mark_edges_resolved(db, "a", True)  # resolved_at = the clock now, not NOW
+        # after pmbot saw it: relative to the real resolution time, since NOW was
+        # taken at import and a slow run can pass NOW + 10 s before this line
+        add_report(db, "a", 0.8, created=now_sec() + 10, event=False)
         a, b = load_forecasts(db)
         assert (
             a.status == "resolved"
