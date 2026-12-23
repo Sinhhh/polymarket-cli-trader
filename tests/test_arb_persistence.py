@@ -39,7 +39,12 @@ def ep(series: list[Observation], *, in_last_scan: bool = True) -> Any:
 class TestEpisodes:
     def test_a_run_that_ends(self) -> None:
         (e,) = ep([obs(0, -1), obs(60, 2), obs(120, 3), obs(180, -0.5), obs(240, -1)])
-        assert (e.observations, e.lasted_at_least, e.gone_within, e.end) == (2, 60, 60, "gone")
+        assert (e.observations, e.lasted_at_least, e.gone_within, e.end) == (
+            2,
+            60,
+            60,
+            "gone",
+        )
         assert e.max_profit == 3 and e.first_profit == 2
 
     def test_seen_once_lasted_at_least_zero(self) -> None:
@@ -67,15 +72,30 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def record_scan(db: Any, sec: float, events: list[dict[str, Any]]) -> None:
     at = (T0 + timedelta(seconds=sec)).isoformat(timespec="seconds")
-    assert record_event(db, ARB_SCAN, None, {"scanned_at": at, "events": events, "unverified": 0}) is None
+    assert (
+        record_event(
+            db, ARB_SCAN, None, {"scanned_at": at, "events": events, "unverified": 0}
+        )
+        is None
+    )
 
 
 def scanned(eid: str, yes: float | None, no: float | None = None) -> dict[str, Any]:
     def q(p: float | None) -> dict[str, Any]:
-        return {"profit": p, "size": 5.0 if p else 0.0, "touch_net_edge": None, "cost": None}
+        return {
+            "profit": p,
+            "size": 5.0 if p else 0.0,
+            "touch_net_edge": None,
+            "cost": None,
+        }
 
-    return {"event_id": eid, "slug": f"ev{eid}", "verification": "structural",
-            "yes_all": q(yes), "no_all": q(no)}
+    return {
+        "event_id": eid,
+        "slug": f"ev{eid}",
+        "verification": "structural",
+        "yes_all": q(yes),
+        "no_all": q(no),
+    }
 
 
 class TestReport:
@@ -89,8 +109,14 @@ class TestReport:
         assert r.observations == 10  # 5 event observations × 2 baskets
         by = {(e.event_id, e.basket): e for e in r.episodes}
         assert set(by) == {("1", "yes_all"), ("2", "yes_all")}
-        assert by[("1", "yes_all")].end == "gone" and by[("1", "yes_all")].gone_within == 60
-        assert by[("2", "yes_all")].end == "unobserved" and by[("2", "yes_all")].lasted_at_least == 60
+        assert (
+            by[("1", "yes_all")].end == "gone"
+            and by[("1", "yes_all")].gone_within == 60
+        )
+        assert (
+            by[("2", "yes_all")].end == "unobserved"
+            and by[("2", "yes_all")].lasted_at_least == 60
+        )
         assert r.seen_once == 1 and r.median_lasted == 30
         assert any("Only 3 scans" in w for w in r.warnings)
 
@@ -109,16 +135,25 @@ class TestReport:
 
     def test_days_must_be_positive(self, home: Path) -> None:
         with pytest.raises(ArgError):
-            arb_report.handle_arb_report(parse_args(["arb-report", "--days", "-1"]), create_db(":memory:"))
+            arb_report.handle_arb_report(
+                parse_args(["arb-report", "--days", "-1"]), create_db(":memory:")
+            )
 
 
 def empty_report() -> ArbScanReport:
-    return ArbScanReport(scanned_at="2026-12-23T00:00:00+00:00", events_checked=0,
-                         neg_risk_events=0, structural=0, monitor=0)
+    return ArbScanReport(
+        scanned_at="2026-12-23T00:00:00+00:00",
+        events_checked=0,
+        neg_risk_events=0,
+        structural=0,
+        monitor=0,
+    )
 
 
 class TestRepeatedScans:
-    def run(self, monkeypatch: pytest.MonkeyPatch, argv: list[str], results: list[Any]) -> int:
+    def run(
+        self, monkeypatch: pytest.MonkeyPatch, argv: list[str], results: list[Any]
+    ) -> int:
         stop = threading.Event()
         calls = 0
 
@@ -134,14 +169,23 @@ class TestRepeatedScans:
 
         monkeypatch.setattr(arb_scan, "run_arb_scan", fake)
         monkeypatch.setattr(stop, "wait", lambda s: None)
-        assert arb_scan.handle_arb_scan(parse_args(argv), create_db(":memory:"), stop) is None
+        assert (
+            arb_scan.handle_arb_scan(parse_args(argv), create_db(":memory:"), stop)
+            is None
+        )
         return calls
 
     def test_streams_one_object_per_scan_and_survives_a_failed_scan(
-        self, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        home: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        n = self.run(monkeypatch, ["arb-scan", "--interval", "30", "--json"],
-                     [empty_report(), TimeoutError("slow"), empty_report()])
+        n = self.run(
+            monkeypatch,
+            ["arb-scan", "--interval", "30", "--json"],
+            [empty_report(), TimeoutError("slow"), empty_report()],
+        )
         assert n == 3
         lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
         assert [x["type"] for x in lines] == ["arb_scan", "arb_scan_error", "arb_scan"]

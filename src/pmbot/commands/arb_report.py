@@ -35,7 +35,9 @@ def dur(s: float | None) -> str:
 
 
 def _at(t: float | None) -> str:
-    return "--" if t is None else datetime.fromtimestamp(t, UTC).strftime("%m-%d %H:%M:%S")
+    return (
+        "--" if t is None else datetime.fromtimestamp(t, UTC).strftime("%m-%d %H:%M:%S")
+    )
 
 
 def render_arb_report(r: PersistenceReport, shown: int = SHOWN) -> str:

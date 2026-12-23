@@ -75,7 +75,9 @@ class PersistenceReport:
 def _ts(scan: dict[str, Any]) -> float:
     iso = scan["payload"].get("scanned_at")
     try:
-        return datetime.fromisoformat(iso).timestamp() if iso else float(scan["timestamp"])
+        return (
+            datetime.fromisoformat(iso).timestamp() if iso else float(scan["timestamp"])
+        )
     except (TypeError, ValueError):
         return float(scan["timestamp"])
 
@@ -88,8 +90,13 @@ def _profit(q: Any) -> float | None:
 
 
 def episodes_from(
-    series: list[Observation], *, event_id: str, slug: str | None, basket: BasketKey,
-    last_scan: float, in_last_scan: bool,
+    series: list[Observation],
+    *,
+    event_id: str,
+    slug: str | None,
+    basket: BasketKey,
+    last_scan: float,
+    in_last_scan: bool,
 ) -> list[Episode]:
     """Runs of positive profit in one (event, basket) series, oldest first."""
     out: list[Episode] = []
@@ -128,7 +135,9 @@ def episodes_from(
     return out
 
 
-def persistence_report(db: sqlite3.Connection, *, days: float = 7.0) -> PersistenceReport:
+def persistence_report(
+    db: sqlite3.Connection, *, days: float = 7.0
+) -> PersistenceReport:
     since = int(time.time() - days * 86400)
     scans = sorted(events(db, ARB_SCAN, since=since), key=_ts)
     times = [_ts(s) for s in scans]
@@ -146,7 +155,9 @@ def persistence_report(db: sqlite3.Connection, *, days: float = 7.0) -> Persiste
         observations=0,
     )
     if not scans:
-        rep.warnings.append("No arb-scan recorded in this window: run `pmbot arb-scan --interval 60`.")
+        rep.warnings.append(
+            "No arb-scan recorded in this window: run `pmbot arb-scan --interval 60`."
+        )
         return rep
 
     series: dict[tuple[str, BasketKey], list[Observation]] = {}

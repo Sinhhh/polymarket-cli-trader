@@ -48,11 +48,17 @@ def handle_arb_scan(
         try:
             rep = run_arb_scan(db, limit=limit, event_ref=ref)
         except Exception as e:  # noqa: BLE001 — one failed scan must not end the run
-            _emit(a, {"type": "arb_scan_error", "error": f"{type(e).__name__}: {e}"},
-                  c.yellow(f"⚠ scan failed: {type(e).__name__}: {e}"))
+            _emit(
+                a,
+                {"type": "arb_scan_error", "error": f"{type(e).__name__}: {e}"},
+                c.yellow(f"⚠ scan failed: {type(e).__name__}: {e}"),
+            )
         else:
-            _emit(a, {"type": "arb_scan", **to_jsonable(rep)},
-                  f"\n{c.dim(time.strftime('%H:%M:%S'))}\n{render_arb_scan(rep)}")
+            _emit(
+                a,
+                {"type": "arb_scan", **to_jsonable(rep)},
+                f"\n{c.dim(time.strftime('%H:%M:%S'))}\n{render_arb_scan(rep)}",
+            )
         stop.wait(a.interval)
     return None
 

@@ -195,7 +195,10 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
-    ("Research & edge", ["analyze", "scan", "arb-scan", "arb-report", "edges", "watch", "alerts"]),
+    (
+        "Research & edge",
+        ["analyze", "scan", "arb-scan", "arb-report", "edges", "watch", "alerts"],
+    ),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),
