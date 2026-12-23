@@ -40,7 +40,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         None,
     ),
     "arb-scan": (
-        "arb-scan [event-slug|url|id] [--limit N]",
+        "arb-scan [event-slug|url|id] [--limit N] [--interval seconds]",
         "Research only: across the outcomes of neg-risk events, price the YES-on-all and NO-on-all baskets on real books, net of fees. Never places an order.",
         "Checks the top N events by 24h volume (default 50, max 200), or one event. Only a neg-risk event that is\n"
         "not augmented, with every outcome open and tradable, is structurally verified (exactly one outcome\n"
@@ -48,7 +48,17 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "schedule is checked against the CLOB's; an unverified fee leaves the basket unsized.\n"
         "A basket holds the same shares of every outcome to resolution: YES on all pays 1, NO on all pays n−1.\n"
         "Recommendation: monitor (positive net edge on the current books) or reject. Each scan is recorded\n"
-        "(history event ARB_SCAN) when history.enabled is on.",
+        "(history event ARB_SCAN) when history.enabled is on.\n"
+        "--interval S repeats the scan every S seconds (at least 30) until Ctrl+C, for `arb-report`;\n"
+        "with --json it streams one object per scan.",
+    ),
+    "arb-report": (
+        "arb-report [--days N] [--limit N]",
+        "How long recorded basket candidates lasted, from past arb-scans: episodes, lasted at least, gone within. Metrics only.",
+        "Reads ARB_SCAN events from the last N days (default 7). An episode is a run of consecutive scans of\n"
+        "one verified event in which a basket showed a positive net profit. The time between scans is the\n"
+        "resolution: an episode seen once lasted somewhere between 0 and the next scan. Nothing is traded or\n"
+        "simulated. --limit sets how many recent episodes are listed (default 20).",
     ),
     "edges": (
         "edges [--limit N] [--min-edge PP]",
@@ -185,7 +195,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
 
 GROUPS = [
     ("Discover", ["search", "events", "market", "book", "history"]),
-    ("Research & edge", ["analyze", "scan", "arb-scan", "edges", "watch", "alerts"]),
+    ("Research & edge", ["analyze", "scan", "arb-scan", "arb-report", "edges", "watch", "alerts"]),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     ("Learn", ["settle", "calibration", "backtest"]),

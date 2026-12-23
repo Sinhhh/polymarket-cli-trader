@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import sys
+import threading
+import time
 from collections import Counter
+from typing import Any
 
 from ..arb.baskets import BasketQuote
 from ..arb.scanner import ArbRow, ArbScanReport, run_arb_scan
+from ..cli.json_out import to_jsonable
 from ..cli.parse_args import ArgError, ParsedArgs
+from ..history.store import history_enabled
 from ..utils.fmt import Column, c, format_table
 from .types import CommandResult
 
@@ -15,13 +22,47 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 
 
-def handle_arb_scan(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+MIN_INTERVAL = 30.0  # seconds: one scan makes dozens of API calls
+
+
+def handle_arb_scan(
+    a: ParsedArgs, db: sqlite3.Connection, stop: threading.Event | None = None
+) -> CommandResult | None:
+    """One scan, or with --interval S a scan every S seconds until Ctrl+C (each one
+    recorded as ARB_SCAN, for `pmbot arb-report`). Streams NDJSON with --json."""
     limit = a.limit if a.limit is not None else DEFAULT_LIMIT
     if not 1 <= limit <= MAX_LIMIT:
         raise ArgError(f"--limit must be between 1 and {MAX_LIMIT}")
     ref = " ".join(a.positionals) or None
-    rep = run_arb_scan(db, limit=limit, event_ref=ref)
-    return CommandResult(rep, render_arb_scan(rep))
+    if a.interval is None:
+        rep = run_arb_scan(db, limit=limit, event_ref=ref)
+        return CommandResult(rep, render_arb_scan(rep))
+    if a.interval < MIN_INTERVAL:
+        raise ArgError(f"--interval must be at least {MIN_INTERVAL:g} seconds")
+    if not history_enabled():
+        raise ArgError(
+            "--interval records every scan for `arb-report`, but history.enabled is off"
+        )
+    stop = stop or threading.Event()
+    while not stop.is_set():
+        try:
+            rep = run_arb_scan(db, limit=limit, event_ref=ref)
+        except Exception as e:  # noqa: BLE001 — one failed scan must not end the run
+            _emit(a, {"type": "arb_scan_error", "error": f"{type(e).__name__}: {e}"},
+                  c.yellow(f"⚠ scan failed: {type(e).__name__}: {e}"))
+        else:
+            _emit(a, {"type": "arb_scan", **to_jsonable(rep)},
+                  f"\n{c.dim(time.strftime('%H:%M:%S'))}\n{render_arb_scan(rep)}")
+        stop.wait(a.interval)
+    return None
+
+
+def _emit(a: ParsedArgs, obj: dict[str, Any], human: str) -> None:
+    if a.json:
+        sys.stdout.write(json.dumps(obj) + "\n")
+    else:
+        print(human)
+    sys.stdout.flush()
 
 
 def _usd(v: float | None, signed: bool = False) -> str:

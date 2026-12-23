@@ -57,6 +57,14 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["arb-scan", "--nope"])
 
+    def test_arb_scan_interval_and_arb_report(self) -> None:
+        a = parse_args(["arb-scan", "--interval", "60", "--json"])
+        assert a.command == "arb-scan" and a.interval == 60 and a.json
+        r = parse_args(["arb-report", "--days", "3", "--limit", "5"])
+        assert r.command == "arb-report" and r.days == 3 and r.limit == 5
+        with pytest.raises(ArgError):
+            parse_args(["arb-report", "--nope"])
+
     def test_fee_check_command(self) -> None:
         a = parse_args(["fee-check", "--limit", "20", "--json"])
         assert a.command == "fee-check" and a.limit == 20 and a.json

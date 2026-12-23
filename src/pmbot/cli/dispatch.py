@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from types import FrameType
 
 from ..commands.analyze import AnalyzeData, handle_analyze
+from ..commands.arb_report import handle_arb_report
 from ..commands.arb_scan import handle_arb_scan
 from ..commands.discovery import (
     handle_book,
@@ -124,7 +125,9 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
     if cmd == "execution":
         return handle_execution(a, db)
     if cmd == "arb-scan":
-        return handle_arb_scan(a, db)
+        return handle_arb_scan(a, db, ctx.stop)
+    if cmd == "arb-report":
+        return handle_arb_report(a, db)
     if cmd == "fee-check":
         return handle_fee_check(a)
     if cmd == "calibration":
@@ -187,9 +190,9 @@ def dispatch(a: ParsedArgs) -> int:
         interactive=sys.stdin.isatty() and sys.stdout.isatty() and not a.json,
     )
 
-    # Ctrl+C stops `watch` cleanly; for other commands it aborts as usual.
+    # Ctrl+C stops `watch` and `arb-scan --interval` cleanly; for other commands it aborts as usual.
     def on_sigint(_sig: int, _frame: FrameType | None) -> None:
-        if a.command == "watch":
+        if a.command == "watch" or (a.command == "arb-scan" and a.interval is not None):
             ctx.stop.set()
         else:
             raise KeyboardInterrupt

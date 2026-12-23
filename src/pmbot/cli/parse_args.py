@@ -20,6 +20,7 @@ COMMANDS = (
     "analyze",
     "scan",
     "arb-scan",
+    "arb-report",
     "edges",
     "watch",
     "buy",
@@ -112,7 +113,7 @@ class ParsedArgs:
     max_price: float | None = None
     days: float | None = None
     closing_within: float | None = None  # days
-    interval: float | None = None  # seconds for watch, minutes for watch --scan
+    interval: float | None = None  # seconds for watch and arb-scan, minutes for watch --scan
     category: str | None = None
     tag: str | None = None
     side: Literal["yes", "no"] | None = None
