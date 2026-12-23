@@ -40,7 +40,8 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/arb/` — event intelligence, research only (v0.7): `relations.py`
   (structural verification of an event's outcomes), `baskets.py` (YES-on-all /
   NO-on-all baskets at a common size on real asks, with fees), `scanner.py`
-  (`arb-scan`, ARB_SCAN history events). See "Event Basket Invariants".
+  (`arb-scan`, ARB_SCAN history events), `persistence.py` (`arb-report`:
+  episodes across recorded scans). See "Event Basket Invariants".
 - `src/pmbot/history/` — point-in-time data for backtesting: `store.py`
   (events in `audit_log`, order-book snapshots in
   `PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl`), `events.py` (forecast, decision,
@@ -267,6 +268,9 @@ around silently:
   `negRiskFeeBips`, leaves the basket unsized: no gross fallback.
 - No paper trades for baskets. A later simulation is a separate shadow ledger,
   and only after persistence across scans (`ARB_SCAN`) is measured.
+- `arb/persistence.py` (`arb-report`) only reads `ARB_SCAN` events: it never
+  turns an episode into a fill or a P&L. An episode's duration is bounded by the
+  time between scans, and the report says so.
 
 ## Historical Data Invariants
 

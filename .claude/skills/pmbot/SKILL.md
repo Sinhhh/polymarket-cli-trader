@@ -59,7 +59,7 @@ Exact syntax for every command is in the [Command Cookbook](references/command-c
 - Force fresh research: `pmbot analyze <ref> --refresh --paper --json`
 - Rank active markets: `pmbot scan --limit 15 --min-edge 5 --json`
 - Free alternatives: `pmbot scan --dry-run`, `pmbot edges --min-edge 5`, `pmbot alerts`
-- Prices across one event's outcomes (no LLM, never trades): `pmbot arb-scan --json` or `pmbot arb-scan <event> --json`. Only `verification: structural` events are priced. `monitor` means a positive net edge on a snapshot that faster traders usually take within seconds: never present it as a sure profit or an order to place; mention leg risk and the resolution risks. pmbot cannot place baskets.
+- Prices across one event's outcomes (no LLM, never trades): `pmbot arb-scan --json` or `pmbot arb-scan <event> --json`. Only `verification: structural` events are priced. `monitor` means a positive net edge on a snapshot that faster traders usually take within seconds: never present it as a sure profit or an order to place; mention leg risk and the resolution risks. pmbot cannot place baskets. Persistence: `pmbot arb-report --json` (after `pmbot arb-scan --interval 60` has run for a while) — quote the scan interval with any duration, and treat episodes seen in one scan as gone immediately.
 
 Each research run counts against `research.daily_limit`. Prefer the free commands and cached reports; use `--refresh` only when the report is stale (see the checklist).
 
