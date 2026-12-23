@@ -163,7 +163,8 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `history <ref> [1h\|6h\|1d\|1w\|1m\|max]` | YES price history as a sparkline |
 | `analyze <ref>` | Deep research → independent probability with a plausible range and three method estimates → edge vs. market → half- or quarter-Kelly size → 6 risk gates. Offers to place the trade when every gate passes. `--refresh` forces a new research run |
 | `scan` | Research the most active markets and rank them by edge; raises alerts above `alerts.min_edge`. `--dry-run` uses cached research only (free) |
-| `arb-scan [event]` | Research only: across the outcomes of neg-risk events (top `--limit` by 24h volume, default 50, or one event), price the YES-on-all and NO-on-all baskets on the real books, net of fees, and say which events are structurally verified. Never places an order. See [Event Baskets](#event-baskets) |
+| `arb-scan [event]` | Research only: across the outcomes of neg-risk events (top `--limit` by 24h volume, default 50, or one event), price the YES-on-all and NO-on-all baskets on the real books, net of fees, and say which events are structurally verified. Never places an order. `--interval S` repeats it every S seconds (≥ 30) until Ctrl+C. See [Event Baskets](#event-baskets) |
+| `arb-report` | How long recorded basket candidates lasted, from past `arb-scan` runs: episodes, lasted at least, gone within, how each ended. Metrics only. `--days N` (default 7), `--limit N` episodes listed |
 | `edges` | Latest stored edge per market (no research, no cost) |
 | `watch <ref>` | Live order-book ticker for one market |
 | `watch --scan` | Recurring edge scan every `--interval` minutes |
@@ -226,7 +227,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--record` | Record one shadow observation per position (review) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
-| `--interval <n>` | Seconds between ticks (watch, default 10) or minutes between scans (watch --scan) |
+| `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest) |
 | `--tag <slug>` | Filter events by tag (events) |
 | `--side yes\|no` | Outcome side (book, buy, sell) |
@@ -263,6 +264,8 @@ pmbot scan --limit 15 --min-edge 5 --category Sports
 pmbot scan --dry-run                     # re-rank cached research only (free)
 pmbot arb-scan --limit 100               # basket prices across neg-risk outcomes (no research, no orders)
 pmbot arb-scan fed-decision-in-march-2027  # one event
+pmbot arb-scan --interval 60             # rescan every minute until Ctrl+C (recorded)
+pmbot arb-report --days 7                # how long candidates lasted
 pmbot edges --min-edge 5                 # stored edges, no research
 ```
 
@@ -275,7 +278,14 @@ pmbot edges --min-edge 5                 # stored edges, no research
 - **Priced on the books, not the touch.** Every leg holds the same number of shares. Baskets are added while the summed marginal ask plus taker fee is below the payoff; that size is then priced with the same book walk and per-match fees as paper fills. "Touch" columns show the best asks only, for comparison.
 - **Fees verified, or no size.** Each leg's Gamma fee schedule is checked against the CLOB's (as in [Net Kelly](#net-kelly)). An unverified leg, or an event whose `negRiskFeeBips` is set (its meaning is not audited), leaves the basket unsized: never priced gross.
 - **Reported:** size, cost, profit, profit per basket, whether a book ran out (`depth`), whether the size is below an outcome's minimum order, **leg risk** (the worst P&L if one leg does not fill), days to the latest end date and a simple yearly return. Resolution risks (50-50 or disputed resolutions, different end dates) are in `--json`.
-- **Recommendation:** `monitor` (a positive net edge on the current books) or `reject`. Prices are a REST snapshot and faster traders take most gaps within seconds, so `monitor` is a candidate to watch, not a fill. Each scan is recorded (`ARB_SCAN`) so later versions can measure how long candidates last. There is no paper trading of baskets.
+- **Recommendation:** `monitor` (a positive net edge on the current books) or `reject`. Prices are a REST snapshot and faster traders take most gaps within seconds, so `monitor` is a candidate to watch, not a fill. Each scan is recorded (`ARB_SCAN`); `arb-report` measures how long candidates last (below). There is no paper trading of baskets.
+
+**Persistence.** A positive edge on one snapshot is not an opportunity until it is shown to last. `pmbot arb-scan --interval 60` rescans every minute until Ctrl+C and records every scan; `pmbot arb-report` then lists the **episodes**: runs of consecutive scans in which a verified event's basket showed a positive net profit.
+
+- **Lasted at least:** last − first positive scan. An episode seen in one scan lasted at least 0 s: it lived somewhere between 0 and the next scan.
+- **Gone within:** the time to the next scan of that event without the edge. **End:** `gone`, `open` (still in the latest scan) or `unobserved` (the event left the scanned set or stopped being verified).
+- **Resolution:** the median time between scans, shown in the report. Nothing shorter can be measured, so run scans close together (each scan makes dozens of API calls, hence the 30 s minimum).
+- Profit is what the books showed. Nothing is traded or simulated, and a long-lasting episode still says nothing about whether a fill would have happened.
 
 ### Pre-Event Gate
 
@@ -507,7 +517,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
 | `SHADOW_OPEN` | an `analyze` decision passes the gates with a CLOB size (one open per market) | the hypothetical position: side, shares, entry VWAP, cost, the decision and report it came from, sizing policy |
-| `ARB_SCAN` | each `arb-scan` | the structurally verified events checked, with each basket's touch edges, size, cost, profit and fee source; the count of unverified events |
+| `ARB_SCAN` | each `arb-scan` (also every scan of `--interval`); read by `arb-report` | the structurally verified events checked, with each basket's touch edges, size, cost, profit and fee source; the count of unverified events |
 | `REVIEW_OBSERVATION` | `review --record` (`mode` paper, live or shadow) | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
 
 - **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing prices on these same books. With `history.book_levels 0` they are still fetched for sizing, and only the snapshot file is skipped.
