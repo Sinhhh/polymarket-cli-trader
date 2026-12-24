@@ -37,6 +37,10 @@ Before trusting an estimate (pmbot's or the user's), check for:
 
 `analyze --json` reports carry `evidence_mode` (`web` or `none`), `web_results`, `unverified_sources` and `evidence_grade_reported`. With `evidence_mode: none` the estimate rests on the model's own knowledge, which may be out of date for news-driven questions: say so. An `evidence_grade` lower than `evidence_grade_reported` was capped by pmbot (no web results, or no cited source among them). List `unverified_sources` as unverified, never as evidence.
 
+## Reading a Roles Report
+
+With `research.mode=roles`, `analyze --json` reports carry `research_mode: "roles"` and `roles`: the resolution analyst's `flags` and the adversarial reviewer's `items`, each with the policy `effect` (in this version always `display_only`). The probability is the researcher's alone. Quote the flags and counter-evidence next to the estimate as risks, never as a reason to change the number or the size yourself; only the policy table may change sizing. An item whose `source_verified` is false cites a URL the reviewer's search did not return: treat it as unverified. `roles.complete: false` means a role failed: AI orders refuse the report, refresh it.
+
 ## Reading Forecast Memory
 
 `pmbot memory <market> --json` (or `--category X`) shows how pmbot's own resolved forecasts in that category scored, as of now:

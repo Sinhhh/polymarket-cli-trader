@@ -197,7 +197,11 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Every numeric setting has a valid range (SETTING_RANGES: fractions in (0, 1], counts as whole\n"
         "numbers, money and times positive) and related pairs must agree (min_market_prob < max_market_prob,\n"
         "kelly_multiplier_uncertain <= kelly_multiplier). An out-of-range value is refused; one found in\n"
-        "config.json (a hand edit) refuses every BUY until it is fixed.",
+        "config.json (a hand edit) refuses every BUY until it is fixed.\n"
+        "research.mode is single (default) or roles: researcher + resolution analyst + adversarial reviewer;\n"
+        "only the researcher gives the probability and, in this version, the roles change no size.\n"
+        "research.max_llm_calls_per_day / research.max_web_searches_per_day refuse a run whose worst case\n"
+        "would not fit what is left today; research.daily_limit counts markets, whatever the mode.",
     ),
     "chat": (
         "chat   (or run with no command)",
