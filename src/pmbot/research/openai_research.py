@@ -126,7 +126,9 @@ class OpenAiCompatibleResearchProvider:
         )
         text = completion.choices[0].message.content if completion.choices else ""
         u = getattr(completion, "usage", None)
-        pt, ct = getattr(u, "prompt_tokens", None), getattr(u, "completion_tokens", None)
+        pt, ct = getattr(u, "prompt_tokens", None), getattr(
+            u, "completion_tokens", None
+        )
         usage = Usage(
             llm_calls=1,
             web_searches=ran,

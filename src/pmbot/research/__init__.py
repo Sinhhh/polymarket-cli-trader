@@ -16,7 +16,13 @@ from ..llm.providers import assert_provider_configured, current_model
 from ..polymarket.types import PmMarket
 from ..utils.bot_config import num_setting
 from .eligibility import ResearchBlockedError, market_timing
-from .types import ResearchOutput, ResearchProvider, ResearchReport, ResearchSubject, Usage
+from .types import (
+    ResearchOutput,
+    ResearchProvider,
+    ResearchReport,
+    ResearchSubject,
+    Usage,
+)
 
 
 def create_research_provider(model: str | None = None) -> ResearchProvider:
@@ -157,7 +163,9 @@ def daily_room(db: sqlite3.Connection, wanted: int = 1) -> tuple[int, str | None
     """research.daily_limit alone (markets per UTC day, whatever the mode)."""
     limit = int(num_setting("research.daily_limit"))
     n = min(wanted, max(0, limit - research_runs_today(db)))
-    return n, (f"research.daily_limit ({limit} markets) reached" if n < wanted else None)
+    return n, (
+        f"research.daily_limit ({limit} markets) reached" if n < wanted else None
+    )
 
 
 def research_budget_problem(
@@ -183,17 +191,27 @@ def run_and_store(
 ) -> ResearchReport:
     """One research run in the active mode, stored, with its usage recorded.
     A failed run is charged its worst case (what it used is unknown)."""
-    from .roles import charge_kind, record_usage, research_mode, run_research, worst_case
+    from .roles import (
+        charge_kind,
+        record_usage,
+        research_mode,
+        run_research,
+        worst_case,
+    )
 
     mode = research_mode()
     try:
         out = run_research(provider, subject_from_market(market), mode)
     except Exception:
-        record_usage(db, market.id, mode, worst_case(provider, mode), None, "worst_case")
+        record_usage(
+            db, market.id, mode, worst_case(provider, mode), None, "worst_case"
+        )
         db.commit()
         raise
     report = store_research(db, market, provider, out, market_prob)
-    record_usage(db, market.id, mode, Usage.from_dict(out.usage), report.id, charge_kind(out))
+    record_usage(
+        db, market.id, mode, Usage.from_dict(out.usage), report.id, charge_kind(out)
+    )
     return report
 
 

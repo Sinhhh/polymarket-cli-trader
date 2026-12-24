@@ -368,11 +368,15 @@ def build_review(
     if refresh and need:
         left, why = daily_room(db, len(need))
         try:  # the call and search caps need the provider's worst case
-            from ..research import create_research_provider  # looked up now (tests patch it)
+            from ..research import (
+                create_research_provider,
+            )  # looked up now (tests patch it)
 
             left, why2 = research_budget_problem(db, create_research_provider(), left)
             why = why2 or why
-        except Exception:  # noqa: BLE001 — no provider: the refresh below says so per market
+        except (
+            Exception
+        ):  # noqa: BLE001 — no provider: the refresh below says so per market
             pass
         data.notes.append(
             f"Refresh: {len(need)} market(s) need research, {left} can be researched today"

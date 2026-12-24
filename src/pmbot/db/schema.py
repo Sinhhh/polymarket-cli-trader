@@ -271,8 +271,7 @@ def _migrate_v7(db: sqlite3.Connection) -> None:
     run used, failed runs included, for the daily LLM-call and web-search caps."""
     if "research_mode" not in _columns(db, "research_reports"):
         db.execute("ALTER TABLE research_reports ADD COLUMN research_mode TEXT")
-    db.executescript(
-        """
+    db.executescript("""
 CREATE TABLE IF NOT EXISTS research_usage (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at     INTEGER NOT NULL,
@@ -286,8 +285,7 @@ CREATE TABLE IF NOT EXISTS research_usage (
   charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run
 );
 CREATE INDEX IF NOT EXISTS idx_research_usage_time ON research_usage(created_at);
-"""
-    )
+""")
 
 
 def migrate(db: sqlite3.Connection) -> None:

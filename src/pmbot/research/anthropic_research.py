@@ -97,7 +97,15 @@ class AnthropicResearchProvider:
         usage = Usage()
         # No tools at all without search (rather than an empty list).
         extra: dict[str, Any] = (
-            {"tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_searches}]}
+            {
+                "tools": [
+                    {
+                        "type": "web_search_20260318",
+                        "name": "web_search",
+                        "max_uses": max_searches,
+                    }
+                ]
+            }
             if max_searches
             else {}
         )

@@ -183,7 +183,10 @@ def run_scan(
                 )
             else:
                 result.skipped.append(
-                    {"market": m.slug or m.id, "reason": budget_why or "research budget reached"}
+                    {
+                        "market": m.slug or m.id,
+                        "reason": budget_why or "research budget reached",
+                    }
                 )
         to_research = to_research[:budget]
 
@@ -201,7 +204,9 @@ def run_scan(
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
-                    record_usage(db, m.id, mode, worst_case(provider, mode), None, "worst_case")
+                    record_usage(
+                        db, m.id, mode, worst_case(provider, mode), None, "worst_case"
+                    )
                     result.skipped.append(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
                     )
@@ -209,7 +214,14 @@ def run_scan(
                 reports[m.id] = store_research(
                     db, m, provider, out, market_probability(m)
                 )
-                record_usage(db, m.id, mode, Usage.from_dict(out.usage), reports[m.id].id, charge_kind(out))
+                record_usage(
+                    db,
+                    m.id,
+                    mode,
+                    Usage.from_dict(out.usage),
+                    reports[m.id].id,
+                    charge_kind(out),
+                )
                 result.researched += 1
 
     for m in candidates:

@@ -156,7 +156,9 @@ def check_ai_order(
     if report.research_mode == "roles":
         # Fail closed: a roles report missing a role is not sized by the AI.
         if report.roles is None or not report.roles.complete:
-            failed = [r.role for r in (report.roles.runs if report.roles else []) if not r.ok]
+            failed = [
+                r.role for r in (report.roles.runs if report.roles else []) if not r.ok
+            ]
             d.reasons.append(
                 "Research roles report is incomplete"
                 + (f" ({', '.join(failed)} failed)" if failed else "")

@@ -61,7 +61,10 @@ PMBOT_SET_FIELDS = frozenset(
 # model's answer are dropped (extra="ignore"), so one cannot come out of them.
 
 ResolutionKind = Literal[
-    "ambiguous_wording", "unverified_condition", "oracle_or_dispute_risk", "question_mismatch"
+    "ambiguous_wording",
+    "unverified_condition",
+    "oracle_or_dispute_risk",
+    "question_mismatch",
 ]
 RESOLUTION_KINDS: tuple[ResolutionKind, ...] = (
     "ambiguous_wording",
@@ -72,7 +75,10 @@ RESOLUTION_KINDS: tuple[ResolutionKind, ...] = (
 Severity = Literal["low", "medium", "high"]
 SEVERITIES: tuple[Severity, ...] = ("low", "medium", "high")
 CounterKind = Literal[
-    "counter_evidence", "weak_assumption", "failure_condition", "unresolved_counterargument"
+    "counter_evidence",
+    "weak_assumption",
+    "failure_condition",
+    "unresolved_counterargument",
 ]
 COUNTER_KINDS: tuple[CounterKind, ...] = (
     "counter_evidence",
@@ -111,7 +117,9 @@ class CounterItem(BaseModel):
     # source_origin — where it was found: the reviewer's search, a source the
     # forecaster cited that its own search returned, or no search at all.
     source_verified: bool | None = None
-    source_origin: Literal["reviewer_search", "forecaster_source", "not_found"] | None = None
+    source_origin: (
+        Literal["reviewer_search", "forecaster_source", "not_found"] | None
+    ) = None
 
 
 class AdversarialReview(BaseModel):
