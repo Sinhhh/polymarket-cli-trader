@@ -105,7 +105,9 @@ class ParsedArgs:
     verbose: bool = False
     dry_run: bool = False
     scan: bool = False
-    record: bool = False  # review: record shadow observations
+    record: bool = (
+        False  # review: record shadow observations; backtest --mode ab: a fixed read
+    )
     shadow: bool = False  # review: the shadow portfolio instead of the ledger
     all: bool = False  # cancel: every open order
     limit: int | None = None

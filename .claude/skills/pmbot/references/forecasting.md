@@ -43,7 +43,7 @@ With `research.mode=roles`, `analyze --json` reports carry `research_mode: "role
 
 ## Reading the Mode Comparison
 
-`pmbot backtest --mode ab --json` compares `research.mode` roles with single on paired forecasts (`research.ab_fraction` samples them). Report the paired Brier difference (roles − single; negative favours roles) with its interval, the scored pair count and the warnings. Under 30 scored pairs, or with an interval that includes 0, say there is no evidence either way. While the policy is all `display_only`, the difference is the noise floor of the researcher, not an effect of the roles. Never recommend changing `research.mode` from this report alone: the rule is in roadmap v0.9 §9.
+`pmbot backtest --mode ab --json` compares `research.mode` roles with single on paired forecasts (`research.ab_fraction` samples them). Report the paired Brier difference (roles − single; negative favours roles) with its interval, the scored pair count and the warnings. Under 30 scored pairs, or with an interval that includes 0, say there is no evidence either way. While the policy is all `display_only`, the difference is the noise floor of the researcher, not an effect of the roles. Never recommend changing `research.mode` from this report alone: the rule is in roadmap v0.9 §9. Only recorded reads count (`reads` in the JSON; `--record` keeps one per `research.ab_read_every_days`). Quote how many crossed the line and whether the direction held across them; one crossing read is not evidence.
 
 ## Reading Forecast Memory
 

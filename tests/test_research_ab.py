@@ -350,3 +350,74 @@ def test_backtest_mode_ab_hides_the_difference_until_a_pair_is_scored(
     res = misc.handle_ab_backtest(parse_args(["backtest", "--mode", "ab"]), db)
     assert "Paired difference" not in res.human and "No scored pair yet" in res.human
     assert "Coverage and cost" in res.human
+
+
+# --- fixed reads (backtest --mode ab --record; roadmap §9.7) -------------------
+
+
+def run_ab(db: Any, *args: str) -> Any:
+    from pmbot.cli.parse_args import parse_args
+    from pmbot.commands import misc
+
+    return misc.handle_ab_backtest(parse_args(["backtest", "--mode", "ab", *args]), db)
+
+
+def test_an_unrecorded_run_is_an_interim_look(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)
+    res = run_ab(db)
+    assert db.execute("SELECT COUNT(*) FROM ab_reads").fetchone()[0] == 0
+    assert "None yet" in res.human and any("interim" in w for w in res.data.warnings)
+
+
+def test_record_keeps_one_read_per_interval(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)
+    pair(db, "2", 0.6, 0.4, False)
+    first = run_ab(db, "--record")
+    assert first.data.recorded is not None and "Recorded this read" in first.human
+    assert first.data.recorded.scored_pairs == 2 and first.data.recorded.favours_roles
+
+    db.execute("UPDATE ab_reads SET created_at = created_at - 10 * 86400")
+    second = run_ab(db, "--record")  # 10 days after the last read: not due (30)
+    assert second.data.recorded is None and "Not recorded" in second.data.warnings[0]
+    assert db.execute("SELECT COUNT(*) FROM ab_reads").fetchone()[0] == 1
+    assert any("single read does not count" in w for w in second.data.warnings)
+
+    db.execute("UPDATE ab_reads SET created_at = created_at - 21 * 86400")
+    third = run_ab(db, "--record")
+    assert third.data.recorded is not None and len(third.data.reads) == 2
+    assert "2 of 2 read(s) crossed" in third.human and "same" in third.human
+    assert not any("single read does not count" in w for w in third.data.warnings)
+
+
+def test_reads_under_other_hashes_are_not_shown_but_keep_the_schedule(
+    always: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)
+    assert run_ab(db, "--record").data.recorded is not None
+    monkeypatch.setitem(POLICY, next(iter(POLICY)), PolicyEntry("no_ai_size"))
+    res = run_ab(db, "--record")
+    assert res.data.reads == [] and res.data.recorded is None  # schedule still holds
+    assert "Not recorded" in res.data.warnings[0]
+
+
+def test_mixed_direction_is_flagged() -> None:
+    reads = [
+        ab_eval.AbRead(1, 0, 180, 30, -0.01, (-0.02, 0.0), None, None),
+        ab_eval.AbRead(2, 1, 180, 40, 0.01, (-0.01, 0.02), None, None),
+    ]
+    s = ab_eval.reads_summary(reads)
+    assert s["consistent_direction"] is False and s["crossed"] == 0
+
+
+def test_no_read_is_recorded_without_a_scored_pair(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, None)
+    res = run_ab(db, "--record")
+    assert (
+        res.data.recorded is None
+        and res.data.warnings[0] == "Not recorded: no scored pair yet."
+    )
+    assert db.execute("SELECT COUNT(*) FROM ab_reads").fetchone()[0] == 0

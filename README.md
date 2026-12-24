@@ -206,6 +206,7 @@ pmbot backtest --mode forecast --days 180  # forecast quality of every research 
 pmbot backtest --mode kelly                # how each sizing policy would have grown one bankroll
 pmbot backtest --mode exits                # exit rules vs. holding to resolution
 pmbot backtest --mode ab                   # research roles vs. single on paired forecasts
+pmbot backtest --mode ab --record          # the monthly fixed read (only these count, §9.7)
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
@@ -228,7 +229,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`, `kelly` or `exits`) |
 | `--mode signals\|forecast\|kelly\|exits\|ab` | What `backtest` scores: recorded edges (default), research reports as forecasts, sizing policies on recorded decisions, exit rules on recorded review observations, or the two research modes on paired forecasts |
 | `--all` | Cancel every open order on the account (cancel) |
-| `--record` | Record one shadow observation per position (review) |
+| `--record` | Record one shadow observation per position (review); keep this run as a fixed read (`backtest --mode ab`) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30) |
@@ -717,6 +718,8 @@ The results are combined in Python, with no fourth model. A policy table (`resea
 
 `pmbot backtest --mode ab` scores the pairs: Brier and log-loss differences roles − single (negative = roles better) with market-clustered 95% intervals, the first and second half of the sample, outcome balance, coverage per mode (a missing or incomplete arm counts against it), cost per forecast per mode, calibration per arm, and breakdowns by category and resolution complexity (the resolution analyst's medium/high flags). Only pairs made under the current prompt and policy hashes are scored; others are counted apart. While every policy entry is `display_only` both arms use the same researcher prompt, so the difference measures run-to-run noise (the noise floor). The report never decides: changing the default follows the rule written in `docs/roadmap/v0.9-research-roles.md` §9. The regular forecast evaluation and forecast memory leave shadows out.
 
+**Fixed reads.** Looking at the comparison again and again until it crosses the line would make the line meaningless (§9.7). `pmbot backtest --mode ab --record` keeps the run as a recorded read, at most one per `research.ab_read_every_days` (30); a run that is not due, or has no scored pair yet, is shown but not recorded. Only recorded reads count toward §9. The report lists the reads made under the current hashes, how many crossed the §9.1 line (Brier CI below 0, log loss not worse), and whether the direction held across them. A single read that crosses the line does not count.
+
 ### Runtime Settings
 
 ```bash
@@ -749,6 +752,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.max_llm_calls_per_day` | `250` | Provider calls per UTC day, continuations included; a run is refused before it starts if its worst case would not fit |
 | `research.max_web_searches_per_day` | `400` | Web searches per UTC day (Claude `web_search` uses, Tavily queries), same rule |
 | `research.ab_fraction` | `0` | Share of research runs also run in the other mode as a shadow, for `backtest --mode ab` (0 = off) |
+| `research.ab_read_every_days` | `30` | `backtest --mode ab --record` keeps at most one fixed read per this many days |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |

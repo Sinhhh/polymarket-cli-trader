@@ -161,13 +161,15 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "prompt, size or gate.",
     ),
     "backtest": (
-        "backtest [--mode signals|forecast|kelly|exits|ab] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
+        "backtest [--mode signals|forecast|kelly|exits|ab] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--record] [--export file.csv]",
         "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books. exits: exit rules vs. holding, on recorded review observations. ab: research.mode roles vs. single on paired forecasts (research.ab_fraction).",
         "--mode ab scores the pairs research.ab_fraction sampled (both modes, same market, same time):\n"
         "paired Brier and log-loss differences roles − single with market-clustered CIs, first and\n"
         "second half, coverage and cost per forecast per mode, calibration per arm, breakdowns by\n"
         "category and resolution complexity. Only pairs under the current prompt and policy hashes\n"
         "are scored. It reports; it does not decide (roadmap v0.9 §9). Default lookback 180 days.\n"
+        "--mode ab --record keeps this run as a fixed read, at most one per research.ab_read_every_days\n"
+        "(30); only recorded reads count toward §9 (no peeking), any other run is an interim look.\n"
         "--mode forecast scores each research report once (Brier, log loss, model vs. the market price\n"
         "at forecast time, calibration, breakdowns, range diagnostics), skipping forecasts made after\n"
         "the market closed or its scheduled end. Default lookback 180 days (signals: 15).\n"

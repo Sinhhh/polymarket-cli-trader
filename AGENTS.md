@@ -123,6 +123,9 @@ backtesting, and a conversational agent. Python 3.11+.
   evaluation and memory never see them. The sampling draw is made before research
   (`ab.draw_sample`). `backtest --mode ab` scores only pairs under the current
   hashes and never decides a default (roadmap v0.9 §9).
+- Only recorded A/B reads (`ab_reads`, `backtest --mode ab --record`, one per
+  `research.ab_read_every_days`) count toward §9; the schedule is not reset by a
+  hash change, and a run that is not due is never recorded.
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read

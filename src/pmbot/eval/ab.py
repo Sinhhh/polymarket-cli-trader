@@ -112,6 +112,28 @@ class GroupRow:
 
 
 @dataclass
+class AbRead:
+    id: int
+    created_at: int
+    window_days: float
+    scored_pairs: int
+    brier_diff: float | None
+    brier_ci: tuple[float, float] | None
+    log_loss_diff: float | None
+    log_loss_ci: tuple[float, float] | None
+
+    @property
+    def favours_roles(self) -> bool:
+        """The line of §9.1: the Brier CI excludes 0 in favour of roles and the
+        log-loss CI does not show roles worse."""
+        return (
+            self.brier_ci is not None
+            and self.brier_ci[1] < 0
+            and not (self.log_loss_ci is not None and self.log_loss_ci[0] > 0)
+        )
+
+
+@dataclass
 class AbEvaluation:
     window_days: float
     current_hashes: tuple[str | None, ...]
@@ -132,6 +154,11 @@ class AbEvaluation:
     noise_floor: bool
     warnings: list[str] = field(default_factory=list)
     pairs: list[Pair] = field(default_factory=list)
+    # Recorded reads (§9.7) under the current hashes, oldest first, and when the
+    # next one may be recorded.
+    reads: list[AbRead] = field(default_factory=list)
+    next_read_at: int | None = None
+    recorded: AbRead | None = None
 
 
 def current_hashes() -> tuple[str | None, ...]:
@@ -335,11 +362,109 @@ def evaluate_ab(db: sqlite3.Connection, *, days: float) -> AbEvaluation:
         noise_floor=_policy_display_only(),
         pairs=pairs,
     )
-    ev.warnings = _warnings(ev)
+    ev.reads = load_reads(db, current)
+    ev.next_read_at = next_read_at(db)
+    ev.warnings = ab_warnings(ev)
     return ev
 
 
-def _warnings(ev: AbEvaluation) -> list[str]:
+def hash_text(key: tuple[str | None, ...]) -> str:
+    return "/".join(h or "-" for h in key)
+
+
+def _ci(lo: Any, hi: Any) -> tuple[float, float] | None:
+    return None if lo is None or hi is None else (float(lo), float(hi))
+
+
+def load_reads(db: sqlite3.Connection, current: tuple[str | None, ...]) -> list[AbRead]:
+    """Recorded reads under `current` hashes, oldest first. Reads under other
+    hashes measured another experiment and are not shown with these."""
+    rows = db.execute(
+        "SELECT * FROM ab_reads WHERE hash_key = ? ORDER BY created_at, id",
+        (hash_text(current),),
+    ).fetchall()
+    return [
+        AbRead(
+            id=r["id"],
+            created_at=r["created_at"],
+            window_days=r["window_days"],
+            scored_pairs=r["scored_pairs"],
+            brier_diff=r["brier_diff"],
+            brier_ci=_ci(r["brier_ci_low"], r["brier_ci_high"]),
+            log_loss_diff=r["log_loss_diff"],
+            log_loss_ci=_ci(r["log_loss_ci_low"], r["log_loss_ci_high"]),
+        )
+        for r in rows
+    ]
+
+
+def next_read_at(db: sqlite3.Connection) -> int | None:
+    """When the next read may be recorded (None: now). One per
+    research.ab_read_every_days, whatever the hashes: the schedule is fixed in
+    advance, not reset by a prompt change."""
+    from ..utils.bot_config import num_setting
+
+    r = db.execute("SELECT MAX(created_at) FROM ab_reads").fetchone()
+    if not r or r[0] is None:
+        return None
+    due = int(r[0] + num_setting("research.ab_read_every_days") * 86_400)
+    return due if due > now_sec() else None
+
+
+def record_read(db: sqlite3.Connection, ev: AbEvaluation) -> AbRead:
+    """Keep this evaluation as a fixed read. The caller checks next_read_at."""
+    import json
+
+    b, ll = ev.brier, ev.log_loss
+    summary = {
+        "sampled_pairs": ev.sampled_pairs,
+        "yes": ev.yes,
+        "no": ev.no,
+        "first_half": ev.first_half.mean,
+        "second_half": ev.second_half.mean,
+        "coverage": {m: a.coverage for m, a in ev.arms.items()},
+        "llm_calls_per_forecast": {m: a.llm_calls for m, a in ev.arms.items()},
+        "noise_floor": ev.noise_floor,
+    }
+    cur = db.execute(
+        """INSERT INTO ab_reads (created_at, window_days, hash_key, scored_pairs, brier_diff, brier_ci_low,
+             brier_ci_high, log_loss_diff, log_loss_ci_low, log_loss_ci_high, summary_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            now_sec(),
+            ev.window_days,
+            hash_text(ev.current_hashes),
+            ev.scored_pairs,
+            b.mean,
+            b.ci[0] if b.ci else None,
+            b.ci[1] if b.ci else None,
+            ll.mean,
+            ll.ci[0] if ll.ci else None,
+            ll.ci[1] if ll.ci else None,
+            json.dumps(summary),
+        ),
+    )
+    db.commit()
+    ev.reads = load_reads(db, ev.current_hashes)
+    ev.recorded = ev.reads[-1]
+    ev.next_read_at = next_read_at(db)
+    assert ev.recorded.id == cur.lastrowid
+    return ev.recorded
+
+
+def reads_summary(reads: list[AbRead]) -> dict[str, Any]:
+    """§9.7 and §9.5 over the recorded reads: how many crossed the §9.1 line, and
+    whether the direction of the difference held across them."""
+    signs = {r.brier_diff > 0 for r in reads if r.brier_diff not in (None, 0)}
+    return {
+        "reads": len(reads),
+        "crossed": sum(1 for r in reads if r.favours_roles),
+        "consistent_direction": None if not signs else len(signs) == 1,
+        "latest_crossed": bool(reads) and reads[-1].favours_roles,
+    }
+
+
+def ab_warnings(ev: AbEvaluation) -> list[str]:
     w: list[str] = []
     if ev.sampled_pairs == 0:
         w.append(
@@ -369,6 +494,19 @@ def _warnings(ev: AbEvaluation) -> list[str]:
         w.append(
             f"{ev.missing_arm} pair(s) have a missing or incomplete arm: counted against coverage, not scored."
         )
+    s = reads_summary(ev.reads)
+    if s["crossed"] == 1 and len(ev.reads) == 1:
+        w.append(
+            "Only one recorded read crosses the §9.1 line: a single read does not count (§9.7)."
+        )
+    if s["consistent_direction"] is False:
+        w.append(
+            "The recorded reads disagree on the direction of the difference (§9.5)."
+        )
+    w.append(
+        "Only recorded reads (--record, one per research.ab_read_every_days) count toward §9; "
+        "any other run is an interim look."
+    )
     w.append(
         "This report does not decide: changing the default follows the rule in roadmap §9."
     )
