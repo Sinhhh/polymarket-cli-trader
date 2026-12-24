@@ -23,7 +23,7 @@ from ..research import (
     subject_from_market,
 )
 from ..research.anchoring import market_odds_mentions
-from ..research.edge import compute_edge, record_edge
+from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
@@ -261,6 +261,8 @@ def run_scan(
                     "model_prob": row.model_prob,
                     "market_prob": row.market_prob,
                     "confidence": row.confidence,
+                    "net_edge": row.net_edge,
+                    "fee_class": alert_fee_class(row.edge, row.net_edge, alert_min),
                 },
             )
     result.rows = sorted(

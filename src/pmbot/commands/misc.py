@@ -363,6 +363,13 @@ def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     return CommandResult(r, "\n".join(x for x in lines if x != ""))
 
 
+_FEE_CLASS = {
+    "net": c.green("edge after fees"),
+    "gross_only": c.yellow("fees eat it"),
+    "fee_unknown": c.yellow("fee unknown"),
+}
+
+
 def handle_alerts(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     rows = recent_alerts(db, a.limit or 20)
     human = (
@@ -373,6 +380,8 @@ def handle_alerts(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                 Column("Model", "right"),
                 Column("Mkt", "right"),
                 Column("Edge", "right"),
+                Column("Net", "right"),
+                Column("After fees"),
             ],
             [
                 [
@@ -381,9 +390,16 @@ def handle_alerts(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
                     fmt_pct(r["model_prob"]),
                     fmt_pct(r["market_prob"]),
                     fmt_edge(r["edge"]),
+                    fmt_edge(r["net_edge"]) if r["net_edge"] is not None else "?",
+                    _FEE_CLASS.get(r["fee_class"] or "", c.dim("not classified")),
                 ]
                 for r in rows
             ],
+        )
+        + "\n"
+        + c.dim(
+            "Alerts are raised on the gross edge. After fees: edge left after the estimated taker fee at the "
+            "market price. Only 'edge after fees' is a candidate to trade; check it with analyze <slug>."
         )
         if rows
         else "No alerts yet."

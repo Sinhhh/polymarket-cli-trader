@@ -417,7 +417,8 @@ def max_portfolio_value(
 # ── Alerts ───────────────────────────────────────────────────────────────────
 def insert_alert(db: sqlite3.Connection, a: Row) -> None:
     db.execute(
-        "INSERT INTO alerts (timestamp, market_id, slug, question, edge, model_prob, market_prob, confidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO alerts (timestamp, market_id, slug, question, edge, model_prob, market_prob, confidence,"
+        " net_edge, fee_class) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             now_sec(),
             a["market_id"],
@@ -427,6 +428,8 @@ def insert_alert(db: sqlite3.Connection, a: Row) -> None:
             a["model_prob"],
             a["market_prob"],
             a["confidence"],
+            a.get("net_edge"),
+            a.get("fee_class"),
         ),
     )
 

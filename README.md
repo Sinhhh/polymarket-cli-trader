@@ -168,7 +168,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `edges` | Latest stored edge per market (no research, no cost) |
 | `watch <ref>` | Live order-book ticker for one market |
 | `watch --scan` | Recurring edge scan every `--interval` minutes |
-| `alerts` | Edges above `alerts.min_edge` raised by scans |
+| `alerts` | Edges above `alerts.min_edge` raised by scans, each classified after the estimated taker fee: `edge after fees`, `fees eat it` (below the threshold net of fees) or `fee unknown` |
 | `buy <ref> <shares> [price] [yes\|no]` | Buy shares. With a price: limit order (`0.42` or `42` = 42¢). Without: marketable order capped at touch + slippage (default 2¢) |
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
@@ -401,7 +401,7 @@ Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; 
 `analyze` and `scan` also show the **edge net of fees**:
 - `scan`'s "Net" column (`net_edge` in `--json`) is the edge less the estimated taker fee per share at the market price, on the side the edge points to. A fee larger than the edge leaves 0, never an edge on the other side.
 - `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not (no size), and when the market's fee schedule is unknown (`?`: no size, never taken as gross).
-- The scan signal, filter and sort, and alerts still use the gross edge; `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
+- The scan signal, filter and sort, and alerts still use the gross edge (each alert records its net edge and whether it survives fees); `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
 
 #### Net Kelly
 

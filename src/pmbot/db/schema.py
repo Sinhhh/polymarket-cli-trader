@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -253,12 +253,24 @@ def _migrate_v5(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE orders ADD COLUMN pretrade TEXT")
 
 
+def _migrate_v6(db: sqlite3.Connection) -> None:
+    """v6: an alert keeps the edge left after the estimated taker fee and its
+    class ('net' / 'gross_only' / 'fee_unknown'). Alerts from before v6 have
+    neither and are shown as unclassified, never re-estimated."""
+    cols = _columns(db, "alerts")
+    if "net_edge" not in cols:
+        db.execute("ALTER TABLE alerts ADD COLUMN net_edge REAL")
+    if "fee_class" not in cols:
+        db.execute("ALTER TABLE alerts ADD COLUMN fee_class TEXT")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
     _migrate_v3(db)
     _migrate_v4(db)
     _migrate_v5(db)
+    _migrate_v6(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
