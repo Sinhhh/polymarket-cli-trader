@@ -449,3 +449,8 @@ class TestPrefixSlugs:
                 public.resolve_event("nothing-like-this")
         finally:
             public.set_public_client_for_tests(None)
+
+
+def test_backtest_mode_ab() -> None:
+    assert parse_args(["backtest", "--mode", "ab", "--days", "90"]).mode == "ab"
+    assert parse_args(["backtest", "--mode", "AB"]).mode == "ab"

@@ -421,7 +421,8 @@ class TestCommand:
         assert parse_args(["backtest"]).mode is None
         assert parse_args(["backtest", "--mode", "KELLY"]).mode == "kelly"
         assert parse_args(["backtest", "--mode", "exits"]).mode == "exits"
-        with pytest.raises(ArgError, match="signals, forecast, kelly or exits"):
+        assert parse_args(["backtest", "--mode", "ab"]).mode == "ab"
+        with pytest.raises(ArgError, match="signals, forecast, kelly, exits or ab"):
             parse_args(["backtest", "--mode", "bogus"])
 
 

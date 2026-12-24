@@ -37,19 +37,30 @@ from .types import (
 POLICY_VERSION = "v1"
 
 Effect = Literal["display_only", "widen_range", "uncertain_multiplier", "no_ai_size"]
-EFFECTS: tuple[Effect, ...] = ("display_only", "widen_range", "uncertain_multiplier", "no_ai_size")
+EFFECTS: tuple[Effect, ...] = (
+    "display_only",
+    "widen_range",
+    "uncertain_multiplier",
+    "no_ai_size",
+)
 
 
 @dataclass(frozen=True)
 class PolicyEntry:
     effect: Effect = "display_only"
-    widen_pp: float = 0.0  # widen_range only: percentage points added to the range width
+    widen_pp: float = (
+        0.0  # widen_range only: percentage points added to the range width
+    )
 
 
 # (role, kind, severity-or-strength) → entry. Every combination is listed so the
 # table says explicitly what each does; in 0.9.0 that is nothing.
 POLICY: dict[tuple[str, str, str], PolicyEntry] = {
-    **{("resolution", k, s): PolicyEntry() for k in RESOLUTION_KINDS for s in SEVERITIES},
+    **{
+        ("resolution", k, s): PolicyEntry()
+        for k in RESOLUTION_KINDS
+        for s in SEVERITIES
+    },
     **{("adversarial", k, s): PolicyEntry() for k in COUNTER_KINDS for s in STRENGTHS},
 }
 
@@ -60,7 +71,9 @@ def policy_hash() -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
-def _apply(role: Literal["resolution", "adversarial"], kind: str, level: str) -> PolicyEffectApplied:
+def _apply(
+    role: Literal["resolution", "adversarial"], kind: str, level: str
+) -> PolicyEffectApplied:
     entry = POLICY.get((role, kind, level))
     e = entry or PolicyEntry()
     return PolicyEffectApplied(
@@ -76,9 +89,13 @@ def _apply(role: Literal["resolution", "adversarial"], kind: str, level: str) ->
 def policy_effects(record: RolesRecord) -> list[PolicyEffectApplied]:
     out: list[PolicyEffectApplied] = []
     if record.resolution:
-        out += [_apply("resolution", f.kind, f.severity) for f in record.resolution.flags]
+        out += [
+            _apply("resolution", f.kind, f.severity) for f in record.resolution.flags
+        ]
     if record.adversarial:
-        out += [_apply("adversarial", i.kind, i.strength) for i in record.adversarial.items]
+        out += [
+            _apply("adversarial", i.kind, i.strength) for i in record.adversarial.items
+        ]
     return out
 
 
@@ -105,6 +122,8 @@ def sizing_effects(report: ResearchOutput) -> SizingEffects:
     effects = policy_effects(roles)
     return SizingEffects(
         extra_width=sum(e.widen_pp for e in effects if e.effect == "widen_range") / 100,
-        uncertain_reasons=[_label(e) for e in effects if e.effect == "uncertain_multiplier"],
+        uncertain_reasons=[
+            _label(e) for e in effects if e.effect == "uncertain_multiplier"
+        ],
         no_ai_size=[_label(e) for e in effects if e.effect == "no_ai_size"],
     )

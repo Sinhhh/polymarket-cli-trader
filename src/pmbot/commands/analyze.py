@@ -334,7 +334,9 @@ _ORIGIN_TEXT = {
 }
 
 
-def _effect_tag(effects: dict[tuple[str, str, str], str], role: str, kind: str, level: str) -> str:
+def _effect_tag(
+    effects: dict[tuple[str, str, str], str], role: str, kind: str, level: str
+) -> str:
     e = effects.get((role, kind, level), "display_only")
     text = _EFFECT_TEXT.get(e, e)
     return c.dim(f"[{text}]") if e == "display_only" else c.yellow(f"[{text}]")
@@ -364,19 +366,31 @@ def _roles_lines(r: ResearchReport) -> list[str | None]:
     ]
     if not roles.complete:
         failed = [f"{x.role} ({x.error})" for x in roles.runs if not x.ok]
-        out.append(f"  {c.red('Incomplete:')} {', '.join(failed)} — AI orders refuse this report")
+        out.append(
+            f"  {c.red('Incomplete:')} {', '.join(failed)} — AI orders refuse this report"
+        )
     if roles.resolution is not None:
-        out.append(f"  {c.bold('Resolution flags')}" + ("" if roles.resolution.flags else c.dim("  none")))
+        out.append(
+            f"  {c.bold('Resolution flags')}"
+            + ("" if roles.resolution.flags else c.dim("  none"))
+        )
         for f in roles.resolution.flags:
             out.append(
                 f"  • {f.kind.replace('_', ' ')} ({f.severity}) {_effect_tag(effects, 'resolution', f.kind, f.severity)}  {textwrap.shorten(f.detail, 160, placeholder=' …')}"
             )
     if roles.adversarial is not None:
-        out.append(f"  {c.bold('Counter-evidence')}" + ("" if roles.adversarial.items else c.dim("  none")))
+        out.append(
+            f"  {c.bold('Counter-evidence')}"
+            + ("" if roles.adversarial.items else c.dim("  none"))
+        )
         for i in roles.adversarial.items:
             src = ""
             if i.source_url:
-                note = _ORIGIN_TEXT.get(i.source_origin or ("reviewer_search" if i.source_verified else "not_found"), "")
+                note = _ORIGIN_TEXT.get(
+                    i.source_origin
+                    or ("reviewer_search" if i.source_verified else "not_found"),
+                    "",
+                )
                 src = c.dim(f"  {i.source_url} ({note})")
             out.append(
                 f"  • {i.kind.replace('_', ' ')} ({i.strength}) {_effect_tag(effects, 'adversarial', i.kind, i.strength)}  {textwrap.shorten(i.detail, 160, placeholder=' …')}{src}"

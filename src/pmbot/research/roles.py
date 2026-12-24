@@ -80,12 +80,18 @@ def usage_today(db: sqlite3.Connection) -> Usage:
 
 
 def affordable_runs(
-    db: sqlite3.Connection, provider: ResearchProvider, mode: Mode, wanted: int
+    db: sqlite3.Connection,
+    provider: ResearchProvider,
+    mode: Mode,
+    wanted: int,
+    reserved: Usage | None = None,
 ) -> tuple[int, str | None]:
     """How many of `wanted` runs fit in today's LLM-call and web-search caps at
     their worst case, and which cap cut them (None if all fit). A run that might
     not fit is not started: a role is never cut off midway."""
     w, used = worst_case(provider, mode), usage_today(db)
+    if reserved is not None:  # runs already planned but not yet recorded
+        used = used.add(reserved)
     n, why = wanted, None
     for key, need, have in (
         ("research.max_llm_calls_per_day", w.llm_calls, used.llm_calls),
@@ -97,9 +103,7 @@ def affordable_runs(
         fit = max(0, (cap - have) // need)
         if fit < n:
             n = fit
-            why = (
-                f"{key} ({cap}) reached: {have} used today, a {mode} run may use up to {need}"
-            )
+            why = f"{key} ({cap}) reached: {have} used today, a {mode} run may use up to {need}"
     return n, why
 
 
@@ -131,7 +135,9 @@ def record_usage(
 # --- roles --------------------------------------------------------------------
 
 
-def _parse_role(text: str, model: type[ResolutionReview] | type[AdversarialReview]) -> Any:
+def _parse_role(
+    text: str, model: type[ResolutionReview] | type[AdversarialReview]
+) -> Any:
     raw = extract_json_object(text)
     if model is AdversarialReview:
         for it in raw.get("items") or []:
@@ -153,12 +159,26 @@ def _run_role(
     h = role_prompt_hash(role)
     call_json = getattr(provider, "call_json", None)
     if call_json is None:
-        return RoleRun(role=role, ok=False, error="provider cannot run research roles", prompt_hash=h), None
+        return (
+            RoleRun(
+                role=role,
+                ok=False,
+                error="provider cannot run research roles",
+                prompt_hash=h,
+            ),
+            None,
+        )
     searches = ADVERSARIAL_MAX_SEARCHES if role == "adversarial" else 0
     try:
         if role == "resolution":
-            call = call_json(RESOLUTION_SYSTEM_PROMPT, resolution_user_prompt(subject), RESOLUTION_JSON_SCHEMA)
-            parsed: ResolutionReview | AdversarialReview = _parse_role(call.text, ResolutionReview)
+            call = call_json(
+                RESOLUTION_SYSTEM_PROMPT,
+                resolution_user_prompt(subject),
+                RESOLUTION_JSON_SCHEMA,
+            )
+            parsed: ResolutionReview | AdversarialReview = _parse_role(
+                call.text, ResolutionReview
+            )
         else:
             assert out is not None
             call = call_json(
@@ -185,19 +205,27 @@ def _run_role(
                     it.source_origin = (
                         "reviewer_search"
                         if u in found
-                        else "forecaster_source"
-                        if u in forecaster
-                        else "not_found"
+                        else "forecaster_source" if u in forecaster else "not_found"
                     )
             parsed = review
     except Exception as err:  # noqa: BLE001 — a failed role makes the report incomplete
         # What it used before failing is unknown: charge its worst case.
         worst = _worst(provider, searches, researcher=False)
         return (
-            RoleRun(role=role, ok=False, error=str(err)[:300], prompt_hash=h, usage=worst.to_dict(), charged="worst_case"),
+            RoleRun(
+                role=role,
+                ok=False,
+                error=str(err)[:300],
+                prompt_hash=h,
+                usage=worst.to_dict(),
+                charged="worst_case",
+            ),
             None,
         )
-    return RoleRun(role=role, ok=True, prompt_hash=h, usage=call.usage.to_dict()), parsed
+    return (
+        RoleRun(role=role, ok=True, prompt_hash=h, usage=call.usage.to_dict()),
+        parsed,
+    )
 
 
 def run_research(
@@ -209,7 +237,9 @@ def run_research(
     mode = mode or research_mode()
     if mode == "single":
         out = provider.research(subject)
-        return out.model_copy(update={"research_mode": "single"})
+        return out.model_copy(
+            update={"research_mode": "single", "prompt_hash": prompt_hash()}
+        )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_out = pool.submit(provider.research, subject)
@@ -234,10 +264,13 @@ def run_research(
     notes = list(out.normalization_notes)
     for r in (res_run, adv_run):
         if not r.ok:
-            notes.append(f"Research role '{r.role}' failed ({r.error}): the roles report is incomplete")
+            notes.append(
+                f"Research role '{r.role}' failed ({r.error}): the roles report is incomplete"
+            )
     return out.model_copy(
         update={
             "research_mode": "roles",
+            "prompt_hash": prompt_hash(),
             "roles": record,
             "usage": total.to_dict(),
             "normalization_notes": notes,
@@ -258,8 +291,12 @@ def roles_summary(out: ResearchOutput) -> dict[str, Any] | None:
         return None
     return {
         "complete": r.complete,
-        "resolution_flags": [f.model_dump() for f in r.resolution.flags] if r.resolution else None,
-        "adversarial_items": [i.model_dump() for i in r.adversarial.items] if r.adversarial else None,
+        "resolution_flags": (
+            [f.model_dump() for f in r.resolution.flags] if r.resolution else None
+        ),
+        "adversarial_items": (
+            [i.model_dump() for i in r.adversarial.items] if r.adversarial else None
+        ),
         "effects": [e.model_dump() for e in r.effects],
         "policy_hash": r.policy_hash,
         "prompt_hashes": {run.role: run.prompt_hash for run in r.runs},

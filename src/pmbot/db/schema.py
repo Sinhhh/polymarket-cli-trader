@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -271,8 +271,7 @@ def _migrate_v7(db: sqlite3.Connection) -> None:
     run used, failed runs included, for the daily LLM-call and web-search caps."""
     if "research_mode" not in _columns(db, "research_reports"):
         db.execute("ALTER TABLE research_reports ADD COLUMN research_mode TEXT")
-    db.executescript(
-        """
+    db.executescript("""
 CREATE TABLE IF NOT EXISTS research_usage (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at     INTEGER NOT NULL,
@@ -286,7 +285,24 @@ CREATE TABLE IF NOT EXISTS research_usage (
   charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run
 );
 CREATE INDEX IF NOT EXISTS idx_research_usage_time ON research_usage(created_at);
-"""
+""")
+
+
+def _migrate_v8(db: sqlite3.Connection) -> None:
+    """v8: paired A/B research (roadmap v0.9 §8). A shadow report is the second
+    report of a sampled market, made in the other research.mode: it is evaluated,
+    never cached, sized or alerted on. Both reports of a pair carry ab_pair (the
+    id of the active-mode report); a sampled market whose shadow failed keeps
+    ab_pair on its one report, so the missing arm counts against coverage."""
+    cols = _columns(db, "research_reports")
+    if "shadow" not in cols:
+        db.execute(
+            "ALTER TABLE research_reports ADD COLUMN shadow INTEGER NOT NULL DEFAULT 0"
+        )
+    if "ab_pair" not in cols:
+        db.execute("ALTER TABLE research_reports ADD COLUMN ab_pair INTEGER")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_reports_ab_pair ON research_reports(ab_pair)"
     )
 
 
@@ -298,6 +314,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v5(db)
     _migrate_v6(db)
     _migrate_v7(db)
+    _migrate_v8(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

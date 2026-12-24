@@ -41,6 +41,10 @@ Before trusting an estimate (pmbot's or the user's), check for:
 
 With `research.mode=roles`, `analyze --json` reports carry `research_mode: "roles"` and `roles`: the resolution analyst's `flags` and the adversarial reviewer's `items`, each with the policy `effect` (in this version always `display_only`). The probability is the researcher's alone. Quote the flags and counter-evidence next to the estimate as risks, never as a reason to change the number or the size yourself; only the policy table may change sizing. An item's `source_origin` says where its URL came from: `reviewer_search` (the reviewer found it), `forecaster_source` (a source the forecaster cited and its search returned; not new evidence), or `not_found` (in no search: treat it as unverified). `roles.complete: false` means a role failed: AI orders refuse the report, refresh it.
 
+## Reading the Mode Comparison
+
+`pmbot backtest --mode ab --json` compares `research.mode` roles with single on paired forecasts (`research.ab_fraction` samples them). Report the paired Brier difference (roles − single; negative favours roles) with its interval, the scored pair count and the warnings. Under 30 scored pairs, or with an interval that includes 0, say there is no evidence either way. While the policy is all `display_only`, the difference is the noise floor of the researcher, not an effect of the roles. Never recommend changing `research.mode` from this report alone: the rule is in roadmap v0.9 §9.
+
 ## Reading Forecast Memory
 
 `pmbot memory <market> --json` (or `--category X`) shows how pmbot's own resolved forecasts in that category scored, as of now:

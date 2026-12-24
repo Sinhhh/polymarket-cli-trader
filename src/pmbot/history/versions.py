@@ -53,16 +53,26 @@ def role_prompt_hash(role: str) -> str:
 
     parts: tuple[str, Any, dict[str, Any]]
     if role == "resolution":
-        parts = (rp.RESOLUTION_SYSTEM_PROMPT, rp.resolution_user_prompt, rp.RESOLUTION_JSON_SCHEMA)
+        parts = (
+            rp.RESOLUTION_SYSTEM_PROMPT,
+            rp.resolution_user_prompt,
+            rp.RESOLUTION_JSON_SCHEMA,
+        )
     elif role == "adversarial":
-        parts = (rp.ADVERSARIAL_SYSTEM_PROMPT, rp.adversarial_user_prompt, rp.ADVERSARIAL_JSON_SCHEMA)
+        parts = (
+            rp.ADVERSARIAL_SYSTEM_PROMPT,
+            rp.adversarial_user_prompt,
+            rp.ADVERSARIAL_JSON_SCHEMA,
+        )
     else:
         raise ValueError(f"unknown research role {role!r}")
     system, template, schema = parts
     try:
         src = inspect.getsource(template) + inspect.getsource(research_user_prompt)
         if role == "adversarial":
-            src += inspect.getsource(rp._forecast_view) + inspect.getsource(rp.adversarial_queries)
+            src += inspect.getsource(rp._forecast_view) + inspect.getsource(
+                rp.adversarial_queries
+            )
     except (OSError, TypeError):
         src = ""
     return _h(f"{system}\n{src}\n{json.dumps(schema, sort_keys=True)}")

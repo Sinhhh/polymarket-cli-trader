@@ -63,7 +63,9 @@ def _forecast_view(out: ResearchOutput) -> str:
         f"Confidence: {out.confidence}; evidence grade: {out.evidence_grade}",
     ]
     if out.probability_low is not None and out.probability_high is not None:
-        lines.append(f"Plausible range: {out.probability_low:.2f}–{out.probability_high:.2f}")
+        lines.append(
+            f"Plausible range: {out.probability_low:.2f}–{out.probability_high:.2f}"
+        )
     lines += [f"Base rate: {out.base_rate}", f"Rationale: {out.summary}"]
     if out.drivers:
         lines.append("Drivers:")
@@ -111,7 +113,10 @@ RESOLUTION_JSON_SCHEMA: dict[str, Any] = {
                     "kind": {"type": "string", "enum": list(RESOLUTION_KINDS)},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
                     "detail": _STR,
-                    "quote": {**_STR, "description": "The passage of the rules it refers to, or an empty string"},
+                    "quote": {
+                        **_STR,
+                        "description": "The passage of the rules it refers to, or an empty string",
+                    },
                 },
             },
         },
