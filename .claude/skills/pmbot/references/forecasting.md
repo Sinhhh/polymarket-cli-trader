@@ -39,7 +39,7 @@ Before trusting an estimate (pmbot's or the user's), check for:
 
 ## Reading a Roles Report
 
-With `research.mode=roles`, `analyze --json` reports carry `research_mode: "roles"` and `roles`: the resolution analyst's `flags` and the adversarial reviewer's `items`, each with the policy `effect` (in this version always `display_only`). The probability is the researcher's alone. Quote the flags and counter-evidence next to the estimate as risks, never as a reason to change the number or the size yourself; only the policy table may change sizing. An item whose `source_verified` is false cites a URL the reviewer's search did not return: treat it as unverified. `roles.complete: false` means a role failed: AI orders refuse the report, refresh it.
+With `research.mode=roles`, `analyze --json` reports carry `research_mode: "roles"` and `roles`: the resolution analyst's `flags` and the adversarial reviewer's `items`, each with the policy `effect` (in this version always `display_only`). The probability is the researcher's alone. Quote the flags and counter-evidence next to the estimate as risks, never as a reason to change the number or the size yourself; only the policy table may change sizing. An item's `source_origin` says where its URL came from: `reviewer_search` (the reviewer found it), `forecaster_source` (a source the forecaster cited and its search returned; not new evidence), or `not_found` (in no search: treat it as unverified). `roles.complete: false` means a role failed: AI orders refuse the report, refresh it.
 
 ## Reading Forecast Memory
 

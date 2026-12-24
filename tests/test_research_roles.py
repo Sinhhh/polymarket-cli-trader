@@ -152,7 +152,7 @@ def test_no_role_but_the_researcher_has_a_probability() -> None:
 def test_a_probability_a_role_adds_is_dropped(roles_on: None) -> None:
     p = RolesProv(
         resolution={"flags": [{**FLAG, "probability": 0.1}], "probability_yes": 0.1, "summary": ""},
-        adversarial={"items": [{**ITEM, "probability": 0.2, "source_verified": True}], "probability_yes": 0.2, "summary": ""},
+        adversarial={"items": [{**ITEM, "probability": 0.2, "source_verified": True, "source_origin": "reviewer_search"}], "probability_yes": 0.2, "summary": ""},
         results=(),
     )
     r = research(create_db(":memory:"), p)
@@ -160,6 +160,28 @@ def test_a_probability_a_role_adds_is_dropped(roles_on: None) -> None:
     assert r.roles is not None and "prob" not in json.dumps(r.roles.model_dump())
     # pmbot sets source_verified itself: the reviewer's own claim is ignored
     assert r.roles.adversarial and r.roles.adversarial.items[0].source_verified is False
+    assert r.roles.adversarial.items[0].source_origin == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("results", "forecaster_found", "origin"),
+    [
+        (("https://news.example/poll",), False, "reviewer_search"),
+        ((), True, "forecaster_source"),  # the forecaster cited it and its search returned it
+        ((), False, "not_found"),  # cited by the forecaster, but in no search
+    ],
+)
+def test_where_a_counter_source_came_from(roles_on: None, results: Any, forecaster_found: bool, origin: str) -> None:
+    src = [{"title": "Poll", "url": "https://www.news.example/poll/"}]
+    out = output(sources=src).model_copy(
+        update={
+            "evidence_mode": "web",
+            "unverified_sources": [] if forecaster_found else [src[0]["url"]],
+        }
+    )
+    r = research(create_db(":memory:"), RolesProv(out, results=results))
+    assert r.roles is not None and r.roles.adversarial is not None
+    assert r.roles.adversarial.items[0].source_origin == origin
 
 
 def test_a_failed_role_gives_an_incomplete_report_not_a_single_one(roles_on: None) -> None:

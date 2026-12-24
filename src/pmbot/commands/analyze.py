@@ -326,6 +326,13 @@ _EFFECT_TEXT = {
 }
 
 
+_ORIGIN_TEXT = {
+    "reviewer_search": "found by the reviewer's search",
+    "forecaster_source": "a source the forecaster cited, not found by the reviewer",
+    "not_found": "not found in any search",
+}
+
+
 def _effect_tag(effects: dict[tuple[str, str, str], str], role: str, kind: str, level: str) -> str:
     e = effects.get((role, kind, level), "display_only")
     text = _EFFECT_TEXT.get(e, e)
@@ -359,7 +366,8 @@ def _roles_lines(r: ResearchReport) -> list[str | None]:
         for i in roles.adversarial.items:
             src = ""
             if i.source_url:
-                src = c.dim(f"  {i.source_url}" + ("" if i.source_verified else " (not among the reviewer's search results)"))
+                note = _ORIGIN_TEXT.get(i.source_origin or ("reviewer_search" if i.source_verified else "not_found"), "")
+                src = c.dim(f"  {i.source_url} ({note})")
             out.append(
                 f"  • {i.kind.replace('_', ' ')} ({i.strength}) {_effect_tag(effects, 'adversarial', i.kind, i.strength)}  {textwrap.shorten(i.detail, 160, placeholder=' …')}{src}"
             )

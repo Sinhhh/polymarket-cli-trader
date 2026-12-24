@@ -707,7 +707,7 @@ Two more caps count what research actually costs: `research.max_llm_calls_per_da
 |---|---|
 | Researcher | The forecast, exactly as in `single` (same prompt). **The only source of the probability.** |
 | Resolution analyst | Risk flags only: `ambiguous_wording`, `unverified_condition`, `oracle_or_dispute_risk`, `question_mismatch`, each `low`/`medium`/`high`. No web search, no probability. |
-| Adversarial reviewer | Counter-evidence only: `counter_evidence`, `weak_assumption`, `failure_condition`, `unresolved_counterargument`, each `weak`/`moderate`/`strong`, with a source URL checked against its own search results. Sees the researcher's answer, never the market price. |
+| Adversarial reviewer | Counter-evidence only: `counter_evidence`, `weak_assumption`, `failure_condition`, `unresolved_counterargument`, each `weak`/`moderate`/`strong`, with a source URL checked against the searches: found by the reviewer, a source the forecaster cited (and found), or not found in any search. Sees the researcher's answer, never the market price. |
 
 The results are combined in Python, with no fourth model. A policy table (`research/role_policy.py`, hashed into each report) maps each flag or item to an effect that can only tighten: `display_only`, widen the range used for sizing, the uncertain Kelly multiplier, or no AI sizing. Anything not in the table is display-only. **In this version every entry is `display_only`**: the roles are recorded and shown in `analyze`, and change no size. A roles report missing a role (a call failed) is still stored and shown, but AI orders refuse it. The cache never returns a report of the other mode. A roles run uses about three times the calls, which the caps above make visible.
 

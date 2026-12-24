@@ -136,7 +136,9 @@ def _parse_role(text: str, model: type[ResolutionReview] | type[AdversarialRevie
     if model is AdversarialReview:
         for it in raw.get("items") or []:
             if isinstance(it, dict):
-                it.pop("source_verified", None)  # pmbot sets it, never the model
+                # pmbot sets these, never the model
+                it.pop("source_verified", None)
+                it.pop("source_origin", None)
     return model.model_validate(raw)
 
 
@@ -167,9 +169,25 @@ def _run_role(
             )
             review = _parse_role(call.text, AdversarialReview)
             found = {normalize_url(u) for u in call.result_urls}
+            # The forecaster's sources that its own search returned (evidence
+            # check): a reviewer citing one did not invent it, but did not find it.
+            unverified = {normalize_url(u) for u in out.unverified_sources}
+            forecaster = (
+                {normalize_url(s.url) for s in out.sources} - unverified
+                if out.evidence_mode == "web"
+                else set()
+            )
             for it in review.items:
                 if it.source_url:
-                    it.source_verified = normalize_url(it.source_url) in found
+                    u = normalize_url(it.source_url)
+                    it.source_verified = u in found
+                    it.source_origin = (
+                        "reviewer_search"
+                        if u in found
+                        else "forecaster_source"
+                        if u in forecaster
+                        else "not_found"
+                    )
             parsed = review
     except Exception as err:  # noqa: BLE001 — a failed role makes the report incomplete
         return RoleRun(role=role, ok=False, error=str(err)[:300], prompt_hash=h), None

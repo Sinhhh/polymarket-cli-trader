@@ -106,9 +106,12 @@ class CounterItem(BaseModel):
     strength: Strength
     detail: str
     source_url: str | None = None
-    # Set by pmbot, never by the model: whether source_url was among the
-    # reviewer's own search results (None without a source_url).
+    # Set by pmbot, never by the model (None without a source_url):
+    # source_verified — source_url was among the reviewer's own search results;
+    # source_origin — where it was found: the reviewer's search, a source the
+    # forecaster cited that its own search returned, or no search at all.
     source_verified: bool | None = None
+    source_origin: Literal["reviewer_search", "forecaster_source", "not_found"] | None = None
 
 
 class AdversarialReview(BaseModel):
