@@ -129,6 +129,12 @@ Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,
 the user to approve). Claude uses Anthropic's
 server-side `web_search`/`web_fetch`; other providers get the client-side
 `web_search` (only with `TAVILY_API_KEY`) and `web_fetch` tools instead.
+The client-side `web_fetch` (`research/web_search.fetch_page_text`) fetches
+URLs a model chose: it only fetches http(s) to hosts whose every resolved
+address is public (`is_global`, not multicast), follows redirects by hand and
+checks each hop, and reads at most `MAX_BODY_BYTES`. Keep any new fetch of a
+model-chosen URL behind the same check. DNS rebinding between the check and the
+connection is not covered: an egress firewall is the remedy where it matters.
 
 ## Where Knowledge and Rules Live
 
@@ -318,6 +324,15 @@ around silently:
   resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
+- A live market BUY spends dollars (the SDK has no share-sized market BUY):
+  `orders.market_buy_amount` sends the book-walk cost of the requested shares
+  (rounded up to the cent, at most shares × bound), never shares × bound. More
+  shares than requested are booked as the exchange reports them and audited
+  as `ORDER_OVERFILL` (`ledger.record_fill`).
+- A SELL fill beyond the ledger's position (tokens bought outside pmbot) is
+  booked whole and audited as `BASIS_UNKNOWN`; realized P&L covers only the
+  shares with a basis (None when none) and is never invented from the wallet.
+  `mandate_status` reports today's shares sold without a basis.
 - Several processes may reconcile one order at once (`pmbot sync`, the
   auto-sync before a BUY). `reconcile_order` reads the exchange outside any
   transaction, then decides the delta to book INSIDE `atomic()` against the

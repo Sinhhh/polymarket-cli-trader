@@ -567,6 +567,8 @@ Shadow positions still cover only markets someone analyzed. Their sizes follow t
 
 ### Paper Mode
 
+A live market BUY (no limit) spends what the requested shares cost on the order book just read, up to the bound, rounded up to the cent; it never sends shares × bound, which a better-priced book would turn into more shares than were sized. If the book improves before the match and more shares fill, they are booked as the exchange reports them and logged as `ORDER_OVERFILL`. A sell of tokens the ledger has no cost basis for (bought outside pmbot) is booked, but its P&L is unknown: it is logged as `BASIS_UNKNOWN`, and `pmbot mandate` shows how many such shares were sold today (they are not in today's realized P&L).
+
 Paper is the default: orders go to the local paper ledger unless you pass `--live` or set `PM_BOT_LIVE=true` (and `PM_BOT_PAPER=true` forces paper even then). Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) paper sizes against a hypothetical `paper.bankroll`; an explicit `--live` is refused.
 
 ## Scripting & Parallel Use
