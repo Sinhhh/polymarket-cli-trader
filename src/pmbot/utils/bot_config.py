@@ -51,10 +51,11 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend)
     "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
     "research.ab_fraction": 0,  # share of research runs also run in the other mode as a shadow, for the A/B comparison (0 = off)
-    "research.ab_read_every_days": 30,
+    "research.ab_read_every_days": 30,  # backtest --mode ab --record: at most one recorded read per this many days (roadmap v0.9 §9.7)
     "runtime.scan_limit": 20,  # pmbot run --paper: markets per scan
     "runtime.closing_within_days": 30,  # pmbot run --paper: only markets closing within this many days (0 = all)
-    "runtime.expected_interval_min": 60,  # pmbot run --status: how often the runtime is scheduled (flags a missed run)  # backtest --mode ab --record: at most one recorded read per this many days (roadmap v0.9 §9.7)
+    "runtime.expected_interval_min": 60,  # pmbot run --status: how often the runtime is scheduled (flags a missed run)
+    "runtime.active_hours": "",  # pmbot run --status: local hours the runtime is scheduled, e.g. "8-17" (empty = every hour); a missed run is only flagged inside them
     "research.max_llm_calls_per_day": 250,  # provider calls per UTC day, continuations included (single at daily_limit fits)
     "research.max_web_searches_per_day": 400,  # web searches per UTC day (Claude web_search uses, Tavily queries)
     "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made
@@ -227,6 +228,37 @@ def _choice_problem(key: str, v: Any) -> str | None:
     return f"{key} must be one of {', '.join(allowed)}, is {json.dumps(v)}"
 
 
+def parse_active_hours(v: str) -> tuple[int, int] | None:
+    """runtime.active_hours: "" (every hour) gives None; "8-17" gives (8, 17),
+    local hours, both included (08:00 to 17:59). A window may wrap midnight
+    ("22-6"). Raises ValueError on anything else."""
+    text = v.strip()
+    if not text:
+        return None
+    m = re.fullmatch(r"(\d{1,2})\s*-\s*(\d{1,2})", text)
+    if not m:
+        raise ValueError(f'expected hours like "8-17", got "{v}"')
+    start, end = int(m[1]), int(m[2])
+    if start > 23 or end > 23:
+        raise ValueError(f"hours must be 0-23, got {start}-{end}")
+    return start, end
+
+
+# Text settings with a format: key -> parser that raises ValueError.
+SETTING_FORMATS: dict[str, Any] = {"runtime.active_hours": parse_active_hours}
+
+
+def _format_problem(key: str, v: Any) -> str | None:
+    parse = SETTING_FORMATS.get(key)
+    if parse is None or not isinstance(v, str):
+        return None
+    try:
+        parse(v)
+    except ValueError as err:
+        return f"{key}: {err}"
+    return None
+
+
 def _type_problem(key: str, v: Any) -> str | None:
     d = DEFAULT_SETTINGS[key]
     if isinstance(d, bool):
@@ -268,7 +300,12 @@ def config_problem() -> str | None:
         p
         for k, v in stored.items()
         if k in DEFAULT_SETTINGS
-        and (p := _type_problem(k, v) or _range_problem(k, v) or _choice_problem(k, v))
+        and (
+            p := _type_problem(k, v)
+            or _range_problem(k, v)
+            or _choice_problem(k, v)
+            or _format_problem(k, v)
+        )
     ]
     if not problems:
         merged = {**DEFAULT_SETTINGS, **stored}
@@ -335,7 +372,7 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
         if pairs:
             raise ValueError(pairs[0])
         return v
-    problem = _choice_problem(key, raw)
+    problem = _choice_problem(key, raw) or _format_problem(key, raw)
     if problem:
         raise ValueError(problem)
     return raw

@@ -341,6 +341,77 @@ def run_cycle(
 # --- status ----------------------------------------------------------------------
 
 
+def _in_window(hour: int, window: tuple[int, int]) -> bool:
+    start, end = window
+    return start <= hour <= end if start <= end else hour >= start or hour <= end
+
+
+def active_seconds(t0: float, t1: float, window: tuple[int, int] | None) -> float:
+    """Seconds between t0 and t1 that fall inside the active local hours
+    (`runtime.active_hours`; None = every hour). Stepped per hour on whole-hour
+    boundaries, so a local offset of a fraction of an hour is read to the hour.
+    Past 60 days the rest counts in full: that gap is a miss whatever the window."""
+    if window is None or t1 <= t0:
+        return max(0.0, t1 - t0)
+    total, t, steps = 0.0, float(t0), 0
+    while t < t1:
+        if steps >= 60 * 24:
+            return total + (t1 - t)
+        nxt = min(float((int(t) // 3600 + 1) * 3600), t1)
+        if _in_window(time.localtime(t).tm_hour, window):
+            total += nxt - t
+        t, steps = nxt, steps + 1
+    return total
+
+
+def active_window() -> tuple[int, int] | None:
+    """runtime.active_hours parsed; a bad stored value counts as every hour
+    (config_problem reports it and blocks the cycle)."""
+    from ..utils.bot_config import parse_active_hours, str_setting
+
+    try:
+        return parse_active_hours(str_setting("runtime.active_hours"))
+    except ValueError:
+        return None
+
+
+@dataclass
+class DataProgress:
+    """How far the collected data is from a read, as counts only: no score is
+    shown here (no peeking, roadmap v0.9 §9.7)."""
+
+    research_mode: str
+    resolved_markets: int  # first forecast per market, resolved and point in time
+    unresolved_markets: int
+    min_sample: int
+    ab_pairs: int
+    ab_scored: int
+    next_read_at: int | None  # None: a read may be recorded now
+
+
+def data_progress(db: sqlite3.Connection) -> DataProgress:
+    from ..eval.ab import build_pairs, classify_pair, current_hashes, next_read_at
+    from ..eval.forecast import MIN_SAMPLE, cohorts, load_forecasts
+    from ..research.roles import research_mode
+
+    mode = research_mode()
+    recs = load_forecasts(db, mode=mode)
+    resolved = [r for r in recs if r.status == "resolved"]
+    first_resolved = {r.market_id for r in cohorts(resolved)["first"]}
+    unresolved = {r.market_id for r in recs if r.status == "unresolved"}
+    pairs = build_pairs(load_forecasts(db, include_shadows=True))
+    current = current_hashes()
+    return DataProgress(
+        research_mode=mode,
+        resolved_markets=len(first_resolved),
+        unresolved_markets=len(unresolved - first_resolved),
+        min_sample=MIN_SAMPLE,
+        ab_pairs=len(pairs),
+        ab_scored=sum(1 for p in pairs if classify_pair(p, current) == "scored"),
+        next_read_at=next_read_at(db),
+    )
+
+
 @dataclass
 class RuntimeStatus:
     lock_held: bool
@@ -353,6 +424,9 @@ class RuntimeStatus:
     runs: list[RunRecord]
     kill_switch: bool
     expected_interval_min: float
+    active_hours: tuple[int, int] | None = None
+    in_active_hours: bool = True
+    progress: DataProgress | None = None
     # Research runs that failed today (UTC): time, market, mode, reason.
     failures_today: list[dict[str, Any]] = field(default_factory=list)
 
@@ -368,8 +442,14 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
         0
     ]
     expected = num_setting("runtime.expected_interval_min")
+    window = active_window()
+    now = now_sec()
+    in_hours = window is None or _in_window(time.localtime(now).tm_hour, window)
     any_run = bool(runs)
-    missed = any_run and (ok is None or now_sec() - ok > 2 * expected * 60)
+    # Only time inside the active hours counts toward a miss: the night before
+    # an 08:07 run is not one. Since the last ok, or else since the first run.
+    since = ok if ok is not None else (min(r.started_at for r in runs) if runs else now)
+    missed = any_run and active_seconds(since, now, window) > 2 * expected * 60
     # A running row with nobody holding the lock: its process died mid-cycle.
     crashed = [r.id for r in runs if r.status == "running"] if not held else []
     week = {
@@ -409,6 +489,9 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
         runs=runs,
         kill_switch=bool(get_bot_setting("mandate.kill_switch")),
         expected_interval_min=expected,
+        active_hours=window,
+        in_active_hours=in_hours,
+        progress=data_progress(db) if any_run else None,
     )
 
 
@@ -472,9 +555,15 @@ def render_status(s: RuntimeStatus) -> str:
             )
         )
     else:
-        lines.append(
-            f"  Now            {'running (lock held)' if s.lock_held else 'idle'}"
-        )
+        now_text = "running (lock held)" if s.lock_held else "idle"
+        if s.active_hours is not None:
+            a, b = s.active_hours
+            now_text += (
+                f"  (active hours {a:02d}:00-{b:02d}:59 local"
+                + ("" if s.in_active_hours else "; outside them, no run expected")
+                + ")"
+            )
+        lines.append(f"  Now            {now_text}")
         lines.append(
             f"  Last run       #{s.last.id} {s.last.status}, started {_ago(s.last.started_at)}"
         )
@@ -495,7 +584,10 @@ def render_status(s: RuntimeStatus) -> str:
         )
     if s.missed:
         lines.append(
-            c.yellow("  ⚠ Missed: no ok run within twice the expected interval.")
+            c.yellow(
+                "  ⚠ Missed: no ok run within twice the expected interval"
+                + (" (active hours only)." if s.active_hours is not None else ".")
+            )
         )
     if s.last is not None:
         for st in s.last.steps:
@@ -527,6 +619,8 @@ def render_status(s: RuntimeStatus) -> str:
         f"{r['llm_calls_today']}/{r['max_llm_calls_per_day']} LLM calls · "
         f"{r['web_searches_today']}/{r['max_web_searches_per_day']} web searches"
     )
+    if s.progress is not None:
+        lines += _progress_lines(s.progress)
     if s.runs:
         lines += [
             "",
@@ -544,6 +638,30 @@ def render_status(s: RuntimeStatus) -> str:
             ),
         ]
     return "\n".join(lines)
+
+
+def _progress_lines(p: DataProgress) -> list[str]:
+    need = max(0, p.min_sample - p.resolved_markets)
+    lines = [
+        f"  Data ({p.research_mode})  {p.resolved_markets}/{p.min_sample} resolved markets"
+        + (
+            f" (need {need} more before any conclusion)"
+            if need
+            else " (minimum reached)"
+        )
+        + f" · {p.unresolved_markets} awaiting resolution"
+    ]
+    if p.ab_pairs:
+        if p.next_read_at is not None:
+            due = f"next recorded read {_utc(p.next_read_at)[:10]}"
+        elif p.ab_scored:
+            due = "a read may be recorded now (`pmbot backtest --mode ab --record`)"
+        else:
+            due = "first read once a pair is scored"
+        lines.append(
+            f"  A/B            {p.ab_pairs} pairs, {p.ab_scored} scored · {due}"
+        )
+    return lines
 
 
 # --- command ---------------------------------------------------------------------

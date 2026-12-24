@@ -591,6 +591,11 @@ It places **no order** of any kind and needs no wallet key. A failed step is rec
 ```bash
 # cron: every hour, at minute 7
 7 * * * * pmbot run --paper >> ~/.polymarket-bot/run.log 2>&1
+
+# or only during working hours (08:07 to 17:07, cron's local time), and tell
+# the status about it so the night is not reported as missed:
+#   pmbot config runtime.active_hours 8-17
+7 8-17 * * * pmbot run --paper >> ~/.polymarket-bot/run.log 2>&1
 ```
 
 ```ini
@@ -622,9 +627,10 @@ Exit codes:
 
 `pmbot run --status` (and one line in `pmbot status`) shows:
 - the last runs;
-- a **missed** run: no ok run within 2 × `runtime.expected_interval_min`;
+- a **missed** run: no ok run within 2 × `runtime.expected_interval_min`. With `runtime.active_hours` (for example `8-17`, local time, both hours included, may wrap midnight) only time inside those hours counts, so a machine that runs 8 to 10 hours a day is not flagged every morning;
 - a **crashed** one: a cycle whose process died;
-- research used today against the caps.
+- research used today against the caps;
+- data progress, as counts only (no score, so looking does not count as a read): resolved markets in the active research mode against the minimum sample (30), how many await resolution, A/B pairs sampled and scored, and when the next recorded read (`backtest --mode ab --record`) is due.
 
 Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails, for example because the provider rate-limits parallel requests, is charged its worst case. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
 
@@ -810,6 +816,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `runtime.scan_limit` | `20` | `run --paper`: markets per scan |
 | `runtime.closing_within_days` | `30` | `run --paper`: scan only markets closing within this many days (0 = all). Resolutions arrive sooner, but the evaluations then describe short-dated markets only |
 | `runtime.expected_interval_min` | `60` | `run --status`: how often the runtime is scheduled; no ok run within twice this is flagged as missed |
+| `runtime.active_hours` | `""` | `run --status`: local hours the runtime is scheduled, e.g. `8-17` (both included, may wrap midnight; empty = every hour). Only time inside them counts toward a missed run |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
