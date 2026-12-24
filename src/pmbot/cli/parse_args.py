@@ -125,7 +125,9 @@ class ParsedArgs:
     slippage: float | None = None
     model: str | None = None
     export: str | None = None
-    mode: Literal["signals", "forecast", "kelly", "exits"] | None = None  # backtest
+    mode: Literal["signals", "forecast", "kelly", "exits", "ab"] | None = (
+        None  # backtest
+    )
     as_of: int | None = (
         None  # memory: epoch seconds (flag takes an ISO date/time or epoch)
     )
@@ -260,8 +262,12 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                     out.mode = "exits"
                 elif mode == "signals":
                     out.mode = "signals"
+                elif mode == "ab":
+                    out.mode = "ab"
                 else:
-                    raise ArgError("--mode must be signals, forecast, kelly or exits")
+                    raise ArgError(
+                        "--mode must be signals, forecast, kelly, exits or ab"
+                    )
             i += 1
             continue
         if a.startswith("--"):

@@ -182,7 +182,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
-| `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations |
+| `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -205,6 +205,7 @@ pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
 pmbot backtest --mode kelly                # how each sizing policy would have grown one bankroll
 pmbot backtest --mode exits                # exit rules vs. holding to resolution
+pmbot backtest --mode ab                   # research roles vs. single on paired forecasts
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
@@ -225,7 +226,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--min-liquidity <usd>` | Liquidity floor (search without a query, scan) |
 | `--min-price <c>` / `--max-price <c>` | Price band in cents (backtest, default 5–95) |
 | `--days <n>` | Lookback period in days (backtest, default 15; 180 with `--mode forecast`, `kelly` or `exits`) |
-| `--mode signals\|forecast\|kelly\|exits` | What `backtest` scores: recorded edges (default), research reports as forecasts, sizing policies on recorded decisions, or exit rules on recorded review observations |
+| `--mode signals\|forecast\|kelly\|exits\|ab` | What `backtest` scores: recorded edges (default), research reports as forecasts, sizing policies on recorded decisions, exit rules on recorded review observations, or the two research modes on paired forecasts |
 | `--all` | Cancel every open order on the account (cancel) |
 | `--record` | Record one shadow observation per position (review) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
@@ -238,7 +239,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
 | `--slippage <c>` | Slippage cap for marketable orders (buy, sell; default 2¢) |
 | `--model <id>` | LLM for research and chat, e.g. `claude-opus-5-5`, `gpt-…`, `ollama:llama3` |
-| `--export <path>` | Export CSV (backtest: per market; `--mode forecast`: per forecast; `--mode kelly`: per bet and policy; `--mode exits`: per position and rule) |
+| `--export <path>` | Export CSV (backtest: per market; `--mode forecast`: per forecast; `--mode kelly`: per bet and policy; `--mode exits`: per position and rule; `--mode ab`: per pair) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the help overview |
 
 ### Discovery & Research
@@ -712,6 +713,10 @@ Two more caps count what research actually costs: `research.max_llm_calls_per_da
 
 The results are combined in Python, with no fourth model. A policy table (`research/role_policy.py`, hashed into each report) maps each flag or item to an effect that can only tighten: `display_only`, widen the range used for sizing, the uncertain Kelly multiplier, or no AI sizing. Anything not in the table is display-only. **In this version every entry is `display_only`**: the roles are recorded and shown in `analyze`, and change no size. A roles report missing a role (a call failed) is still stored and shown, but AI orders refuse it. The cache never returns a report of the other mode. A roles run uses about three times the calls, which the caps above make visible.
 
+**Comparing the modes.** Whether roles do better is answered on paired forecasts, never on single runs: one run of the same prompt can differ from the next by several points. Set `research.ab_fraction` (0 = off, the default) to sample that share of the research runs that happen anyway (`analyze`, `review --refresh`, `scan`). The draw is made before research, so it cannot depend on the edge. A sampled market is also researched in the other mode, on the same market snapshot, with the same provider and model. That second report is a **shadow**: stored and evaluated, but never cached, sized, alerted on or counted toward `research.daily_limit`; it counts toward the call and search caps and only starts when its worst case fits. Memory is in neither prompt.
+
+`pmbot backtest --mode ab` scores the pairs: Brier and log-loss differences roles − single (negative = roles better) with market-clustered 95% intervals, the first and second half of the sample, outcome balance, coverage per mode (a missing or incomplete arm counts against it), cost per forecast per mode, calibration per arm, and breakdowns by category and resolution complexity (the resolution analyst's medium/high flags). Only pairs made under the current prompt and policy hashes are scored; others are counted apart. While every policy entry is `display_only` both arms use the same researcher prompt, so the difference measures run-to-run noise (the noise floor). The report never decides: changing the default follows the rule written in `docs/roadmap/v0.9-research-roles.md` §9. The regular forecast evaluation and forecast memory leave shadows out.
+
 ### Runtime Settings
 
 ```bash
@@ -743,6 +748,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.mode` | `single` | `single` (one research call) or `roles` (researcher + resolution analyst + adversarial reviewer; see [Research roles](#research-roles)) |
 | `research.max_llm_calls_per_day` | `250` | Provider calls per UTC day, continuations included; a run is refused before it starts if its worst case would not fit |
 | `research.max_web_searches_per_day` | `400` | Web searches per UTC day (Claude `web_search` uses, Tavily queries), same rule |
+| `research.ab_fraction` | `0` | Share of research runs also run in the other mode as a shadow, for `backtest --mode ab` (0 = off) |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |

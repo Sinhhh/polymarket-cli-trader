@@ -203,3 +203,137 @@ def test_shadows_stay_out_of_the_forecast_eval_and_memory(always: None) -> None:
     assert ev.overview.total_forecasts == 1 and not any(
         "other mode" in w for w in ev.warnings
     )
+
+
+# --- the paired evaluation (backtest --mode ab) --------------------------------
+
+from pmbot.eval import ab as ab_eval  # noqa: E402
+from pmbot.research.role_policy import POLICY, PolicyEntry  # noqa: E402
+
+
+def resolve(db: Any, mid: str, yes: bool) -> None:
+    import time
+
+    store.record_event(
+        db,
+        store.RESOLUTION,
+        mid,
+        {
+            "yes_won": yes,
+            "closed_ts": int(time.time()) + 3600,
+            "observed_at": int(time.time()) + 3600,
+        },
+    )
+
+
+def pair(
+    db: Any, mid: str, p_single: float, p_roles: float, yes: bool | None, **prov: Any
+) -> None:
+    """One sampled market: the single report at p_single, the roles shadow at p_roles."""
+
+    class Two(RolesProv):
+        n = 0
+
+        def research(self, subject: Any) -> Any:
+            self.n += 1
+            p = p_single if self.n == 1 else p_roles
+            self.out = output(
+                probability_yes=p,
+                probability_low=max(0.01, p - 0.05),
+                probability_high=min(0.99, p + 0.05),
+            ).model_copy(
+                update={
+                    "usage": {
+                        "llm_calls": 1,
+                        "web_searches": 2,
+                        "input_tokens": 10,
+                        "output_tokens": 5,
+                    }
+                }
+            )
+            return super().research(subject)
+
+    research(
+        db,
+        Two(**prov),
+        market=make_market(
+            id=mid, slug=f"m{mid}", category="Politics" if int(mid) % 2 else "Sports"
+        ),
+    )
+    if yes is not None:
+        resolve(db, mid, yes)
+
+
+def test_no_pairs_says_how_to_start() -> None:
+    ev = ab_eval.evaluate_ab(create_db(":memory:"), days=30)
+    assert ev.sampled_pairs == 0 and "research.ab_fraction" in ev.warnings[0]
+
+
+def test_paired_differences_roles_minus_single(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)  # roles closer: (0.04 - 0.16) = -0.12
+    pair(db, "2", 0.6, 0.4, False)  # roles closer: (0.16 - 0.36) = -0.20
+    pair(db, "3", 0.5, 0.5, None)  # unresolved
+    ev = ab_eval.evaluate_ab(db, days=30)
+    assert ev.sampled_pairs == 3 and ev.scored_pairs == 2 and ev.unresolved == 1
+    assert ev.brier.mean == pytest.approx(-0.16)
+    assert ev.brier.ci is not None and ev.brier.ci[1] < 0
+    assert ev.log_loss.mean is not None and ev.log_loss.mean < 0
+    assert (ev.yes, ev.no) == (1, 1)
+    assert ev.arms["single"].coverage == 1 and ev.arms["roles"].coverage == 1
+    assert ev.arms["roles"].llm_calls == 3 and ev.arms["single"].llm_calls == 1
+    assert {g.dimension for g in ev.breakdowns} == {"category", "resolution complexity"}
+    assert all(g.low_n for g in ev.breakdowns)
+    assert ev.noise_floor and any("noise floor" in w for w in ev.warnings)
+    assert any("too few" in w for w in ev.warnings)
+    assert any("does not decide" in w for w in ev.warnings)
+
+
+def test_an_incomplete_arm_counts_against_coverage(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True, fail=("adversarial",))
+    ev = ab_eval.evaluate_ab(db, days=30)
+    assert ev.missing_arm == 1 and ev.scored_pairs == 0
+    assert ev.arms["roles"].coverage == 0 and ev.arms["single"].coverage == 1
+
+
+def test_pairs_under_other_hashes_are_not_pooled(
+    always: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)
+    monkeypatch.setitem(
+        POLICY, next(iter(POLICY)), PolicyEntry("no_ai_size")
+    )  # the policy changed since
+    ev = ab_eval.evaluate_ab(db, days=30)
+    assert ev.scored_pairs == 0 and sum(ev.other_hashes.values()) == 1
+    assert not ev.noise_floor
+
+
+def test_complexity_comes_from_the_resolution_flags(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)  # one high flag (FLAG)
+    pair(db, "2", 0.6, 0.8, True, resolution={"flags": [], "summary": ""})
+    ev = ab_eval.evaluate_ab(db, days=30)
+    keys = {g.key: g.n for g in ev.breakdowns if g.dimension == "resolution complexity"}
+    assert keys == {"0": 1, "1": 1}
+
+
+def test_backtest_mode_ab_renders_and_exports(always: None, tmp_path: Any) -> None:
+    import csv
+
+    from pmbot.cli.parse_args import parse_args
+    from pmbot.commands import misc
+
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, True)
+    pair(db, "2", 0.6, 0.4, False)
+    out = tmp_path / "ab.csv"
+    res = misc.handle_ab_backtest(
+        parse_args(["backtest", "--mode", "ab", "--export", str(out)]), db
+    )
+    assert "roles − single" in res.human and "Coverage and cost" in res.human
+    rows = list(csv.DictReader(out.read_text().splitlines()))
+    assert [r["status"] for r in rows] == ["scored", "scored"] and rows[0][
+        "p_roles"
+    ] == "0.8"

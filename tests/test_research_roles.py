@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -489,7 +490,9 @@ def test_no_role_gets_the_market_price_or_memory(roles_on: None) -> None:
     get_research(create_db(":memory:"), m, provider=p, market_prob=0.537)
     assert set(p.prompts) == {"resolution", "adversarial"}
     for text in p.prompts.values():
-        assert "0.537" not in text and "53.7" not in text and "0.543" not in text
+        # The price as a probability (0.537, 0.543) or a percent (53.7%), not
+        # digits inside a timestamp such as "...:20.537" or "...:53.732006".
+        assert not re.search(r"(?<![\d:.])0\.5[34]\d*|(?<![\d:.])53\.7\s*%", text)
     src = inspect.getsource(role_prompts) + inspect.getsource(run_research)
     assert "memory" not in src.replace("forecast memory", "")
 

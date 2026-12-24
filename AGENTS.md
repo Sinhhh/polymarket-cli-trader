@@ -115,8 +115,14 @@ backtesting, and a conversational agent. Python 3.11+.
   A failed role is charged its worst case (`RoleRun.charged`). The forecast
   evaluation scores only the active `research.mode`.
 - Every research run goes through `research.run_and_store` or, in `scan`,
-  `roles.run_research` + `store_research` + `roles.record_usage`, after the
-  budget check (`research_budget_problem`): a new caller must record its usage.
+  `ab.run_pair` + `ab.store_pair`, after the budget check
+  (`research_budget_problem`, and `ab.shadow_room` for shadows): a new caller
+  must record its usage.
+- A/B shadows (`research_reports.shadow = 1`, research/ab.py) are only
+  evaluated: `latest_report`, `research_runs_today`, alerts, sizing, the forecast
+  evaluation and memory never see them. The sampling draw is made before research
+  (`ab.draw_sample`). `backtest --mode ab` scores only pairs under the current
+  hashes and never decides a default (roadmap v0.9 §9).
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read

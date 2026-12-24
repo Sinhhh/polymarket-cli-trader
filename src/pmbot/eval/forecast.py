@@ -78,6 +78,14 @@ class ForecastRecord:
         None  # MarketTiming status at forecast time (None: not recorded)
     )
     event_start_ts: int | None = None
+    # Research mode and A/B pairing (v0.9). For roles reports: whether every role
+    # ran, the hashes it depends on, and the resolution analyst's flags.
+    research_mode: str = "single"
+    shadow: bool = False
+    ab_pair: int | None = None
+    complete: bool = True
+    hash_key: tuple[str | None, ...] = ()
+    resolution_flags: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def horizon_hours(self) -> float | None:
@@ -115,6 +123,41 @@ def classify(r: ForecastRecord) -> str:
     if r.outcome is None:
         return "unresolved"
     return "resolved"
+
+
+def _mode_fields(
+    mode: Any, shadow: Any, ab_pair: Any, raw: dict[str, Any]
+) -> dict[str, Any]:
+    roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else None
+    mode = mode or "single"
+    if roles is None:
+        key: tuple[str | None, ...] = (raw.get("prompt_hash"),)
+        return {
+            "research_mode": mode,
+            "shadow": bool(shadow),
+            "ab_pair": ab_pair,
+            "complete": mode == "single",
+            "hash_key": key,
+        }
+    runs = {
+        x.get("role"): x.get("prompt_hash")
+        for x in roles.get("runs") or []
+        if isinstance(x, dict)
+    }
+    res = roles.get("resolution") or {}
+    return {
+        "research_mode": mode,
+        "shadow": bool(shadow),
+        "ab_pair": ab_pair,
+        "complete": bool(roles.get("complete")),
+        "hash_key": (
+            raw.get("prompt_hash") or runs.get("researcher"),
+            runs.get("resolution"),
+            runs.get("adversarial"),
+            roles.get("policy_hash"),
+        ),
+        "resolution_flags": [f for f in res.get("flags") or [] if isinstance(f, dict)],
+    }
 
 
 def load_forecasts(
@@ -157,7 +200,8 @@ def load_forecasts(
     }
 
     sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
-                    market_prob_at, raw_json, created_at FROM research_reports"""
+                    market_prob_at, raw_json, created_at, research_mode, shadow, ab_pair
+             FROM research_reports"""
     where: list[str] = [] if include_shadows else ["shadow = 0"]
     params: tuple[Any, ...] = ()
     if since is not None:
@@ -210,6 +254,7 @@ def load_forecasts(
             resolution_source=source,
             timing=(m.get("timing") or {}).get("status"),
             event_start_ts=_ts((m.get("timing") or {}).get("event_start")),
+            **_mode_fields(r[11], r[12], r[13], raw),
         )
         rec.status = classify(rec)
         out.append(rec)

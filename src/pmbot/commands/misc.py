@@ -234,7 +234,147 @@ def _sync_for_backtest(db: sqlite3.Connection) -> str | None:
         )
 
 
+def _num(v: float | None, digits: int = 1) -> str:
+    return "--" if v is None else f"{v:.{digits}f}"
+
+
+def render_ab_evaluation(ev: Any) -> str:
+    from ..eval.ab import AbEvaluation
+
+    assert isinstance(ev, AbEvaluation)
+
+    def diff_row(name: str, d: Any) -> list[str]:
+        return [name, str(d.n), _num(d.mean, 4), _ci(d.ci, 4)]
+
+    lines: list[str] = [
+        c.bold(
+            f"Research mode A/B — {ev.window_days:g}-day lookback (each pair: one market, both modes, same time)"
+        ),
+        f"  Pairs          {ev.sampled_pairs} sampled · {ev.scored_pairs} scored · {ev.unresolved} unresolved",
+        f"  Not scored     {ev.missing_arm} missing or incomplete arm · {ev.not_point_in_time} not point-in-time · "
+        f"{sum(ev.other_hashes.values())} under other hashes",
+        *(c.yellow(f"  ⚠ {w}") for w in ev.warnings),
+    ]
+    if ev.sampled_pairs == 0:
+        return "\n".join(lines)
+    lines += [
+        "",
+        c.bold("Paired difference, roles − single (negative = roles better)"),
+        format_table(
+            [
+                Column("Metric"),
+                Column("n", "right"),
+                Column("Mean", "right"),
+                Column("95% CI*", "right"),
+            ],
+            [
+                diff_row("Brier", ev.brier),
+                diff_row("Log loss", ev.log_loss),
+                diff_row("Brier, first half", ev.first_half),
+                diff_row("Brier, second half", ev.second_half),
+            ],
+        ),
+        c.dim(f"  * market-clustered bootstrap. Outcomes: {ev.yes} YES, {ev.no} NO."),
+        "",
+        c.bold("Coverage and cost per forecast"),
+        format_table(
+            [
+                Column("Mode"),
+                Column("Sampled", "right"),
+                Column("Valid", "right"),
+                Column("Coverage", "right"),
+                Column("LLM calls", "right"),
+                Column("Searches", "right"),
+                Column("Tokens in", "right"),
+                Column("Tokens out", "right"),
+            ],
+            [
+                [
+                    a.mode,
+                    str(a.sampled),
+                    str(a.valid),
+                    _pct_or_dash(a.coverage),
+                    _num(a.llm_calls),
+                    _num(a.web_searches),
+                    _num(a.input_tokens, 0),
+                    _num(a.output_tokens, 0),
+                ]
+                for a in ev.arms.values()
+            ],
+        ),
+    ]
+    if ev.breakdowns:
+        lines += [
+            "",
+            c.bold("Breakdowns (Brier difference; rows under 10 pairs are noise)"),
+            format_table(
+                [
+                    Column("By"),
+                    Column("Group"),
+                    Column("n", "right"),
+                    Column("Brier diff", "right"),
+                ],
+                [
+                    [
+                        g.dimension,
+                        g.key + (" (low n)" if g.low_n else ""),
+                        str(g.n),
+                        _num(g.brier_diff, 4),
+                    ]
+                    for g in ev.breakdowns
+                ],
+            ),
+        ]
+    for a in ev.arms.values():
+        filled = [b for b in a.calibration if b.n]
+        if filled:
+            lines += [
+                "",
+                c.bold(f"Calibration, {a.mode} arm (scored pairs)"),
+                format_table(
+                    [
+                        Column("Bucket"),
+                        Column("n", "right"),
+                        Column("Forecast", "right"),
+                        Column("Observed", "right"),
+                    ],
+                    [
+                        [
+                            f"{b.lo * 100:.0f}–{b.hi * 100:.0f}%"
+                            + (" (low n)" if b.low_n else ""),
+                            str(b.n),
+                            fmt_pct(b.mean_forecast, 1),
+                            fmt_pct(b.observed_rate, 1),
+                        ]
+                        for b in filled
+                    ],
+                ),
+            ]
+    return "\n".join(lines)
+
+
+def handle_ab_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    from ..eval.ab import CSV_COLUMNS as AB_CSV_COLUMNS
+    from ..eval.ab import csv_rows as ab_csv_rows
+    from ..eval.ab import evaluate_ab
+
+    note = _sync_for_backtest(db)
+    ev = evaluate_ab(db, days=a.days or 180)
+    if note:
+        ev.warnings.insert(0, note)
+    human = render_ab_evaluation(ev)
+    if a.export:
+        with open(a.export, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(AB_CSV_COLUMNS)
+            w.writerows(ab_csv_rows(ev))
+        human += "\n" + c.dim(f"Exported {len(ev.pairs)} pairs to {a.export}")
+    return CommandResult(ev, human)
+
+
 def handle_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
+    if a.mode == "ab":
+        return handle_ab_backtest(a, db)
     if a.mode == "forecast":
         return handle_forecast_backtest(a, db)
     if a.mode == "kelly":
