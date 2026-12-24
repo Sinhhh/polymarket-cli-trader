@@ -238,6 +238,28 @@ def _num(v: float | None, digits: int = 1) -> str:
     return "--" if v is None else f"{v:.{digits}f}"
 
 
+def _ab_diff_lines(ev: Any, diff_row: Any) -> list[str]:
+    return [
+        "",
+        c.bold("Paired difference, roles − single (negative = roles better)"),
+        format_table(
+            [
+                Column("Metric"),
+                Column("n", "right"),
+                Column("Mean", "right"),
+                Column("95% CI*", "right"),
+            ],
+            [
+                diff_row("Brier", ev.brier),
+                diff_row("Log loss", ev.log_loss),
+                diff_row("Brier, first half", ev.first_half),
+                diff_row("Brier, second half", ev.second_half),
+            ],
+        ),
+        c.dim(f"  * market-clustered bootstrap. Outcomes: {ev.yes} YES, {ev.no} NO."),
+    ]
+
+
 def render_ab_evaluation(ev: Any) -> str:
     from ..eval.ab import AbEvaluation
 
@@ -257,24 +279,17 @@ def render_ab_evaluation(ev: Any) -> str:
     ]
     if ev.sampled_pairs == 0:
         return "\n".join(lines)
+    if ev.scored_pairs == 0:
+        # Nothing to compare yet: coverage and cost are already known.
+        lines += [
+            "",
+            c.dim(
+                "  No scored pair yet: the paired difference appears once a sampled market resolves."
+            ),
+        ]
+    else:
+        lines += _ab_diff_lines(ev, diff_row)
     lines += [
-        "",
-        c.bold("Paired difference, roles − single (negative = roles better)"),
-        format_table(
-            [
-                Column("Metric"),
-                Column("n", "right"),
-                Column("Mean", "right"),
-                Column("95% CI*", "right"),
-            ],
-            [
-                diff_row("Brier", ev.brier),
-                diff_row("Log loss", ev.log_loss),
-                diff_row("Brier, first half", ev.first_half),
-                diff_row("Brier, second half", ev.second_half),
-            ],
-        ),
-        c.dim(f"  * market-clustered bootstrap. Outcomes: {ev.yes} YES, {ev.no} NO."),
         "",
         c.bold("Coverage and cost per forecast"),
         format_table(
