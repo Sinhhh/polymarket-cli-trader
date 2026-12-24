@@ -51,6 +51,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend)
     "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
     "research.ab_fraction": 0,  # share of research runs also run in the other mode as a shadow, for the A/B comparison (0 = off)
+    "research.ab_read_every_days": 30,  # backtest --mode ab --record: at most one recorded read per this many days (roadmap v0.9 §9.7)
     "research.max_llm_calls_per_day": 250,  # provider calls per UTC day, continuations included (single at daily_limit fits)
     "research.max_web_searches_per_day": 400,  # web searches per UTC day (Claude web_search uses, Tavily queries)
     "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made
@@ -136,6 +137,7 @@ SETTING_RANGES: dict[str, Range] = {
     "research.daily_limit": _COUNT0,
     "research.max_llm_calls_per_day": _COUNT0,
     "research.ab_fraction": Range(0, 1, label="a fraction"),
+    "research.ab_read_every_days": _COUNT,
     "research.max_web_searches_per_day": _COUNT0,
     "research.max_price_move": _FRACTION,
     "research.max_method_spread": _FRACTION,

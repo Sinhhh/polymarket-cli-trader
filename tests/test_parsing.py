@@ -454,3 +454,8 @@ class TestPrefixSlugs:
 def test_backtest_mode_ab() -> None:
     assert parse_args(["backtest", "--mode", "ab", "--days", "90"]).mode == "ab"
     assert parse_args(["backtest", "--mode", "AB"]).mode == "ab"
+
+
+def test_backtest_mode_ab_record() -> None:
+    a = parse_args(["backtest", "--mode", "ab", "--record"])
+    assert a.mode == "ab" and a.record

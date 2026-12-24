@@ -368,16 +368,84 @@ def render_ab_evaluation(ev: Any) -> str:
     return "\n".join(lines)
 
 
+def _utc_day(ts: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def _ab_reads_lines(ev: Any) -> list[str]:
+    """The recorded reads (§9.7): the only ones that count toward §9."""
+    from ..eval.ab import reads_summary
+
+    due = "now" if ev.next_read_at is None else _utc_day(ev.next_read_at)
+    lines = ["", c.bold("Recorded reads (roadmap §9.7; current hashes)")]
+    if ev.recorded is not None:
+        lines.append(
+            c.green(f"  ✓ Recorded this read ({_utc_day(ev.recorded.created_at)}).")
+        )
+    if not ev.reads:
+        lines.append(
+            c.dim(f"  None yet. Record one with --record; next allowed: {due}.")
+        )
+        return lines
+    s = reads_summary(ev.reads)
+    direction = {None: "--", True: "same", False: "mixed"}[s["consistent_direction"]]
+    lines += [
+        format_table(
+            [
+                Column("Date"),
+                Column("Window", "right"),
+                Column("Pairs", "right"),
+                Column("Brier diff", "right"),
+                Column("95% CI", "right"),
+                Column("Log loss diff", "right"),
+                Column("95% CI", "right"),
+                Column("§9.1 line", "right"),
+            ],
+            [
+                [
+                    _utc_day(r.created_at),
+                    f"{r.window_days:g}d",
+                    str(r.scored_pairs),
+                    _num(r.brier_diff, 4),
+                    _ci(r.brier_ci, 4),
+                    _num(r.log_loss_diff, 4),
+                    _ci(r.log_loss_ci, 4),
+                    "crossed" if r.favours_roles else "--",
+                ]
+                for r in ev.reads
+            ],
+        ),
+        c.dim(
+            f"  {s['crossed']} of {s['reads']} read(s) crossed the line · direction across reads: "
+            f"{direction} · next read: {due}"
+        ),
+    ]
+    return lines
+
+
 def handle_ab_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     from ..eval.ab import CSV_COLUMNS as AB_CSV_COLUMNS
+    from ..eval.ab import ab_warnings, evaluate_ab, record_read
     from ..eval.ab import csv_rows as ab_csv_rows
-    from ..eval.ab import evaluate_ab
 
     note = _sync_for_backtest(db)
     ev = evaluate_ab(db, days=a.days or 180)
+    if a.record:
+        if ev.scored_pairs == 0:
+            # A read with nothing in it would only use up the slot.
+            ev.warnings.insert(0, "Not recorded: no scored pair yet.")
+        elif ev.next_read_at is None:
+            record_read(db, ev)
+            ev.warnings = ab_warnings(ev)
+        else:
+            ev.warnings.insert(
+                0,
+                f"Not recorded: the next fixed read is due {_utc_day(ev.next_read_at)} "
+                "(research.ab_read_every_days). This run is an interim look.",
+            )
     if note:
         ev.warnings.insert(0, note)
-    human = render_ab_evaluation(ev)
+    human = render_ab_evaluation(ev) + "\n" + "\n".join(_ab_reads_lines(ev))
     if a.export:
         with open(a.export, "w", newline="") as f:
             w = csv.writer(f)

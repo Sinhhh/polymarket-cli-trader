@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -306,6 +306,26 @@ def _migrate_v8(db: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v9(db: sqlite3.Connection) -> None:
+    """v9: recorded A/B reads (roadmap v0.9 §9.7, no peeking). `backtest --mode
+    ab --record` keeps one row per fixed read: what the comparison showed then,
+    under which hashes. Only these reads count toward the §9 decision."""
+    db.execute("""CREATE TABLE IF NOT EXISTS ab_reads (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             created_at INTEGER NOT NULL,
+             window_days REAL NOT NULL,
+             hash_key TEXT NOT NULL,
+             scored_pairs INTEGER NOT NULL,
+             brier_diff REAL,
+             brier_ci_low REAL,
+             brier_ci_high REAL,
+             log_loss_diff REAL,
+             log_loss_ci_low REAL,
+             log_loss_ci_high REAL,
+             summary_json TEXT NOT NULL
+           )""")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
@@ -315,6 +335,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v6(db)
     _migrate_v7(db)
     _migrate_v8(db)
+    _migrate_v9(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
