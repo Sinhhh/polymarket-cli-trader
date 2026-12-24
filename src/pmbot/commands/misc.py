@@ -24,6 +24,7 @@ from ..polymarket.public import fetch_markets_by_ids
 from ..risk.mandate import engage_kill_switch, mandate_status, release_kill_switch
 from ..utils.bot_config import (
     coerce_setting,
+    config_problem,
     is_setting_key,
     list_settings,
     set_bot_setting,
@@ -56,6 +57,9 @@ def handle_config(a: ParsedArgs) -> CommandResult:
                 for s in settings
             ],
         )
+        problem = config_problem()
+        if problem:
+            human = c.red(f"⚠ {problem}. New BUYs are refused until it is fixed.") + "\n" + human
         return CommandResult({s["key"]: s["value"] for s in settings}, human)
     if not is_setting_key(key):
         raise ArgError(f'Unknown setting "{key}". Run `config` to list settings.')
@@ -97,6 +101,11 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         [
             c.bold("Mandate"),
             f"  Kill switch            {c.red('ON') if s['kill_switch'] else c.green('off')}",
+            *(
+                [c.red(f"  ⚠ {s['config_problem']}: new BUYs are refused")]
+                if s["config_problem"]
+                else []
+            ),
             f"  Max shares / order     {s['max_shares_per_order']:g}",
             f"  Max notional / order   ${s['max_notional_per_order']:g}",
             f"  Max daily loss         ${s['max_daily_loss']:g}",

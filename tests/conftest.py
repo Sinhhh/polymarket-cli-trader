@@ -60,7 +60,10 @@ def make_market(**over: Any) -> PmMarket:
 
 @pytest.fixture(autouse=True)
 def _fresh_settings() -> Any:
-    """Every test starts from default settings."""
+    """Every test starts from default settings (and a readable config.json)."""
+    from pmbot.utils.paths import app_path
+
+    app_path("config.json").unlink(missing_ok=True)
     reset_bot_config_cache()
     from pmbot.utils.bot_config import DEFAULT_SETTINGS
 
