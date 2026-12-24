@@ -626,7 +626,7 @@ Exit codes:
 - a **crashed** one: a cycle whose process died;
 - research used today against the caps.
 
-Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend.
+Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails, for example because the provider rate-limits parallel requests, is charged its worst case. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
 
 ## Scripting & Parallel Use
 
@@ -754,7 +754,7 @@ Each research run is one LLM call with web search, billed by your provider. Repo
 
 The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
 
-Two more caps count what research actually costs: `research.max_llm_calls_per_day` (250) and `research.max_web_searches_per_day` (400). Before a run starts, pmbot checks that its worst case fits what is left today (a Claude research call can continue up to 4 times and search up to 8 times); a run that might not fit is refused, never cut off midway. What each run used is recorded (a failed run is charged its worst case). `research.daily_limit` keeps counting markets.
+Two more caps count what research actually costs: `research.max_llm_calls_per_day` (250) and `research.max_web_searches_per_day` (400). Before a run starts, pmbot checks that its worst case fits what is left today (a Claude research call can continue up to 4 times and search up to 8 times); a run that might not fit is refused, never cut off midway. What each run used is recorded. A failed run is charged its worst case, because what it used is unknown, and its reason is kept: `research_usage.error` and a `RESEARCH_FAILED` audit. `pmbot run --status` lists today's failures, so a cron run that fails leaves more than a spent budget. `research.daily_limit` keeps counting markets.
 
 ### Research roles
 

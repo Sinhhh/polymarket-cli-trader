@@ -195,16 +195,14 @@ def run_and_store(
     and, if the A/B draw samples it and the caps allow, its shadow in the other
     mode. A failed run is charged its worst case (what it used is unknown)."""
     from .ab import draw_sample, run_pair, shadow_room, store_pair
-    from .roles import record_usage, research_mode, worst_case
+    from .roles import record_failure, research_mode
 
     mode = research_mode()
     sampled = draw_sample() and shadow_room(db, provider, mode, 1, planned=1) >= 1
     try:
         pr = run_pair(provider, subject_from_market(market), mode, sampled)
-    except Exception:
-        record_usage(
-            db, market.id, mode, worst_case(provider, mode), None, "worst_case"
-        )
+    except Exception as err:
+        record_failure(db, market.id, mode, provider, err)
         db.commit()
         raise
     return store_pair(db, market, provider, pr, market_prob, mode)

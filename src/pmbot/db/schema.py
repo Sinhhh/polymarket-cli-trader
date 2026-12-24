@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -343,6 +343,14 @@ def _migrate_v10(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at)")
 
 
+def _migrate_v11(db: sqlite3.Connection) -> None:
+    """v11: why a research run failed. A failed run is still charged its worst
+    case (what it used is unknown); `error` keeps the reason, which until now
+    was only printed, so a failure under cron left no trace but a spent budget."""
+    if "error" not in _columns(db, "research_usage"):
+        db.execute("ALTER TABLE research_usage ADD COLUMN error TEXT")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
@@ -354,6 +362,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v8(db)
     _migrate_v9(db)
     _migrate_v10(db)
+    _migrate_v11(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
