@@ -111,6 +111,9 @@ backtesting, and a conversational agent. Python 3.11+.
   returns a report of the other mode. Role prompts get neither the market price
   nor forecast memory, and their hashes (`history/versions.role_hashes`) are in
   every roles report.
+- Role prompt hashes include the researcher's user template they are built on.
+  A failed role is charged its worst case (`RoleRun.charged`). The forecast
+  evaluation scores only the active `research.mode`.
 - Every research run goes through `research.run_and_store` or, in `scan`,
   `roles.run_research` + `store_research` + `roles.record_usage`, after the
   budget check (`research_budget_problem`): a new caller must record its usage.

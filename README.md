@@ -438,6 +438,7 @@ A market whose fee schedule is unknown gets **no size**: pmbot never falls back 
 - **Cohorts:** `first` and `latest` take one forecast per market (so a market researched ten times does not count ten times); `all` takes every distinct report. The 95% intervals come from a market-clustered bootstrap with a fixed seed.
 - **Calibration:** forecasts bucketed by probability, with unique-market counts, observed YES rate, absolute error and a Wilson interval. Buckets under 10 forecasts are marked `low n`.
 - **Breakdowns:** by category, evidence grade, research confidence, provider, model and horizon (time to scheduled end).
+- **Research mode:** only reports of the active `research.mode` are scored; reports of the other mode in the window are counted in a warning, never pooled. (Forecast memory, `pmbot memory`, pools both: the researcher's prompt is the same in both modes.)
 - **Ranges:** aggregate only. Forecasts are grouped by range width, and the observed YES rate is compared with the average range. This is a diagnostic, not a coverage rate, because the range is not a calibrated interval.
 - **Not scored:** forecasts made after the market closed, after the event started (or with a result pending), or after the scheduled end, since the research may have seen the result. Each is counted. The gate now refuses such research up front; this catches reports made before it existed.
 - **Timing breakdown:** `PRE_EVENT`, `OPEN_WINDOW` and `TIMING_UNKNOWN` forecasts are reported apart, and `unrecorded` marks reports made before timing was recorded.

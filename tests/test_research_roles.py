@@ -411,3 +411,62 @@ def test_schema_v7() -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(research_reports)")}
     assert "research_mode" in cols
     assert db.execute("SELECT COUNT(*) FROM research_usage").fetchone()[0] == 0
+
+
+# --- review fixes -------------------------------------------------------------
+
+
+def test_a_change_to_the_shared_template_changes_both_role_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pmbot.research.prompt as prompt_mod
+
+    before = (role_prompt_hash("resolution"), role_prompt_hash("adversarial"))
+
+    def research_user_prompt(s: Any, today: Any = None) -> str:  # a different template
+        return "changed"
+
+    monkeypatch.setattr(prompt_mod, "research_user_prompt", research_user_prompt)
+    role_prompt_hash.cache_clear()
+    try:
+        after = (role_prompt_hash("resolution"), role_prompt_hash("adversarial"))
+    finally:
+        monkeypatch.undo()
+        role_prompt_hash.cache_clear()
+    assert after[0] != before[0] and after[1] != before[1]
+
+
+def test_a_failed_role_is_charged_its_worst_case(roles_on: None) -> None:
+    db = create_db(":memory:")
+    r = research(db, RolesProv(fail=("adversarial",)))
+    assert r.roles is not None
+    adv = next(x for x in r.roles.runs if x.role == "adversarial")
+    assert adv.charged == "worst_case" and adv.usage["llm_calls"] == 1 and adv.usage["web_searches"] == 4
+    # researcher (1 call, 3 searches) + resolution (1, 0) + the failed reviewer's worst case (1, 4)
+    assert usage_today(db) == Usage(llm_calls=3, web_searches=7)
+    assert db.execute("SELECT charged FROM research_usage").fetchone()[0] == "partial"
+
+
+def test_eval_scores_only_the_active_mode() -> None:
+    from pmbot.eval.forecast import evaluate_forecasts
+
+    db = create_db(":memory:")
+    research(db, RolesProv())
+    set_bot_setting("research.mode", "roles")
+    research(db, RolesProv())
+    research(db, RolesProv(), market=make_market(id="502", slug="other"))
+    ev = evaluate_forecasts(db, days=30)
+    assert ev.overview.total_forecasts == 2
+    assert any("research.mode=roles" in w and "1 report(s) of the other mode" in w for w in ev.warnings)
+
+
+def test_analyze_shows_the_effect_of_the_current_table(home: Path, roles_on: None, monkeypatch: pytest.MonkeyPatch, stub_book: Any) -> None:
+    import pmbot.research as research_pkg
+    from pmbot.commands.analyze import render_analyze
+
+    monkeypatch.setattr(research_pkg, "create_research_provider", lambda model=None: RolesProv())
+    stub_book([("0.48", "1000")], [("0.52", "100000")])
+    db = create_db(":memory:")
+    analyze(db)
+    stored = policy_hash()
+    monkeypatch.setitem(POLICY, ("resolution", "question_mismatch", "high"), PolicyEntry("no_ai_size"))
+    text = render_analyze(analyze(db))  # the cached report, the new table
+    assert "[no AI sizing]" in text and f"made under {stored}" in text

@@ -109,7 +109,7 @@ def record_usage(
     mode: Mode,
     usage: Usage,
     report_id: int | None,
-    charged: Literal["measured", "worst_case"],
+    charged: Literal["measured", "partial", "worst_case"],
 ) -> None:
     db.execute(
         """INSERT INTO research_usage (created_at, market_id, research_mode, report_id, llm_calls, web_searches, input_tokens, output_tokens, charged)
@@ -154,6 +154,7 @@ def _run_role(
     call_json = getattr(provider, "call_json", None)
     if call_json is None:
         return RoleRun(role=role, ok=False, error="provider cannot run research roles", prompt_hash=h), None
+    searches = ADVERSARIAL_MAX_SEARCHES if role == "adversarial" else 0
     try:
         if role == "resolution":
             call = call_json(RESOLUTION_SYSTEM_PROMPT, resolution_user_prompt(subject), RESOLUTION_JSON_SCHEMA)
@@ -165,7 +166,7 @@ def _run_role(
                 adversarial_user_prompt(subject, out),
                 ADVERSARIAL_JSON_SCHEMA,
                 search_queries=adversarial_queries(subject),
-                max_searches=ADVERSARIAL_MAX_SEARCHES,
+                max_searches=searches,
             )
             review = _parse_role(call.text, AdversarialReview)
             found = {normalize_url(u) for u in call.result_urls}
@@ -190,7 +191,12 @@ def _run_role(
                     )
             parsed = review
     except Exception as err:  # noqa: BLE001 — a failed role makes the report incomplete
-        return RoleRun(role=role, ok=False, error=str(err)[:300], prompt_hash=h), None
+        # What it used before failing is unknown: charge its worst case.
+        worst = _worst(provider, searches, researcher=False)
+        return (
+            RoleRun(role=role, ok=False, error=str(err)[:300], prompt_hash=h, usage=worst.to_dict(), charged="worst_case"),
+            None,
+        )
     return RoleRun(role=role, ok=True, prompt_hash=h, usage=call.usage.to_dict()), parsed
 
 
@@ -237,6 +243,12 @@ def run_research(
             "normalization_notes": notes,
         }
     )
+
+
+def charge_kind(out: ResearchOutput) -> Literal["measured", "partial"]:
+    """'partial' when a failed role was charged its worst case."""
+    runs = out.roles.runs if out.roles else []
+    return "partial" if any(r.charged == "worst_case" for r in runs) else "measured"
 
 
 def roles_summary(out: ResearchOutput) -> dict[str, Any] | None:

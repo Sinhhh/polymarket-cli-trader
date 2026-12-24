@@ -128,6 +128,9 @@ class RoleRun(BaseModel):
     error: str | None = None
     prompt_hash: str
     usage: dict[str, int | None] = Field(default_factory=dict)
+    # "worst_case" when the role failed: what it used is unknown, so the
+    # budget is charged the most it could have used.
+    charged: Literal["measured", "worst_case"] = "measured"
 
 
 class PolicyEffectApplied(BaseModel):

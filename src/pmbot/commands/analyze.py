@@ -33,6 +33,7 @@ from ..research.edge import (
     record_edge,
 )
 from ..research.eligibility import ResearchBlockedError, market_timing
+from ..research.role_policy import policy_effects, policy_hash
 from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import (
@@ -339,18 +340,27 @@ def _effect_tag(effects: dict[tuple[str, str, str], str], role: str, kind: str, 
     return c.dim(f"[{text}]") if e == "display_only" else c.yellow(f"[{text}]")
 
 
+def _policy_note(stored: str) -> str:
+    now = policy_hash()
+    if stored == now:
+        return f"(policy {now})"
+    return f"(policy {now}; the report was made under {stored})"
+
+
 def _roles_lines(r: ResearchReport) -> list[str | None]:
     """What the resolution analyst and the adversarial reviewer returned, and what
     the policy table makes of each (in 0.9.0: display only)."""
     roles = r.roles
     if r.research_mode != "roles" or roles is None:
         return []
+    # The table of the running pmbot, the one Kelly and AI orders apply now
+    # (the effects stored with the report are those of the table at research time).
     effects: dict[tuple[str, str, str], str] = {
-        (e.role, e.kind, e.level): e.effect for e in roles.effects
+        (e.role, e.kind, e.level): e.effect for e in policy_effects(roles)
     }
     out: list[str | None] = [
         "",
-        f"  {c.bold('Research roles')}  {c.dim(f'(policy {roles.policy_hash})')}",
+        f"  {c.bold('Research roles')}  {c.dim(_policy_note(roles.policy_hash))}",
     ]
     if not roles.complete:
         failed = [f"{x.role} ({x.error})" for x in roles.runs if not x.ok]

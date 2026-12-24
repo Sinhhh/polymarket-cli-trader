@@ -118,11 +118,12 @@ def classify(r: ForecastRecord) -> str:
 
 
 def load_forecasts(
-    db: sqlite3.Connection, *, since: int | None = None
+    db: sqlite3.Connection, *, since: int | None = None, mode: str | None = None
 ) -> list[ForecastRecord]:
     """Every research report (one per forecast), joined with what is known about
     its market: category and scheduled end (forecast event, else the first edge
-    row), and the outcome (RESOLUTION event, else the legacy edge label)."""
+    row), and the outcome (RESOLUTION event, else the legacy edge label).
+    With `mode`, only reports of that research.mode (NULL = single)."""
     meta: dict[int, dict[str, Any]] = {}
     for e in events(db, FORECAST):
         rid = e["payload"].get("report_id")
@@ -151,10 +152,16 @@ def load_forecasts(
 
     sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
                     market_prob_at, raw_json, created_at FROM research_reports"""
+    where: list[str] = []
     params: tuple[Any, ...] = ()
     if since is not None:
-        sql += " WHERE created_at >= ?"
-        params = (since,)
+        where.append("created_at >= ?")
+        params += (since,)
+    if mode is not None:
+        where.append("COALESCE(research_mode, 'single') = ?")
+        params += (mode,)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
     out: list[ForecastRecord] = []
     for r in db.execute(sql + " ORDER BY created_at ASC, id ASC", params).fetchall():
         rid, mid = int(r[0]), str(r[1])
@@ -526,7 +533,19 @@ class ForecastEvaluation:
 
 
 def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvaluation:
-    recs = load_forecasts(db, since=int(now_sec() - days * 86_400))
+    # Only the active research.mode: the two modes are never pooled silently
+    # (roadmap v0.9 §6). Their paired comparison is 0.9.1.
+    from ..research.roles import research_mode
+
+    mode = research_mode()
+    since = int(now_sec() - days * 86_400)
+    recs = load_forecasts(db, since=since, mode=mode)
+    other = int(
+        db.execute(
+            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND COALESCE(research_mode, 'single') != ?",
+            (since, mode),
+        ).fetchone()[0]
+    )
     eligible = [r for r in recs if r.status == "resolved"]
     groups = cohorts(eligible)
     first = groups["first"]
@@ -547,6 +566,11 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
     )
     cal = calibration_table(first)
     warnings: list[str] = []
+    if other:
+        warnings.append(
+            f"Only research.mode={mode} reports are scored: {other} report(s) of the other mode "
+            "in this window are not included (the modes are never pooled)."
+        )
     if len(first) < MIN_SAMPLE:
         warnings.append(
             f"Only {len(first)} resolved market(s): too few to judge skill (need {MIN_SAMPLE}+). Treat every number below as anecdotal."

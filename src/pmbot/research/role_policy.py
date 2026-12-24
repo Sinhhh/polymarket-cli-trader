@@ -10,6 +10,11 @@ Rules:
   gate, and the probability is never touched.
 - 0.9.0 ships with every entry display_only. Mapping an entry to a sizing
   effect is its own approved change, with its own tests, decided from data.
+
+Before any entry is mapped to widen_range: it is only applied to the range width
+checked by the Kelly multiplier (risk/kelly.kelly_multiplier_for). The
+conservative edge still uses the report's own range ends; that must be widened
+too (and tested) in the change that maps the first entry.
 """
 
 from __future__ import annotations

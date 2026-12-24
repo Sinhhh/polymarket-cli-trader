@@ -26,7 +26,13 @@ from ..research import (
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.roles import record_usage, research_mode, run_research, worst_case
+from ..research.roles import (
+    charge_kind,
+    record_usage,
+    research_mode,
+    run_research,
+    worst_case,
+)
 from ..research.types import ResearchReport, Usage
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
@@ -203,7 +209,7 @@ def run_scan(
                 reports[m.id] = store_research(
                     db, m, provider, out, market_probability(m)
                 )
-                record_usage(db, m.id, mode, Usage.from_dict(out.usage), reports[m.id].id, "measured")
+                record_usage(db, m.id, mode, Usage.from_dict(out.usage), reports[m.id].id, charge_kind(out))
                 result.researched += 1
 
     for m in candidates:

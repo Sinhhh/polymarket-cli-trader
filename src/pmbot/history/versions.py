@@ -46,8 +46,10 @@ def prompt_hash() -> str:
 @lru_cache(maxsize=2)
 def role_prompt_hash(role: str) -> str:
     """Hash of one extra research role: system prompt, user template and output
-    schema together (roadmap v0.9 §6)."""
+    schema together (roadmap v0.9 §6). Both role prompts are built on the
+    researcher's user template, so its source is part of each hash."""
     from ..research import role_prompts as rp
+    from ..research.prompt import research_user_prompt
 
     parts: tuple[str, Any, dict[str, Any]]
     if role == "resolution":
@@ -58,7 +60,7 @@ def role_prompt_hash(role: str) -> str:
         raise ValueError(f"unknown research role {role!r}")
     system, template, schema = parts
     try:
-        src = inspect.getsource(template)
+        src = inspect.getsource(template) + inspect.getsource(research_user_prompt)
         if role == "adversarial":
             src += inspect.getsource(rp._forecast_view) + inspect.getsource(rp.adversarial_queries)
     except (OSError, TypeError):

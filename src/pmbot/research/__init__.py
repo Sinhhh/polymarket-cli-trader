@@ -183,7 +183,7 @@ def run_and_store(
 ) -> ResearchReport:
     """One research run in the active mode, stored, with its usage recorded.
     A failed run is charged its worst case (what it used is unknown)."""
-    from .roles import record_usage, research_mode, run_research, worst_case
+    from .roles import charge_kind, record_usage, research_mode, run_research, worst_case
 
     mode = research_mode()
     try:
@@ -193,7 +193,7 @@ def run_and_store(
         db.commit()
         raise
     report = store_research(db, market, provider, out, market_prob)
-    record_usage(db, market.id, mode, Usage.from_dict(out.usage), report.id, "measured")
+    record_usage(db, market.id, mode, Usage.from_dict(out.usage), report.id, charge_kind(out))
     return report
 
 
