@@ -27,6 +27,7 @@ from ..db.repo import (
     Row,
     apply_buy_fill,
     apply_sell_fill,
+    audit,
     find_open_position,
     log_trade,
 )
@@ -166,6 +167,21 @@ def record_fill(
         except sqlite3.IntegrityError:
             return None  # already booked: idempotent
         fill_ref = int(cur.lastrowid or 0)
+        before = float(o["filled_shares"])
+        requested = float(o["requested_shares"])
+        if before <= requested + 1e-6 < before + shares:
+            # More than was sized and checked (a market BUY's dollar budget met
+            # a better book). Booked as reported — never trimmed — and said once.
+            audit(
+                db,
+                "ORDER_OVERFILL",
+                o["market_id"],
+                {
+                    "order_ref": order_ref,
+                    "requested_shares": requested,
+                    "filled_shares": round(before + shares, 6),
+                },
+            )
         realized: float | None = None
         pos: Row | None
         if o["action"] == "buy":
