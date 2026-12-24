@@ -101,7 +101,9 @@ backtesting, and a conversational agent. Python 3.11+.
   them with `num_setting`/`bool_setting`/`str_setting`. `config.json` is risk
   state: it is written atomically (temp file + `os.replace`), and while it
   cannot be read or holds a known setting of the wrong type
-  (`config_problem()`), `check_mandate` refuses every BUY. Writes are refused
+  (`config_problem()`), `check_mandate` refuses every BUY. Every numeric
+  setting needs an entry in `SETTING_RANGES` (a test enforces it); a stored value
+  outside it, or a contradicting pair (`_pair_problems`), is a config problem too. Writes are refused
   then too. The kill switch is read with `mandate.kill_switch_on()`: only a
   stored `false` releases it, never a fallback to the default.
 - A stale research report (`cache_stale_reason`) is never a fresh signal:

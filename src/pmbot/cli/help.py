@@ -192,7 +192,10 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     "config": (
         "config [key] [value]",
         "List, read or change runtime settings (risk.*, mandate.*, research.*, model, ...).",
-        None,
+        "Every numeric setting has a valid range (SETTING_RANGES: fractions in (0, 1], counts as whole\n"
+        "numbers, money and times positive) and related pairs must agree (min_market_prob < max_market_prob,\n"
+        "kelly_multiplier_uncertain <= kelly_multiplier). An out-of-range value is refused; one found in\n"
+        "config.json (a hand edit) refuses every BUY until it is fixed.",
     ),
     "chat": (
         "chat   (or run with no command)",
