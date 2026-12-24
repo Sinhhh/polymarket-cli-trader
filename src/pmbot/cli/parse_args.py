@@ -35,6 +35,7 @@ COMMANDS = (
     "trades",
     "settle",
     "calibration",
+    "memory",
     "backtest",
     "mandate",
     "kill",
@@ -69,6 +70,7 @@ VALUE_FLAGS = {
     "--model",
     "--export",
     "--mode",
+    "--as-of",
 }
 BOOL_FLAGS = {
     "--json",
@@ -124,6 +126,7 @@ class ParsedArgs:
     model: str | None = None
     export: str | None = None
     mode: Literal["signals", "forecast", "kelly", "exits"] | None = None  # backtest
+    as_of: int | None = None  # memory: epoch seconds (flag takes an ISO date/time or epoch)
 
 
 def _to_number(flag: str, v: str) -> float:
@@ -134,6 +137,23 @@ def _to_number(flag: str, v: str) -> float:
     if not math.isfinite(n):
         raise ArgError(f'{flag} expects a number, got "{v}"')
     return n
+
+
+def parse_as_of(v: str) -> int:
+    """An ISO date or date-time (UTC when no zone is given), or epoch seconds."""
+    from datetime import UTC, datetime
+
+    try:
+        return int(float(v))
+    except ValueError:
+        pass
+    try:
+        t = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        raise ArgError(f'--as-of expects an ISO date/time or epoch seconds, got "{v}"') from None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=UTC)
+    return int(t.timestamp())
 
 
 def parse_price_input(v: str) -> float:
@@ -224,6 +244,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.model = v
             elif flag == "--export":
                 out.export = v
+            elif flag == "--as-of":
+                out.as_of = parse_as_of(v)
             elif flag == "--mode":
                 mode = v.lower()
                 if mode == "forecast":

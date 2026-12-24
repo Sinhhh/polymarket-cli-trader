@@ -151,6 +151,15 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Brier score and skill vs. the market from settled positions, by category, with reliability buckets.",
         None,
     ),
+    "memory": (
+        "memory [market] [--category X] [--as-of ISO|epoch] [--limit N]",
+        "Point-in-time forecast memory: how pmbot's own resolved forecasts scored (Brier, skill vs. the market, bias) in a category, as of a time. Read-only.",
+        "A forecast counts only if it was made AND pmbot had observed its outcome (settle) by --as-of\n"
+        "(default now); nothing later is used or counted. A market argument uses its category and leaves the\n"
+        "market itself out. One forecast per market (the last made before the close), valid pre-event\n"
+        "forecasts only. Examples are ranked by recency (half-life 90 days). The memory feeds no research\n"
+        "prompt, size or gate.",
+    ),
     "backtest": (
         "backtest [--mode signals|forecast|kelly|exits] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--export file.csv]",
         "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books. exits: exit rules vs. holding, on recorded review observations.",
@@ -201,7 +210,7 @@ GROUPS = [
     ),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
-    ("Learn", ["settle", "calibration", "backtest"]),
+    ("Learn", ["settle", "calibration", "memory", "backtest"]),
     ("Other", ["chat", "init"]),
 ]
 
