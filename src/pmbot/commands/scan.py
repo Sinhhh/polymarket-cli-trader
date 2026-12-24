@@ -17,15 +17,17 @@ from ..polymarket.types import PmMarket
 from ..research import (
     cache_stale_reason,
     create_research_provider,
+    daily_room,
     latest_report,
-    research_runs_today,
+    research_budget_problem,
     store_research,
     subject_from_market,
 )
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.types import ResearchReport
+from ..research.roles import record_usage, research_mode, run_research, worst_case
+from ..research.types import ResearchReport, Usage
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
     Column,
@@ -155,7 +157,13 @@ def run_scan(
                 {"market": m.slug or m.id, "reason": "no cached research"}
             )
 
-    budget = max(0, int(num_setting("research.daily_limit")) - research_runs_today(db))
+    # The market count first: it needs no provider (and no API key).
+    budget, budget_why = daily_room(db, len(to_research))
+    provider = create_research_provider() if budget else None
+    if provider:
+        budget, budget_why = research_budget_problem(db, provider, budget)
+        if budget < len(to_research) and budget_why is None:
+            budget_why = daily_room(db, len(to_research))[1]
     if len(to_research) > budget:
         result.budget_exhausted = True
         for m in to_research[budget:]:
@@ -164,19 +172,20 @@ def run_scan(
                 reports[m.id] = old
                 stale[m.id] = (
                     cache_stale_reason(old, market_probability(m))
+                    or budget_why
                     or "research budget reached"
                 )
             else:
                 result.skipped.append(
-                    {"market": m.slug or m.id, "reason": "research budget reached"}
+                    {"market": m.slug or m.id, "reason": budget_why or "research budget reached"}
                 )
         to_research = to_research[:budget]
 
-    if to_research:
-        provider = create_research_provider()
+    if to_research and provider:
+        mode = research_mode()
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
             futures = {
-                pool.submit(provider.research, subject_from_market(m)): m
+                pool.submit(run_research, provider, subject_from_market(m), mode): m
                 for m in to_research
             }
             for fut in as_completed(futures):
@@ -186,6 +195,7 @@ def run_scan(
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
+                    record_usage(db, m.id, mode, worst_case(provider, mode), None, "worst_case")
                     result.skipped.append(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
                     )
@@ -193,6 +203,7 @@ def run_scan(
                 reports[m.id] = store_research(
                     db, m, provider, out, market_probability(m)
                 )
+                record_usage(db, m.id, mode, Usage.from_dict(out.usage), reports[m.id].id, "measured")
                 result.researched += 1
 
     for m in candidates:

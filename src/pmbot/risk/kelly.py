@@ -40,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from ..polymarket.types import BookLevel, FeeParams, PmMarket, PmOrderBook, Side
+from ..research.role_policy import sizing_effects
 from ..research.types import ResearchOutput, method_status, range_width
 from ..trading.execution import kelly_walk, max_shares_within_notional, walk_buy
 from ..trading.fees import fee_per_share, fill_fee
@@ -381,7 +382,10 @@ def kelly_multiplier_for(
         reasons.append(f"evidence {report.evidence_grade}")
     if market_odds_mentions:
         reasons.append("possible market-price anchoring")
+    policy = sizing_effects(report)  # role policy: can only tighten
     width = range_width(report)
+    if width is not None:
+        width += policy.extra_width
     if width is None:
         reasons.append("probability range unavailable")
     elif width > num_setting("research.max_range_width") + 1e-9:
@@ -394,6 +398,7 @@ def kelly_multiplier_for(
         and ms.spread > num_setting("research.max_method_spread") + 1e-9
     ):
         reasons.append("methods disagree")
+    reasons += [f"role policy: {r}" for r in policy.uncertain_reasons or []]
     if not reasons:
         return base, []
     return min(base, num_setting("risk.kelly_multiplier_uncertain")), reasons

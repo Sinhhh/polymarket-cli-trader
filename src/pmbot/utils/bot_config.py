@@ -48,7 +48,10 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "mandate.max_total_exposure": 500,  # dollars in open positions + open buy orders, per account
     "research.max_age_hours": 24,  # default cache TTL ceiling
     "research.effort": "high",
-    "research.daily_limit": 50,  # research runs per UTC day (each run = LLM + web search spend)
+    "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend)
+    "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
+    "research.max_llm_calls_per_day": 250,  # provider calls per UTC day, continuations included (single at daily_limit fits)
+    "research.max_web_searches_per_day": 400,  # web searches per UTC day (Claude web_search uses, Tavily queries)
     "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made
     "research.max_method_spread": 0.25,  # methods further apart than this → "methods disagree" (heuristic)
     "research.max_range_width": 0.2,  # plausible range wider than this → uncertain estimate (heuristic)
@@ -130,6 +133,8 @@ SETTING_RANGES: dict[str, Range] = {
     "mandate.max_total_exposure": _POSITIVE,
     "research.max_age_hours": _POSITIVE,
     "research.daily_limit": _COUNT0,
+    "research.max_llm_calls_per_day": _COUNT0,
+    "research.max_web_searches_per_day": _COUNT0,
     "research.max_price_move": _FRACTION,
     "research.max_method_spread": _FRACTION,
     "research.max_range_width": _FRACTION,
@@ -199,6 +204,19 @@ def _load() -> dict[str, Any]:
     return _cache
 
 
+# Text settings that only take one of a few values.
+SETTING_CHOICES: dict[str, tuple[str, ...]] = {
+    "research.mode": ("single", "roles"),
+}
+
+
+def _choice_problem(key: str, v: Any) -> str | None:
+    allowed = SETTING_CHOICES.get(key)
+    if allowed is None or v in allowed:
+        return None
+    return f"{key} must be one of {', '.join(allowed)}, is {json.dumps(v)}"
+
+
 def _type_problem(key: str, v: Any) -> str | None:
     d = DEFAULT_SETTINGS[key]
     if isinstance(d, bool):
@@ -239,7 +257,8 @@ def config_problem() -> str | None:
     problems = [
         p
         for k, v in stored.items()
-        if k in DEFAULT_SETTINGS and (p := _type_problem(k, v) or _range_problem(k, v))
+        if k in DEFAULT_SETTINGS
+        and (p := _type_problem(k, v) or _range_problem(k, v) or _choice_problem(k, v))
     ]
     if not problems:
         merged = {**DEFAULT_SETTINGS, **stored}
@@ -306,6 +325,9 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
         if pairs:
             raise ValueError(pairs[0])
         return v
+    problem = _choice_problem(key, raw)
+    if problem:
+        raise ValueError(problem)
     return raw
 
 

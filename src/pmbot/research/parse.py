@@ -76,9 +76,9 @@ def normalize_research_raw(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def parse_research_json(text: str) -> ResearchOutput:
-    """Parse and validate a provider's JSON answer. Tolerates prose or code fences
-    around the object (some OpenAI-compatible providers ignore JSON mode)."""
+def extract_json_object(text: str) -> dict[str, Any]:
+    """The JSON object in a provider's answer. Tolerates prose or code fences
+    around it (some OpenAI-compatible providers ignore JSON mode)."""
     trimmed = text.strip()
     start, end = trimmed.find("{"), trimmed.rfind("}")
     if start < 0 or end <= start:
@@ -89,6 +89,12 @@ def parse_research_json(text: str) -> ResearchOutput:
         raise ValueError(f"Research provider returned invalid JSON: {err}") from err
     if not isinstance(raw, dict):
         raise ValueError("Research provider returned JSON that is not an object")
+    return raw
+
+
+def parse_research_json(text: str) -> ResearchOutput:
+    """Parse and validate a provider's research answer."""
+    raw = extract_json_object(text)
     try:
         return ResearchOutput.model_validate(normalize_research_raw(raw))
     except ValidationError as err:

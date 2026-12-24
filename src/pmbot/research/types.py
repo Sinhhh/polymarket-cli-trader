@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Impact = Literal["high", "moderate", "low"]
 
@@ -50,8 +50,101 @@ PMBOT_SET_FIELDS = frozenset(
         "web_results",
         "unverified_sources",
         "evidence_grade_reported",
+        "research_mode",
+        "roles",
+        "usage",
     }
 )
+
+# --- Multi-role research (roadmap v0.9). Only the researcher (ResearchOutput)
+# carries a probability: neither role model below has one, and extra keys in a
+# model's answer are dropped (extra="ignore"), so one cannot come out of them.
+
+ResolutionKind = Literal[
+    "ambiguous_wording", "unverified_condition", "oracle_or_dispute_risk", "question_mismatch"
+]
+RESOLUTION_KINDS: tuple[ResolutionKind, ...] = (
+    "ambiguous_wording",
+    "unverified_condition",
+    "oracle_or_dispute_risk",
+    "question_mismatch",
+)
+Severity = Literal["low", "medium", "high"]
+SEVERITIES: tuple[Severity, ...] = ("low", "medium", "high")
+CounterKind = Literal[
+    "counter_evidence", "weak_assumption", "failure_condition", "unresolved_counterargument"
+]
+COUNTER_KINDS: tuple[CounterKind, ...] = (
+    "counter_evidence",
+    "weak_assumption",
+    "failure_condition",
+    "unresolved_counterargument",
+)
+Strength = Literal["weak", "moderate", "strong"]
+STRENGTHS: tuple[Strength, ...] = ("weak", "moderate", "strong")
+
+
+class ResolutionFlag(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    kind: ResolutionKind
+    severity: Severity
+    detail: str
+    quote: str  # the passage of the rules it refers to
+
+
+class ResolutionReview(BaseModel):
+    """Resolution analyst: risk flags only."""
+
+    model_config = ConfigDict(extra="ignore")
+    flags: list[ResolutionFlag] = Field(default_factory=list)
+    summary: str = ""
+
+
+class CounterItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    kind: CounterKind
+    strength: Strength
+    detail: str
+    source_url: str | None = None
+    # Set by pmbot, never by the model: whether source_url was among the
+    # reviewer's own search results (None without a source_url).
+    source_verified: bool | None = None
+
+
+class AdversarialReview(BaseModel):
+    """Adversarial reviewer: counter-evidence only."""
+
+    model_config = ConfigDict(extra="ignore")
+    items: list[CounterItem] = Field(default_factory=list)
+    summary: str = ""
+
+
+class RoleRun(BaseModel):
+    role: Literal["researcher", "resolution", "adversarial"]
+    ok: bool
+    error: str | None = None
+    prompt_hash: str
+    usage: dict[str, int | None] = Field(default_factory=dict)
+
+
+class PolicyEffectApplied(BaseModel):
+    role: Literal["resolution", "adversarial"]
+    kind: str
+    level: str  # severity or strength
+    effect: str  # role_policy.Effect
+    widen_pp: float = 0.0
+    mapped: bool  # False: not in the policy table, so display_only
+
+
+class RolesRecord(BaseModel):
+    """What the two extra roles returned and what the policy made of it."""
+
+    complete: bool  # every role ran and parsed
+    resolution: ResolutionReview | None = None
+    adversarial: AdversarialReview | None = None
+    runs: list[RoleRun] = Field(default_factory=list)
+    policy_hash: str
+    effects: list[PolicyEffectApplied] = Field(default_factory=list)
 
 
 class ResearchOutput(BaseModel):
@@ -79,6 +172,12 @@ class ResearchOutput(BaseModel):
     web_results: int | None = None
     unverified_sources: list[str] = Field(default_factory=list)
     evidence_grade_reported: Literal["A", "B", "C", "D"] | None = None
+    # Set by pmbot (research/roles.run_research): the research.mode that made the
+    # report (None before v0.9: single), the roles record in "roles" mode, and
+    # what the run used.
+    research_mode: Literal["single", "roles"] | None = None
+    roles: RolesRecord | None = None
+    usage: dict[str, int | None] | None = None
 
     @model_validator(mode="after")
     def _check_structure(self) -> ResearchOutput:
@@ -249,6 +348,55 @@ class ResearchReport(ResearchOutput):
     stale_reason: str | None = (
         None  # why a returned cached report should have been refreshed
     )
+
+
+@dataclass
+class Usage:
+    """What provider calls used. Tokens are None when a provider does not report them."""
+
+    llm_calls: int = 0
+    web_searches: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+    def add(self, o: Usage) -> Usage:
+        def tok(a: int | None, b: int | None) -> int | None:
+            return None if a is None and b is None else (a or 0) + (b or 0)
+
+        return Usage(
+            self.llm_calls + o.llm_calls,
+            self.web_searches + o.web_searches,
+            tok(self.input_tokens, o.input_tokens),
+            tok(self.output_tokens, o.output_tokens),
+        )
+
+    def to_dict(self) -> dict[str, int | None]:
+        return {
+            "llm_calls": self.llm_calls,
+            "web_searches": self.web_searches,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> Usage:
+        d = d or {}
+        return cls(
+            int(d.get("llm_calls") or 0),
+            int(d.get("web_searches") or 0),
+            d.get("input_tokens"),
+            d.get("output_tokens"),
+        )
+
+
+@dataclass
+class JsonCall:
+    """One structured provider call: the answer text, the URLs its web search
+    returned (empty without search), and what it used."""
+
+    text: str
+    result_urls: list[str]
+    usage: Usage
 
 
 @dataclass

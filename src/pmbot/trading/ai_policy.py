@@ -28,6 +28,7 @@ from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket, Side
 from ..research import cache_stale_reason, latest_report
 from ..research.anchoring import market_odds_mentions
+from ..research.role_policy import sizing_effects
 from ..research.types import ResearchReport
 from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import KellyResult, kelly_for_market, kelly_multiplier_for
@@ -152,6 +153,18 @@ def check_ai_order(
         d.reasons.append(f"Research report is no longer valid ({stale})")
     if report.evidence_grade == "D":
         d.reasons.append("Research evidence grade D: the estimate is mostly a prior")
+    if report.research_mode == "roles":
+        # Fail closed: a roles report missing a role is not sized by the AI.
+        if report.roles is None or not report.roles.complete:
+            failed = [r.role for r in (report.roles.runs if report.roles else []) if not r.ok]
+            d.reasons.append(
+                "Research roles report is incomplete"
+                + (f" ({', '.join(failed)} failed)" if failed else "")
+                + ": refresh it with `pmbot analyze --refresh`"
+            )
+        blocked = sizing_effects(report).no_ai_size
+        if blocked:
+            d.reasons.append(f"Role policy refuses AI sizing: {', '.join(blocked)}")
     if d.reasons:
         return d
     # Net Kelly subtracts the Gamma fee schedule: it must be the exchange's own

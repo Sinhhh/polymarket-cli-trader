@@ -318,6 +318,54 @@ def _structure_warnings(r: ResearchReport) -> list[str]:
     return out
 
 
+_EFFECT_TEXT = {
+    "display_only": "display only",
+    "widen_range": "widens the range",
+    "uncertain_multiplier": "uncertain multiplier",
+    "no_ai_size": "no AI sizing",
+}
+
+
+def _effect_tag(effects: dict[tuple[str, str, str], str], role: str, kind: str, level: str) -> str:
+    e = effects.get((role, kind, level), "display_only")
+    text = _EFFECT_TEXT.get(e, e)
+    return c.dim(f"[{text}]") if e == "display_only" else c.yellow(f"[{text}]")
+
+
+def _roles_lines(r: ResearchReport) -> list[str | None]:
+    """What the resolution analyst and the adversarial reviewer returned, and what
+    the policy table makes of each (in 0.9.0: display only)."""
+    roles = r.roles
+    if r.research_mode != "roles" or roles is None:
+        return []
+    effects: dict[tuple[str, str, str], str] = {
+        (e.role, e.kind, e.level): e.effect for e in roles.effects
+    }
+    out: list[str | None] = [
+        "",
+        f"  {c.bold('Research roles')}  {c.dim(f'(policy {roles.policy_hash})')}",
+    ]
+    if not roles.complete:
+        failed = [f"{x.role} ({x.error})" for x in roles.runs if not x.ok]
+        out.append(f"  {c.red('Incomplete:')} {', '.join(failed)} — AI orders refuse this report")
+    if roles.resolution is not None:
+        out.append(f"  {c.bold('Resolution flags')}" + ("" if roles.resolution.flags else c.dim("  none")))
+        for f in roles.resolution.flags:
+            out.append(
+                f"  • {f.kind.replace('_', ' ')} ({f.severity}) {_effect_tag(effects, 'resolution', f.kind, f.severity)}  {textwrap.shorten(f.detail, 160, placeholder=' …')}"
+            )
+    if roles.adversarial is not None:
+        out.append(f"  {c.bold('Counter-evidence')}" + ("" if roles.adversarial.items else c.dim("  none")))
+        for i in roles.adversarial.items:
+            src = ""
+            if i.source_url:
+                src = c.dim(f"  {i.source_url}" + ("" if i.source_verified else " (not among the reviewer's search results)"))
+            out.append(
+                f"  • {i.kind.replace('_', ' ')} ({i.strength}) {_effect_tag(effects, 'adversarial', i.kind, i.strength)}  {textwrap.shorten(i.detail, 160, placeholder=' …')}{src}"
+            )
+    return out
+
+
 def _multiplier_text(k: KellyResult) -> str:
     label = multiplier_label(k.multiplier)
     if not k.multiplier_reasons:
@@ -399,6 +447,7 @@ def render_analyze(d: AnalyzeData) -> str:
     if r.sources:
         lines += ["", f"  {c.bold('Sources')}"]
         lines += [f"  - {s.title} {c.dim(s.url)}" for s in r.sources[:6]]
+    lines += _roles_lines(r)
     if kelly:
         lines += [
             "",
