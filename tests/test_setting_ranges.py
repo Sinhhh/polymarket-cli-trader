@@ -64,7 +64,9 @@ def test_in_range_values_are_accepted(key: str, raw: str, value: Any) -> None:
 
 def test_every_numeric_setting_has_a_range_and_its_default_is_in_it() -> None:
     numeric = {
-        k for k, d in DEFAULT_SETTINGS.items() if isinstance(d, int | float) and not isinstance(d, bool)
+        k
+        for k, d in DEFAULT_SETTINGS.items()
+        if isinstance(d, int | float) and not isinstance(d, bool)
     }
     assert numeric == set(SETTING_RANGES)
     for k in numeric:
@@ -94,7 +96,9 @@ def _store(**kv: Any) -> None:
 def test_a_stored_out_of_range_value_blocks_buys() -> None:
     _store(**{"risk.max_drawdown": 10})
     assert "risk.max_drawdown" in (config_problem() or "")
-    assert not check_mandate(create_db(":memory:"), action="buy", shares=1, price=0.5, paper=True).allowed
+    assert not check_mandate(
+        create_db(":memory:"), action="buy", shares=1, price=0.5, paper=True
+    ).allowed
 
 
 def test_a_stored_inconsistent_pair_blocks_buys() -> None:

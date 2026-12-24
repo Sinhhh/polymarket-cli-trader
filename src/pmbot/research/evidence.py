@@ -22,7 +22,9 @@ def normalize_url(url: str) -> str:
     except ValueError:
         return url.strip()
     host = (p.hostname or "").lower().removeprefix("www.")
-    query = urlencode([(k, v) for k, v in parse_qsl(p.query) if not k.lower().startswith("utm_")])
+    query = urlencode(
+        [(k, v) for k, v in parse_qsl(p.query) if not k.lower().startswith("utm_")]
+    )
     path = p.path.rstrip("/")
     return urlunsplit(("", host, path, query, "")).lstrip("/")
 
@@ -46,9 +48,11 @@ def check_evidence(out: ResearchOutput, result_urls: Iterable[str]) -> ResearchO
         why = (
             "no web search results were available"
             if not found
-            else "none of the cited sources was among the search results"
-            if verified == 0
-            else None
+            else (
+                "none of the cited sources was among the search results"
+                if verified == 0
+                else None
+            )
         )
         if why:
             update["evidence_grade"] = CAP

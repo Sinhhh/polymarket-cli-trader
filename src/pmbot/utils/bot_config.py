@@ -66,6 +66,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "paper.bankroll": 1000,  # starting paper balance, dollars (also the sizing bankroll without a wallet)
 }
 
+
 @dataclass(frozen=True)
 class Range:
     """Valid values of a numeric setting: lo (open or closed) to hi (None = no
@@ -162,6 +163,7 @@ def _pair_problems(get: Any) -> list[str]:
 
 def _is_num(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
 
 _TRUE = re.compile(r"(true|1|yes|on)", re.IGNORECASE)
 _FALSE = re.compile(r"(false|0|no|off)", re.IGNORECASE)

@@ -31,18 +31,25 @@ def test_classes(edge: float, net: float | None, cls: str) -> None:
     assert alert_fee_class(edge, net, 0.05) == cls
 
 
-def test_scan_alerts_carry_the_net_edge_and_class(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_alerts_carry_the_net_edge_and_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     markets = [
         make_market(id="1", slug="cheap", fee=FeeParams(rate=0.02)),
         make_market(id="2", slug="dear", fee=FeeParams(rate=0.5)),  # fee eats the edge
         make_market(id="3", slug="unknown", fee=None),
     ]
-    prov = Prov(output(probability_yes=0.6, probability_low=0.55, probability_high=0.65))
+    prov = Prov(
+        output(probability_yes=0.6, probability_low=0.55, probability_high=0.65)
+    )
     monkeypatch.setattr(scan, "list_top_markets", lambda **_: markets)
     monkeypatch.setattr(scan, "create_research_provider", lambda model=None: prov)
     db = create_db(":memory:")
     scan.run_scan(db, limit=5, min_edge=0.0, min_liquidity=0)
-    rows = {r[0]: r[1:] for r in db.execute("SELECT slug, fee_class, net_edge FROM alerts").fetchall()}
+    rows = {
+        r[0]: r[1:]
+        for r in db.execute("SELECT slug, fee_class, net_edge FROM alerts").fetchall()
+    }
     assert rows["cheap"][0] == "net" and rows["cheap"][1] < 0.1
     assert rows["dear"][0] == "gross_only"
     assert rows["unknown"] == ("fee_unknown", None)

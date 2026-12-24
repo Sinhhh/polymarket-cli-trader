@@ -30,7 +30,10 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
             pass
         if host not in table:
             raise socket.gaierror("unknown host")
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0)) for ip in table[host]]
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0))
+            for ip in table[host]
+        ]
 
     monkeypatch.setattr(web_search.socket, "getaddrinfo", getaddrinfo)
     return table
@@ -46,7 +49,11 @@ def server(monkeypatch: pytest.MonkeyPatch) -> dict[str, httpx.Response]:
             return httpx.Response(404)
         return routes[key]
 
-    monkeypatch.setattr(web_search, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        web_search,
+        "_client",
+        lambda: httpx.Client(transport=httpx.MockTransport(handler)),
+    )
     return routes
 
 
@@ -75,7 +82,9 @@ def test_private_and_odd_targets_are_refused(dns: Any, server: Any, url: str) ->
     assert "Cannot resolve" not in str(e.value)  # refused for what it is, not for DNS
 
 
-def test_a_public_name_that_resolves_to_a_private_address_is_refused(dns: Any, server: Any) -> None:
+def test_a_public_name_that_resolves_to_a_private_address_is_refused(
+    dns: Any, server: Any
+) -> None:
     dns["internal.example"] = ["10.1.2.3"]
     with pytest.raises(BlockedUrlError, match="10.1.2.3"):
         fetch_page_text("https://internal.example/")
@@ -88,12 +97,16 @@ def test_any_private_address_among_several_is_refused(dns: Any, server: Any) -> 
 
 
 def test_a_public_page_is_fetched_as_text(dns: Any, server: Any) -> None:
-    server["https://example.com/a"] = httpx.Response(200, text="<p>Hello <b>world</b></p><script>x()</script>")
+    server["https://example.com/a"] = httpx.Response(
+        200, text="<p>Hello <b>world</b></p><script>x()</script>"
+    )
     assert fetch_page_text("https://example.com/a") == "Hello world"
 
 
 def test_redirects_are_checked_at_every_hop(dns: Any, server: Any) -> None:
-    server["https://example.com/r"] = httpx.Response(302, headers={"Location": "https://news.example/b"})
+    server["https://example.com/r"] = httpx.Response(
+        302, headers={"Location": "https://news.example/b"}
+    )
     server["https://news.example/b"] = httpx.Response(200, text="ok")
     assert fetch_page_text("https://example.com/r") == "ok"
     server["https://example.com/evil"] = httpx.Response(
@@ -104,12 +117,16 @@ def test_redirects_are_checked_at_every_hop(dns: Any, server: Any) -> None:
 
 
 def test_too_many_redirects(dns: Any, server: Any) -> None:
-    server["https://example.com/loop"] = httpx.Response(302, headers={"Location": "/loop"})
+    server["https://example.com/loop"] = httpx.Response(
+        302, headers={"Location": "/loop"}
+    )
     with pytest.raises(BlockedUrlError, match="redirects"):
         fetch_page_text("https://example.com/loop")
 
 
 def test_the_body_read_is_bounded(dns: Any, server: Any) -> None:
-    server["https://example.com/big"] = httpx.Response(200, text="a" * (web_search.MAX_BODY_BYTES * 2))
+    server["https://example.com/big"] = httpx.Response(
+        200, text="a" * (web_search.MAX_BODY_BYTES * 2)
+    )
     out = fetch_page_text("https://example.com/big", max_chars=10**9)
     assert len(out) <= web_search.MAX_BODY_BYTES

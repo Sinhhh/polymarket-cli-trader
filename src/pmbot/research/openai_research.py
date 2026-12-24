@@ -94,4 +94,6 @@ class OpenAiCompatibleResearchProvider:
             response_format=response_format,
         )
         text = completion.choices[0].message.content if completion.choices else ""
-        return check_evidence(parse_research_json(text or ""), [r.url for r in evidence])
+        return check_evidence(
+            parse_research_json(text or ""), [r.url for r in evidence]
+        )

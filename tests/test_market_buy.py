@@ -36,7 +36,9 @@ def sent(stub_book: Any, monkeypatch: pytest.MonkeyPatch, live_account: Any) -> 
 
 
 def audits(db: Any, kind: str) -> list[Any]:
-    return db.execute("SELECT payload FROM audit_log WHERE type = ?", (kind,)).fetchall()
+    return db.execute(
+        "SELECT payload FROM audit_log WHERE type = ?", (kind,)
+    ).fetchall()
 
 
 class TestMarketBuyAmount:
@@ -60,7 +62,9 @@ class TestMarketBuyAmount:
         execute_order(create_db(":memory:"), req(paper=False, shares=12.3))
         assert sent[0]["amount"] == pytest.approx(5.44)
 
-    def test_a_sell_still_sends_shares(self, sent: Sent, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_a_sell_still_sends_shares(
+        self, sent: Sent, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(orders, "live_held_shares", lambda asset: (100.0, 0.0))
         execute_order(create_db(":memory:"), req(paper=False, action="sell", shares=15))
         assert sent[0]["amount"] == 15
