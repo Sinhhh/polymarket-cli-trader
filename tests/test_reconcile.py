@@ -519,3 +519,68 @@ def test_unknown_order_time_is_recorded() -> None:
         },
     )
     assert abs(get_order_row(db, ref)["created_at"] - now_sec()) <= 1
+
+
+class TestConcurrentSync:
+    """Two processes reconcile one order from two exchange snapshots (80, then
+    100 shares matched). The ledger must end at 100, never 180."""
+
+    def _two_processes(self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Any, Any, int]:
+        post(monkeypatch)
+        ex.set_order("o1", status="LIVE", matched=0, size=100, price=0.5)
+        path = str(tmp_path / "bot.db")
+        a = create_db(path)
+        ref = live_buy(a).order_ref
+        return a, create_db(path), ref
+
+    def test_the_other_sync_books_between_read_and_write(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        a, b, ref = self._two_processes(ex, monkeypatch, tmp_path)
+        newer = FakeExchange()
+        newer.set_order("o1", status="MATCHED", matched=100, size=100, price=0.5)
+
+        class Older(FakeExchange):
+            ran = False
+
+            def account_trades(self, asset_id: str) -> list[Any]:
+                # Process A has read 80 matched and is pricing its delta: process B
+                # reconciles the newer snapshot to completion right now.
+                if not Older.ran:
+                    Older.ran = True
+                    reconcile_mod.reconcile_order(b, ref, newer)  # type: ignore[arg-type]
+                return []
+
+        older = Older()
+        older.set_order("o1", status="LIVE", matched=80, size=100, price=0.5)
+        reconcile_mod.reconcile_order(a, ref, older)  # type: ignore[arg-type]
+        assert get_order_row(a, ref)["filled_shares"] == pytest.approx(100)
+        assert sum(f["shares"] for f in fills_for(a, ref)) == pytest.approx(100)
+        assert get_open_positions(a, False)[0]["shares"] == pytest.approx(100)
+        assert get_order_row(a, ref)["status"] == "filled"  # the older snapshot does not downgrade it
+
+    def test_an_older_snapshot_after_a_newer_one_books_nothing(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        a, b, ref = self._two_processes(ex, monkeypatch, tmp_path)
+        ex.set_order("o1", status="MATCHED", matched=100, size=100, price=0.5)
+        reconcile_mod.reconcile_order(b, ref, ex)  # type: ignore[arg-type]
+        ex.set_order("o1", status="LIVE", matched=80, size=100, price=0.5)
+        reconcile_mod.reconcile_order(a, ref, ex)  # type: ignore[arg-type]
+        assert get_order_row(a, ref)["filled_shares"] == pytest.approx(100)
+        assert get_order_row(a, ref)["status"] == "filled"
+
+    def test_a_final_status_still_applies_when_the_ledger_holds_more(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        post(monkeypatch)
+        ex.set_order("o1", status="LIVE", matched=0, size=100, price=0.5)
+        db = create_db(":memory:")
+        ref = live_buy(db).order_ref
+        ex.set_order("o1", status="LIVE", matched=60, size=100, price=0.5)
+        sync_live(db)
+        ex.set_order("o1", status="CANCELED", matched=50, size=100, price=0.5)
+        sync_live(db)
+        row = get_order_row(db, ref)
+        assert row["status"] == "cancelled" and row["filled_shares"] == pytest.approx(60)
+        assert db.execute("SELECT COUNT(*) FROM audit_log WHERE type = 'LEDGER_MISMATCH'").fetchone()[0] == 1

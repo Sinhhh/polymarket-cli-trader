@@ -34,6 +34,7 @@ from ..polymarket.normalize import num
 from ..utils.bot_config import bool_setting, num_setting
 from .fees import FEE_DECIMALS, FeeQuote, Role, fill_fee, params_from_json
 from .ledger import (
+    atomic,
     fills_for,
     get_order_row,
     orders_needing_sync,
@@ -217,6 +218,11 @@ def _minus_booked(all_legs: FeeQuote, booked: list[Row]) -> FeeQuote:
     )
 
 
+def _final(st: str) -> bool:
+    st = st.upper()
+    return any(k in st for k in ("CANCEL", "INVALID", "UNMATCHED", "EXPIR", "MATCHED"))
+
+
 def _status_from_exchange(o: Row, st: str, matched: float, original: float) -> str:
     st = st.upper()
     if "CANCEL" in st or "INVALID" in st or "UNMATCHED" in st:
@@ -241,29 +247,50 @@ def reconcile_order(
     matched = num(eo.size_matched) or 0.0
     original = num(eo.original_size) or o["requested_shares"]
     limit = num(eo.price) or o["limit_price"] or o["bound"]
-    delta = matched - o["filled_shares"]
-    if delta > FILL_TOLERANCE:
+    # Another process (a second `sync`, the auto-sync before a BUY) may book
+    # this order while this one waits on the network. The delta is therefore
+    # decided again under the write lock, against the ledger as it is then: the
+    # exchange is read outside the transaction, the ledger only inside it.
+    for _ in range(3):
+        seen = o["filled_shares"]
+        delta = matched - seen
+        if delta <= FILL_TOLERANCE:
+            break
         price, src, fee = _delta_price(db, o, oid, matched, delta, limit, api)
-        record_fill(
-            db,
-            ref,
-            fill_id=f"{oid}:{matched:.6f}",
-            shares=round(delta, 6),
-            price=price,
-            price_source=src,
-            fee=fee,
+        with atomic(db):
+            o = get_order_row(db, ref)
+            if abs(o["filled_shares"] - seen) > 1e-9:
+                continue  # booked meanwhile: price the new delta again
+            record_fill(
+                db,
+                ref,
+                fill_id=f"{oid}:{matched:.6f}",
+                shares=round(delta, 6),
+                price=price,
+                price_source=src,
+                fee=fee,
+            )
+        break
+    with atomic(db):
+        o = get_order_row(db, ref)
+        if matched < o["filled_shares"] - FILL_TOLERANCE:
+            # The ledger holds more than this snapshot: either the snapshot is
+            # older than one already booked, or the ledger is wrong. Either way
+            # it must not move the order's status backwards. A final exchange
+            # status (cancelled, expired, matched) is still final.
+            audit(
+                db,
+                "LEDGER_MISMATCH",
+                o["market_id"],
+                {"order": oid, "local_filled": o["filled_shares"], "exchange": matched},
+            )
+            if not _final(str(eo.status)):
+                return str(o["status"])
+            matched = o["filled_shares"]
+        status = _status_from_exchange(o, str(eo.status), matched, original)
+        update_order(
+            db, ref, status=status, note=None if status != o["status"] else o["note"]
         )
-    elif delta < -FILL_TOLERANCE:
-        audit(
-            db,
-            "LEDGER_MISMATCH",
-            o["market_id"],
-            {"order": oid, "local_filled": o["filled_shares"], "exchange": matched},
-        )
-    status = _status_from_exchange(o, str(eo.status), matched, original)
-    update_order(
-        db, ref, status=status, note=None if status != o["status"] else o["note"]
-    )
     return status
 
 
