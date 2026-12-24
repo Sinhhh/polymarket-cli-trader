@@ -33,7 +33,13 @@ outputs are reconciled. For pmbot that means three roles:
 - **Resolution analyst:** wording and resolution conditions.
 - **Adversarial reviewer:** counter-evidence and invalidation.
 
-## 2. What to implement (and where), v0.7
+## 2. What to implement (and where), v0.9
+
+Planned in [`docs/roadmap/v0.9-research-roles.md`](../roadmap/v0.9-research-roles.md), which supersedes
+this section where they differ: only the researcher produces a probability, the other two
+roles return flags and counter-evidence, and a Python policy table (all display-only at first)
+decides what, if anything, they change.
+
 
 - The role prompts and their orchestration go in `research/`, in Python.
   `history/versions.py` must hash them, so every forecast records which
@@ -61,7 +67,7 @@ Apache-2.0. Nothing is planned to be copied. Cite the paper for the idea.
 
 pmbot has the single-role pipeline and the prompt hash; the roles are new.
 
-## Acceptance (v0.7)
+## Acceptance (v0.9)
 
 - The forecast backtest can compare single-role and multi-role reports on the
   same markets.
