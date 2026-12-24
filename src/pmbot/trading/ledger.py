@@ -204,9 +204,27 @@ def record_fill(
             )
         else:
             pos = find_open_position(db, o["market_id"], o["side"], paper)
+            basis = float(pos["shares"]) if pos else 0.0
             realized = apply_sell_fill(
                 db, o["market_id"], o["side"], shares, price, paper
             )
+            if shares > basis + 1e-6:
+                # Tokens the ledger has no cost basis for (bought elsewhere):
+                # their P&L is unknown. The fill is booked whole; realized P&L
+                # covers only the shares with a basis (None if there are none).
+                audit(
+                    db,
+                    "BASIS_UNKNOWN",
+                    o["market_id"],
+                    {
+                        "order_ref": order_ref,
+                        "mode": o["mode"],
+                        "shares": shares,
+                        "shares_with_basis": round(min(shares, basis), 6),
+                        "shares_without_basis": round(shares - min(shares, basis), 6),
+                        "price": price,
+                    },
+                )
         if pos is not None:
             # Fees are expensed when paid: accumulate them on the position.
             if quote.fee is None:

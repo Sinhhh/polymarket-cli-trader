@@ -200,6 +200,27 @@ def realized_pnl_today(
     return gross - fees_paid_since(db, since, paper).total if net else gross
 
 
+def shares_sold_without_basis_since(
+    db: sqlite3.Connection, since: int, paper: bool = False
+) -> float:
+    """Shares sold since `since` that the ledger had no cost basis for
+    (BASIS_UNKNOWN audits): their realized P&L is unknown and is not in
+    realized_pnl_today()."""
+    mode = "paper" if paper else "live"
+    total = 0.0
+    for (payload,) in db.execute(
+        "SELECT payload FROM audit_log WHERE type = 'BASIS_UNKNOWN' AND timestamp >= ?",
+        (since,),
+    ).fetchall():
+        try:
+            d = json.loads(payload)
+        except ValueError:
+            continue
+        if d.get("mode", "live") == mode:
+            total += float(d.get("shares_without_basis") or 0.0)
+    return round(total, 6)
+
+
 # ── Positions ────────────────────────────────────────────────────────────────
 def get_open_positions(db: sqlite3.Connection, paper: bool | None = None) -> list[Row]:
     if paper is None:
