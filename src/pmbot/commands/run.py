@@ -1,0 +1,539 @@
+"""`pmbot run --paper`: the paper runtime (roadmap v0.10).
+
+One cycle collects data on a schedule. Each cycle:
+- records the outcomes of resolved markets;
+- records review observations (paper and shadow positions, cache only);
+- runs the edge scan, within the existing research budgets and A/B sampling.
+
+It places no order of any kind and needs no wallet key. This module must not
+import or call execute_order, place_*_order or sync_live: tests check both.
+
+The scheduler is cron or a systemd timer (one cycle, then exit). `--interval`
+loops in the process for machines without one. An OS lock (flock) keeps one
+runtime at a time; the `runs` table is the heartbeat.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import IO, Any, Literal
+
+from ..cli.parse_args import ArgError, ParsedArgs
+from ..db import now_sec
+from ..db.schema import SCHEMA_VERSION
+from ..utils.bot_config import config_problem, num_setting
+from ..utils.fmt import Column, c, format_table
+from ..utils.paths import ensure_app_home
+from .types import CommandResult
+
+MIN_INTERVAL_MIN = 15
+EXIT_OK, EXIT_PARTIAL, EXIT_BLOCKED, EXIT_LOCKED, EXIT_DB = 0, 1, 2, 3, 4
+EXIT_SIGINT, EXIT_SIGTERM = 130, 143
+
+RunStatus = Literal["running", "ok", "partial", "failed", "blocked", "interrupted"]
+
+
+# --- lock ----------------------------------------------------------------------
+
+
+class LockHeldError(Exception):
+    pass
+
+
+def lock_path() -> str:
+    return str(ensure_app_home() / "run.lock")
+
+
+@contextmanager
+def runtime_lock() -> Iterator[None]:
+    """One runtime at a time. The OS releases a flock when its process dies, so
+    a crash never leaves a stale lock. The pid written in the file is for people
+    reading it, never for deciding anything."""
+    try:
+        import fcntl
+    except ImportError as e:  # pragma: no cover — POSIX only
+        raise ArgError("pmbot run needs a POSIX system (flock)") from e
+    f: IO[str] = open(lock_path(), "a+", encoding="utf-8")  # noqa: SIM115
+    try:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            f.seek(0)
+            holder = f.read().strip() or "another process"
+            raise LockHeldError(f"pmbot run is already running ({holder})") from e
+        f.seek(0)
+        f.truncate()
+        f.write(f"pid {os.getpid()} since {_utc(now_sec())}")
+        f.flush()
+        yield
+    finally:
+        f.close()  # releases the lock
+
+
+def lock_is_held() -> bool:
+    """Whether a runtime holds the lock now (a probe: taken and released at once)."""
+    try:
+        with runtime_lock():
+            return False
+    except LockHeldError:
+        return True
+
+
+# --- heartbeat -----------------------------------------------------------------
+
+
+@dataclass
+class StepResult:
+    name: str
+    status: Literal["ok", "failed", "skipped"]
+    seconds: float = 0.0
+    counts: dict[str, int] = field(default_factory=dict)
+    error: str | None = None
+
+
+@dataclass
+class RunRecord:
+    id: int
+    started_at: int
+    finished_at: int | None
+    status: str
+    pid: int | None
+    version: str | None
+    steps: list[StepResult]
+    note: str | None = None
+
+
+def _start_row(db: sqlite3.Connection) -> int:
+    from ..cli.main import _version
+
+    __version__ = _version()
+    cur = db.execute(
+        "INSERT INTO runs (started_at, status, pid, version, steps_json) VALUES (?, 'running', ?, ?, '[]')",
+        (now_sec(), os.getpid(), __version__),
+    )
+    db.commit()
+    assert cur.lastrowid is not None
+    return cur.lastrowid
+
+
+def _finish_row(
+    db: sqlite3.Connection,
+    run_id: int,
+    status: RunStatus,
+    steps: list[StepResult],
+    note: str | None = None,
+) -> None:
+    db.execute(
+        "UPDATE runs SET finished_at = ?, status = ?, steps_json = ?, note = ? WHERE id = ?",
+        (
+            now_sec(),
+            status,
+            json.dumps([s.__dict__ for s in steps]),
+            note,
+            run_id,
+        ),
+    )
+    db.commit()
+
+
+def recent_runs(db: sqlite3.Connection, limit: int = 10) -> list[RunRecord]:
+    rows = db.execute(
+        "SELECT * FROM runs ORDER BY started_at DESC, id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    out = []
+    for r in rows:
+        try:
+            steps = [StepResult(**s) for s in json.loads(r["steps_json"] or "[]")]
+        except (ValueError, TypeError):
+            steps = []
+        out.append(
+            RunRecord(
+                id=r["id"],
+                started_at=r["started_at"],
+                finished_at=r["finished_at"],
+                status=r["status"],
+                pid=r["pid"],
+                version=r["version"],
+                steps=steps,
+                note=r["note"],
+            )
+        )
+    return out
+
+
+# --- one cycle -------------------------------------------------------------------
+
+
+def _preflight(db: sqlite3.Connection) -> str | None:
+    problem = config_problem()
+    if problem:
+        return f"config: {problem}"
+    row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if not row or int(row[0]) != SCHEMA_VERSION:
+        return f"database schema is {row[0] if row else 'unknown'}, expected {SCHEMA_VERSION}"
+    return None
+
+
+def _since(db: sqlite3.Connection, sql: str, t0: int) -> int:
+    return int(db.execute(sql, (t0,)).fetchone()[0])
+
+
+def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
+    from ..eval.settle import sync_settlements
+
+    s = sync_settlements(db)
+    return {
+        "checked": s.checked,
+        "resolutions_recorded": s.resolutions_recorded,
+        "positions_settled": s.positions_settled,
+    }
+
+
+def step_review(db: sqlite3.Connection) -> dict[str, int]:
+    from ..history.review import record_review
+    from .review import FetchedBook, build_review
+
+    counts: dict[str, int] = {}
+    for name, shadow in (("paper_positions", False), ("shadow_positions", True)):
+        books: dict[str, FetchedBook] = {}
+        data = build_review(
+            db, paper=True, refresh=False, books_out=books, shadow=shadow
+        )
+        if data.rows:
+            record_review(db, data, books, paper=True)
+        counts[name] = len(data.rows)
+    return counts
+
+
+def step_scan(db: sqlite3.Connection) -> dict[str, int]:
+    from .scan import run_scan
+
+    t0 = now_sec()
+    days = num_setting("runtime.closing_within_days")
+    r = run_scan(
+        db,
+        limit=int(num_setting("runtime.scan_limit")),
+        min_edge=num_setting("alerts.min_edge"),
+        min_liquidity=num_setting("scan.min_liquidity"),
+        closing_within_days=days if days > 0 else None,
+        cache_only=False,
+    )
+    return {
+        "scanned": r.scanned,
+        "researched": r.researched,
+        "alerts": _since(db, "SELECT COUNT(*) FROM alerts WHERE timestamp >= ?", t0),
+        "ab_shadows": _since(
+            db,
+            "SELECT COUNT(*) FROM research_reports WHERE shadow = 1 AND created_at >= ?",
+            t0,
+        ),
+        "budget_exhausted": int(r.budget_exhausted),
+    }
+
+
+Step = tuple[str, Callable[[sqlite3.Connection], dict[str, int]]]
+
+# Settlements first: outcomes are recorded before anything new is decided on.
+STEPS: list[Step] = [
+    ("settlements", step_settlements),
+    ("review", step_review),
+    ("scan", step_scan),
+]
+
+
+@dataclass
+class CycleResult:
+    run_id: int
+    status: RunStatus
+    steps: list[StepResult]
+    note: str | None = None
+
+    @property
+    def exit_code(self) -> int:
+        return {
+            "ok": EXIT_OK,
+            "partial": EXIT_PARTIAL,
+            "blocked": EXIT_BLOCKED,
+            "interrupted": EXIT_SIGINT,
+        }.get(self.status, EXIT_PARTIAL)
+
+
+def run_cycle(
+    db: sqlite3.Connection,
+    stop: threading.Event | None = None,
+    steps: list[Step] | None = None,
+) -> CycleResult:
+    """One cycle under a held lock. A step that fails is recorded and the next
+    one still runs; nothing is retried here (the next cycle does). A preflight
+    problem blocks the whole cycle. `stop` is checked between steps."""
+    run_id = _start_row(db)
+    results: list[StepResult] = []
+    problem = _preflight(db)
+    if problem:
+        _finish_row(db, run_id, "blocked", results, problem)
+        return CycleResult(run_id, "blocked", results, problem)
+    for name, fn in steps if steps is not None else STEPS:
+        if stop is not None and stop.is_set():
+            results.append(StepResult(name, "skipped"))
+            continue
+        t = time.monotonic()
+        try:
+            counts = fn(db)
+            results.append(
+                StepResult(name, "ok", round(time.monotonic() - t, 2), counts)
+            )
+        except KeyboardInterrupt:
+            results.append(
+                StepResult(
+                    name, "failed", round(time.monotonic() - t, 2), error="interrupted"
+                )
+            )
+            _finish_row(db, run_id, "interrupted", results)
+            raise
+        except sqlite3.DatabaseError:
+            raise  # the heartbeat itself cannot be trusted: exit 4
+        except Exception as err:  # noqa: BLE001 — one step must not sink the cycle
+            db.rollback()
+            results.append(
+                StepResult(
+                    name,
+                    "failed",
+                    round(time.monotonic() - t, 2),
+                    error=f"{type(err).__name__}: {err}"[:300],
+                )
+            )
+    if stop is not None and stop.is_set():
+        status: RunStatus = "interrupted"
+    elif any(s.status == "failed" for s in results):
+        status = "partial"
+    else:
+        status = "ok"
+    _finish_row(db, run_id, status, results)
+    return CycleResult(run_id, status, results)
+
+
+# --- status ----------------------------------------------------------------------
+
+
+@dataclass
+class RuntimeStatus:
+    lock_held: bool
+    last: RunRecord | None
+    last_ok_at: int | None
+    missed: bool
+    crashed: list[int]
+    week: dict[str, int]
+    research: dict[str, Any]
+    runs: list[RunRecord]
+    kill_switch: bool
+    expected_interval_min: float
+
+
+def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
+    from ..research import research_runs_today
+    from ..research.roles import usage_today
+    from ..utils.bot_config import get_bot_setting
+
+    held = lock_is_held()
+    runs = recent_runs(db)
+    ok = db.execute("SELECT MAX(finished_at) FROM runs WHERE status = 'ok'").fetchone()[
+        0
+    ]
+    expected = num_setting("runtime.expected_interval_min")
+    any_run = bool(runs)
+    missed = any_run and (ok is None or now_sec() - ok > 2 * expected * 60)
+    # A running row with nobody holding the lock: its process died mid-cycle.
+    crashed = [r.id for r in runs if r.status == "running"] if not held else []
+    week = {
+        str(r[0]): int(r[1])
+        for r in db.execute(
+            "SELECT status, COUNT(*) FROM runs WHERE started_at >= ? GROUP BY status",
+            (now_sec() - 7 * 86_400,),
+        )
+    }
+    used = usage_today(db)
+    return RuntimeStatus(
+        lock_held=held,
+        last=runs[0] if runs else None,
+        last_ok_at=ok,
+        missed=missed,
+        crashed=crashed,
+        week=week,
+        research={
+            "markets_today": research_runs_today(db),
+            "daily_limit": int(num_setting("research.daily_limit")),
+            "llm_calls_today": used.llm_calls,
+            "max_llm_calls_per_day": int(num_setting("research.max_llm_calls_per_day")),
+            "web_searches_today": used.web_searches,
+            "max_web_searches_per_day": int(
+                num_setting("research.max_web_searches_per_day")
+            ),
+        },
+        runs=runs,
+        kill_switch=bool(get_bot_setting("mandate.kill_switch")),
+        expected_interval_min=expected,
+    )
+
+
+def status_line(db: sqlite3.Connection) -> str | None:
+    """One line for `pmbot status`, or None when the runtime never ran."""
+    if not db.execute("SELECT 1 FROM runs LIMIT 1").fetchone():
+        return None
+    s = runtime_status(db)
+    last_ok = "never" if s.last_ok_at is None else _ago(s.last_ok_at)
+    flag = (
+        c.red(" · CRASHED run")
+        if s.crashed
+        else c.yellow(" · MISSED") if s.missed else ""
+    )
+    return f"Paper runtime: last ok {last_ok}{flag}  (pmbot run --status)"
+
+
+def _utc(ts: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(ts))
+
+
+def _ago(ts: int) -> str:
+    d = max(0, now_sec() - ts)
+    if d < 3600:
+        return f"{d // 60} min ago"
+    if d < 86_400:
+        return f"{d / 3600:.1f} h ago"
+    return f"{d / 86_400:.1f} days ago"
+
+
+def _steps_text(steps: list[StepResult]) -> str:
+    parts = []
+    for s in steps:
+        mark = {"ok": "✓", "failed": "✗", "skipped": "–"}[s.status]
+        detail = ", ".join(f"{k} {v}" for k, v in s.counts.items() if v)
+        parts.append(f"{mark} {s.name}" + (f" ({detail})" if detail else ""))
+    return " · ".join(parts)
+
+
+def render_cycle(r: CycleResult) -> str:
+    color = {"ok": c.green, "partial": c.yellow}.get(r.status, c.red)
+    lines = [color(f"Paper runtime cycle #{r.run_id}: {r.status}")]
+    if r.note:
+        lines.append(c.yellow(f"  ⚠ {r.note}"))
+    if r.steps:
+        lines.append("  " + _steps_text(r.steps))
+    for s in r.steps:
+        if s.error:
+            lines.append(c.red(f"  ✗ {s.name}: {s.error}"))
+    return "\n".join(lines)
+
+
+def render_status(s: RuntimeStatus) -> str:
+    lines = [c.bold("Paper runtime")]
+    if s.last is None:
+        lines.append(
+            c.dim(
+                "  Never run. Schedule `pmbot run --paper` with cron or a systemd timer."
+            )
+        )
+    else:
+        lines.append(
+            f"  Now            {'running (lock held)' if s.lock_held else 'idle'}"
+        )
+        lines.append(
+            f"  Last run       #{s.last.id} {s.last.status}, started {_ago(s.last.started_at)}"
+        )
+        lines.append(
+            "  Last ok        "
+            + ("never" if s.last_ok_at is None else _ago(s.last_ok_at))
+            + f"  (expected every {s.expected_interval_min:g} min)"
+        )
+        lines.append(
+            "  Last 7 days    "
+            + (", ".join(f"{n} {k}" for k, n in sorted(s.week.items())) or "none")
+        )
+    if s.crashed:
+        lines.append(
+            c.red(
+                f"  ✗ Run(s) {', '.join(f'#{i}' for i in s.crashed)} stopped mid-cycle (crashed)."
+            )
+        )
+    if s.missed:
+        lines.append(
+            c.yellow("  ⚠ Missed: no ok run within twice the expected interval.")
+        )
+    if s.kill_switch:
+        lines.append(
+            c.dim("  Kill switch is on (the runtime opens no exposure; it still runs).")
+        )
+    r = s.research
+    lines.append(
+        f"  Research today {r['markets_today']}/{r['daily_limit']} markets · "
+        f"{r['llm_calls_today']}/{r['max_llm_calls_per_day']} LLM calls · "
+        f"{r['web_searches_today']}/{r['max_web_searches_per_day']} web searches"
+    )
+    if s.runs:
+        lines += [
+            "",
+            format_table(
+                [
+                    Column("#", "right"),
+                    Column("Started"),
+                    Column("Status"),
+                    Column("Steps"),
+                ],
+                [
+                    [str(x.id), _utc(x.started_at), x.status, _steps_text(x.steps)]
+                    for x in s.runs
+                ],
+            ),
+        ]
+    return "\n".join(lines)
+
+
+# --- command ---------------------------------------------------------------------
+
+
+def handle_run(
+    a: ParsedArgs,
+    db: sqlite3.Connection,
+    stop: threading.Event,
+    on_cycle: Callable[[str], None] | None = None,
+    stop_code: Callable[[], int] = lambda: EXIT_SIGINT,
+) -> CommandResult:
+    """`stop_code` gives the exit code for the signal that set `stop` (130 for
+    SIGINT, 143 for SIGTERM)."""
+    if a.status:
+        s = runtime_status(db)
+        return CommandResult(s, render_status(s))
+    if a.paper is not True:
+        raise ArgError(
+            "pmbot run needs --paper: only the paper runtime exists (it places no orders)"
+        )
+    if a.interval is not None and a.interval < MIN_INTERVAL_MIN:
+        raise ArgError(f"--interval is in minutes, at least {MIN_INTERVAL_MIN}")
+    try:
+        with runtime_lock():
+            if a.interval is None:
+                r = run_cycle(db, stop)
+                code = stop_code() if r.status == "interrupted" else r.exit_code
+                return CommandResult(r, render_cycle(r), exit_code=code)
+            # The lock is held for the life of the loop: a cron tick meanwhile is refused.
+            last: CycleResult | None = None
+            while not stop.is_set():
+                last = run_cycle(db, stop)
+                if on_cycle:
+                    on_cycle(render_cycle(last))
+                stop.wait(a.interval * 60)
+            assert last is not None
+            return CommandResult(last, c.dim("Stopped."), exit_code=stop_code())
+    except sqlite3.DatabaseError as e:
+        msg = f"Database error, the heartbeat cannot be trusted: {e}"
+        return CommandResult({"error": msg}, c.red(msg), exit_code=EXIT_DB)
+    except LockHeldError as e:
+        return CommandResult(
+            {"locked": True, "message": str(e)}, c.yellow(str(e)), exit_code=EXIT_LOCKED
+        )

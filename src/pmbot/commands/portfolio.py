@@ -32,6 +32,17 @@ def _f3(v: float | None) -> str:
 def handle_portfolio(
     a: ParsedArgs, db: sqlite3.Connection, paper: bool
 ) -> CommandResult:
+    """The portfolio, plus one line on the paper runtime once it has run."""
+    from .run import status_line
+
+    res = _portfolio(a, db, paper)
+    line = status_line(db)
+    if line:
+        res.human = f"{res.human}\n\n{line}"
+    return res
+
+
+def _portfolio(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandResult:
     if paper:
         return _paper_portfolio(db, a)
     if not has_trading_keys():

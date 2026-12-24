@@ -58,6 +58,8 @@ pmbot calibration [--paper]
 pmbot backtest [--days 15] [--min-edge 0.5] [--min-price 5] [--max-price 95] [--category X] [--export results.csv]
 pmbot backtest --mode forecast [--days 180] [--export forecasts.csv]   # research reports as forecasts
 pmbot backtest --mode ab [--days 180] [--record] [--export pairs.csv]  # research modes on paired forecasts; --record = the fixed read
+pmbot run --paper                                                      # one paper-runtime cycle: settle, review --record, scan; no orders
+pmbot run --status                                                     # runtime heartbeat
 ```
 
 `backtest --mode forecast` measures forecast quality (Brier, log loss, skill vs. the market price at forecast time, calibration). It is not trading P&L. Below about 30 resolved markets its numbers are anecdotal, and the report says so.

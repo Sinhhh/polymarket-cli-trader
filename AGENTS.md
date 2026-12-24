@@ -123,6 +123,10 @@ backtesting, and a conversational agent. Python 3.11+.
   evaluation and memory never see them. The sampling draw is made before research
   (`ab.draw_sample`). `backtest --mode ab` scores only pairs under the current
   hashes and never decides a default (roadmap v0.9 §9).
+- The paper runtime (`commands/run.py`, `pmbot run --paper`) only collects
+  data: it must never import or call `execute_order`, `place_*_order` or
+  `sync_live` (a test parses the module). One runtime at a time (flock); every
+  cycle writes a `runs` row; a failed step never stops the next one.
 - Only recorded A/B reads (`ab_reads`, `backtest --mode ab --record`, one per
   `research.ab_read_every_days`) count toward §9; the schedule is not reset by a
   hash change, and a run that is not due is never recorded.

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -326,6 +326,23 @@ def _migrate_v9(db: sqlite3.Connection) -> None:
            )""")
 
 
+def _migrate_v10(db: sqlite3.Connection) -> None:
+    """v10: the paper runtime's heartbeat (roadmap v0.10). One row per cycle of
+    `pmbot run --paper`, written at its start (running) and updated at its end.
+    A running row nobody holds the lock for is a cycle whose process died."""
+    db.execute("""CREATE TABLE IF NOT EXISTS runs (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             started_at INTEGER NOT NULL,
+             finished_at INTEGER,
+             status TEXT NOT NULL,
+             pid INTEGER,
+             version TEXT,
+             steps_json TEXT NOT NULL DEFAULT '[]',
+             note TEXT
+           )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at)")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
@@ -336,6 +353,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v7(db)
     _migrate_v8(db)
     _migrate_v9(db)
+    _migrate_v10(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

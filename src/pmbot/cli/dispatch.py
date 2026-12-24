@@ -30,6 +30,7 @@ from ..commands.misc import (
 )
 from ..commands.portfolio import handle_portfolio
 from ..commands.review import handle_review
+from ..commands.run import EXIT_SIGINT, EXIT_SIGTERM, handle_run
 from ..commands.scan import handle_edges, handle_scan
 from ..commands.sync import handle_sync
 from ..commands.trade import (
@@ -57,6 +58,7 @@ class RunContext:
     db: sqlite3.Connection
     interactive: bool  # prompts allowed (TTY and not --json)
     stop: threading.Event = field(default_factory=threading.Event)
+    signum: int | None = None  # the signal that set `stop` (run)
 
 
 def paper_for(a: ParsedArgs) -> bool:
@@ -137,6 +139,16 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_memory(a, db)
     if cmd == "backtest":
         return handle_backtest(a, db)
+    if cmd == "run":
+        return handle_run(
+            a,
+            db,
+            ctx.stop,
+            on_cycle=None if a.json else print,
+            stop_code=lambda: (
+                EXIT_SIGTERM if ctx.signum == signal.SIGTERM else EXIT_SIGINT
+            ),
+        )
     if cmd == "alerts":
         return handle_alerts(a, db)
     if cmd in ("mandate", "kill", "resume"):
@@ -194,13 +206,22 @@ def dispatch(a: ParsedArgs) -> int:
     )
 
     # Ctrl+C stops `watch` and `arb-scan --interval` cleanly; for other commands it aborts as usual.
-    def on_sigint(_sig: int, _frame: FrameType | None) -> None:
-        if a.command == "watch" or (a.command == "arb-scan" and a.interval is not None):
+    # `run` stops after the step in progress on the first SIGINT or SIGTERM, and
+    # at once on a second one.
+    def on_sigint(sig: int, _frame: FrameType | None) -> None:
+        if a.command == "run" and not ctx.stop.is_set():
+            ctx.signum = sig
+            ctx.stop.set()
+        elif a.command == "watch" or (
+            a.command == "arb-scan" and a.interval is not None
+        ):
             ctx.stop.set()
         else:
             raise KeyboardInterrupt
 
     signal.signal(signal.SIGINT, on_sigint)
+    if a.command == "run":
+        signal.signal(signal.SIGTERM, on_sigint)
     try:
         res = run_command(a, ctx)
         if res is None:
@@ -209,7 +230,7 @@ def dispatch(a: ParsedArgs) -> int:
             print(to_json(wrap_success(a.command, res.data)))
         elif res.human:
             print(res.human)
-        return 0
+        return res.exit_code
     except KeyboardInterrupt:
         print(c.dim("Interrupted."), file=sys.stderr)
         return 130

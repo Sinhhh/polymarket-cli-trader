@@ -43,6 +43,7 @@ COMMANDS = (
     "config",
     "alerts",
     "status",
+    "run",
 )
 
 ALIASES = {
@@ -85,6 +86,7 @@ BOOL_FLAGS = {
     "--record",
     "--shadow",
     "--all",
+    "--status",
 }
 
 
@@ -110,6 +112,7 @@ class ParsedArgs:
     )
     shadow: bool = False  # review: the shadow portfolio instead of the ledger
     all: bool = False  # cancel: every open order
+    status: bool = False  # run: show the runtime's heartbeat, start nothing
     limit: int | None = None
     min_edge: float | None = None  # 0–1 (flag takes percentage points)
     min_liquidity: float | None = None
@@ -118,7 +121,7 @@ class ParsedArgs:
     days: float | None = None
     closing_within: float | None = None  # days
     interval: float | None = (
-        None  # seconds for watch and arb-scan, minutes for watch --scan
+        None  # seconds for watch and arb-scan, minutes for watch --scan and run --paper
     )
     category: str | None = None
     tag: str | None = None
@@ -209,6 +212,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.all = True
             elif flag == "--shadow":
                 out.shadow = True
+            elif flag == "--status":
+                out.status = True
             i += 1
             continue
         if flag in VALUE_FLAGS:

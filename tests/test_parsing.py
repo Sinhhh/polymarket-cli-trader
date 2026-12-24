@@ -459,3 +459,9 @@ def test_backtest_mode_ab() -> None:
 def test_backtest_mode_ab_record() -> None:
     a = parse_args(["backtest", "--mode", "ab", "--record"])
     assert a.mode == "ab" and a.record
+
+
+def test_run_paper_and_status() -> None:
+    a = parse_args(["run", "--paper", "--interval", "30"])
+    assert a.command == "run" and a.paper is True and a.interval == 30
+    assert parse_args(["run", "--status", "--json"]).status
