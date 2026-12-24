@@ -114,10 +114,11 @@ def record_usage(
     usage: Usage,
     report_id: int | None,
     charged: Literal["measured", "partial", "worst_case"],
+    error: str | None = None,
 ) -> None:
     db.execute(
-        """INSERT INTO research_usage (created_at, market_id, research_mode, report_id, llm_calls, web_searches, input_tokens, output_tokens, charged)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO research_usage (created_at, market_id, research_mode, report_id, llm_calls, web_searches, input_tokens, output_tokens, charged, error)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             now_sec(),
             market_id,
@@ -128,7 +129,46 @@ def record_usage(
             usage.input_tokens,
             usage.output_tokens,
             charged,
+            error,
         ),
+    )
+
+
+def failure_text(err: BaseException | str) -> str:
+    """One line for a failed run: the error type and message, shortened."""
+    text = err if isinstance(err, str) else f"{type(err).__name__}: {err}"
+    return " ".join(text.split())[:300]
+
+
+def record_failure(
+    db: sqlite3.Connection,
+    market_id: str,
+    mode: Mode,
+    provider: ResearchProvider,
+    err: BaseException | str,
+    *,
+    shadow: bool = False,
+) -> None:
+    """A research run that produced no report: charged its worst case (what it
+    used is unknown) with the reason, and a RESEARCH_FAILED audit, so a failure
+    under cron is visible afterwards (`pmbot run --status`, the audit log)."""
+    from ..db.repo import audit
+
+    why = failure_text(err)
+    record_usage(
+        db, market_id, mode, worst_case(provider, mode), None, "worst_case", why
+    )
+    audit(
+        db,
+        "RESEARCH_FAILED",
+        market_id,
+        {
+            "research_mode": mode,
+            "shadow": shadow,
+            "provider": provider.name,
+            "model": provider.model,
+            "error": why,
+        },
     )
 
 

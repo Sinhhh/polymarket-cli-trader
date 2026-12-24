@@ -26,7 +26,7 @@ from ..research.ab import draw_sample, run_pair, shadow_room, store_pair
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.roles import record_usage, research_mode, worst_case
+from ..research.roles import record_failure, research_mode
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
@@ -205,9 +205,7 @@ def run_scan(
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
-                    record_usage(
-                        db, m.id, mode, worst_case(provider, mode), None, "worst_case"
-                    )
+                    record_failure(db, m.id, mode, provider, err)
                     result.skipped.append(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
                     )

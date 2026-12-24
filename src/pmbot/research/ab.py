@@ -25,6 +25,8 @@ from .roles import (
     Mode,
     affordable_runs,
     charge_kind,
+    failure_text,
+    record_failure,
     record_usage,
     run_research,
     worst_case,
@@ -94,7 +96,7 @@ def run_pair(
     try:
         shadow = run_research(provider, subject, other_mode(mode))
     except Exception as err:  # noqa: BLE001 — a failed shadow loses one arm only
-        return PairResult(out, True, shadow_error=str(err)[:300])
+        return PairResult(out, True, shadow_error=failure_text(err))
     return PairResult(out, True, shadow=shadow)
 
 
@@ -126,8 +128,8 @@ def store_pair(
     )
     other = other_mode(mode)
     if pr.shadow is None:
-        record_usage(
-            db, market.id, other, worst_case(provider, other), None, "worst_case"
+        record_failure(
+            db, market.id, other, provider, pr.shadow_error or "unknown", shadow=True
         )
         return report
     sh = store_research(

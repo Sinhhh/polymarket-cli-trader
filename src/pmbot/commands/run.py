@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import IO, Any, Literal
 
 from ..cli.parse_args import ArgError, ParsedArgs
-from ..db import now_sec
+from ..db import now_sec, start_of_utc_day
 from ..db.schema import SCHEMA_VERSION
 from ..utils.bot_config import config_problem, num_setting
 from ..utils.fmt import Column, c, format_table
@@ -96,6 +96,9 @@ class StepResult:
     seconds: float = 0.0
     counts: dict[str, int] = field(default_factory=dict)
     error: str | None = None
+    # A step that succeeded but saw failures inside it (research runs that
+    # failed): shown, and does not make the cycle partial.
+    warning: str | None = None
 
 
 @dataclass
@@ -225,6 +228,13 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         closing_within_days=days if days > 0 else None,
         cache_only=False,
     )
+    failed = [
+        str(json.loads(p).get("error"))
+        for (p,) in db.execute(
+            "SELECT payload FROM audit_log WHERE type = 'RESEARCH_FAILED' AND timestamp >= ? ORDER BY id",
+            (t0,),
+        )
+    ]
     return {
         "scanned": r.scanned,
         "researched": r.researched,
@@ -235,6 +245,8 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
             t0,
         ),
         "budget_exhausted": int(r.budget_exhausted),
+        "research_failed": len(failed),
+        **({"warning": f"{len(failed)} research run(s) failed; first: {failed[0]}"} if failed else {}),  # type: ignore[dict-item]
     }
 
 
@@ -285,9 +297,16 @@ def run_cycle(
             continue
         t = time.monotonic()
         try:
-            counts = fn(db)
+            counts = dict(fn(db))
+            warning = counts.pop("warning", None)
             results.append(
-                StepResult(name, "ok", round(time.monotonic() - t, 2), counts)
+                StepResult(
+                    name,
+                    "ok",
+                    round(time.monotonic() - t, 2),
+                    counts,
+                    warning=str(warning) if warning else None,
+                )
             )
         except KeyboardInterrupt:
             results.append(
@@ -334,6 +353,8 @@ class RuntimeStatus:
     runs: list[RunRecord]
     kill_switch: bool
     expected_interval_min: float
+    # Research runs that failed today (UTC): time, market, mode, reason.
+    failures_today: list[dict[str, Any]] = field(default_factory=list)
 
 
 def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
@@ -376,6 +397,15 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
                 num_setting("research.max_web_searches_per_day")
             ),
         },
+        failures_today=[
+            dict(r)
+            for r in db.execute(
+                """SELECT created_at, market_id, research_mode, llm_calls, web_searches, error
+                   FROM research_usage WHERE error IS NOT NULL AND created_at >= ?
+                   ORDER BY created_at DESC, id DESC""",
+                (start_of_utc_day(),),
+            )
+        ],
         runs=runs,
         kill_switch=bool(get_bot_setting("mandate.kill_switch")),
         expected_interval_min=expected,
@@ -428,6 +458,8 @@ def render_cycle(r: CycleResult) -> str:
     for s in r.steps:
         if s.error:
             lines.append(c.red(f"  ✗ {s.name}: {s.error}"))
+        if s.warning:
+            lines.append(c.yellow(f"  ⚠ {s.name}: {s.warning}"))
     return "\n".join(lines)
 
 
@@ -465,6 +497,26 @@ def render_status(s: RuntimeStatus) -> str:
         lines.append(
             c.yellow("  ⚠ Missed: no ok run within twice the expected interval.")
         )
+    if s.last is not None:
+        for st in s.last.steps:
+            if st.warning:
+                lines.append(c.yellow(f"  ⚠ Last run, {st.name}: {st.warning}"))
+    if s.failures_today:
+        f = s.failures_today
+        lines.append(
+            c.yellow(
+                f"  ⚠ {len(f)} research run(s) failed today, each charged its worst case "
+                f"({sum(x['llm_calls'] for x in f)} LLM calls, "
+                f"{sum(x['web_searches'] for x in f)} web searches). Latest:"
+            )
+        )
+        for x in f[:3]:
+            lines.append(
+                c.dim(
+                    f"    {_utc(x['created_at'])[11:16]} {x['research_mode']} "
+                    f"{x['market_id']}: {x['error']}"
+                )
+            )
     if s.kill_switch:
         lines.append(
             c.dim("  Kill switch is on (the runtime opens no exposure; it still runs).")

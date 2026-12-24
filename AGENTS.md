@@ -117,7 +117,8 @@ backtesting, and a conversational agent. Python 3.11+.
 - Every research run goes through `research.run_and_store` or, in `scan`,
   `ab.run_pair` + `ab.store_pair`, after the budget check
   (`research_budget_problem`, and `ab.shadow_room` for shadows): a new caller
-  must record its usage.
+  must record its usage, and a failed run goes through `roles.record_failure`
+  (worst case, `research_usage.error`, a `RESEARCH_FAILED` audit).
 - A/B shadows (`research_reports.shadow = 1`, research/ab.py) are only
   evaluated: `latest_report`, `research_runs_today`, alerts, sizing, the forecast
   evaluation and memory never see them. The sampling draw is made before research
