@@ -28,8 +28,9 @@ from ..polymarket.public import fetch_markets_by_ids, fetch_order_book
 from ..polymarket.types import PmMarket, PmOrderBook
 from ..research import (
     ResearchBudgetExceededError,
+    daily_room,
     get_research,
-    research_runs_today,
+    research_budget_problem,
 )
 from ..research.eligibility import market_timing
 from ..research.types import ResearchReport
@@ -365,11 +366,17 @@ def build_review(
             )
         )
     if refresh and need:
-        left = max(
-            0, int(num_setting("research.daily_limit")) - research_runs_today(db)
-        )
+        left, why = daily_room(db, len(need))
+        try:  # the call and search caps need the provider's worst case
+            from ..research import create_research_provider  # looked up now (tests patch it)
+
+            left, why2 = research_budget_problem(db, create_research_provider(), left)
+            why = why2 or why
+        except Exception:  # noqa: BLE001 — no provider: the refresh below says so per market
+            pass
         data.notes.append(
-            f"Refresh: {len(need)} market(s) need research, {left} research run(s) left today."
+            f"Refresh: {len(need)} market(s) need research, {left} can be researched today"
+            + (f" ({why})." if why and left < len(need) else ".")
         )
         for mid in need:
             m = open_markets[mid]

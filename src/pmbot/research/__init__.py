@@ -16,7 +16,7 @@ from ..llm.providers import assert_provider_configured, current_model
 from ..polymarket.types import PmMarket
 from ..utils.bot_config import num_setting
 from .eligibility import ResearchBlockedError, market_timing
-from .types import ResearchOutput, ResearchProvider, ResearchReport, ResearchSubject
+from .types import ResearchOutput, ResearchProvider, ResearchReport, ResearchSubject, Usage
 
 
 def create_research_provider(model: str | None = None) -> ResearchProvider:
@@ -94,14 +94,24 @@ def _row_to_report(r: dict[str, Any], from_cache: bool) -> ResearchReport:
         web_results=raw.get("web_results"),
         unverified_sources=raw.get("unverified_sources") or [],
         evidence_grade_reported=raw.get("evidence_grade_reported"),
+        research_mode=r["research_mode"] or "single",
+        roles=raw.get("roles"),
+        usage=raw.get("usage"),
         market_prob_at=r["market_prob_at"],
     )
 
 
-def latest_report(db: sqlite3.Connection, market_id: str) -> ResearchReport | None:
+def latest_report(
+    db: sqlite3.Connection, market_id: str, mode: str | None = None
+) -> ResearchReport | None:
+    """The newest report of `mode` (default: the active research.mode). A report
+    of the other mode is never returned: it would size on a different method."""
+    from .roles import research_mode
+
     r = db.execute(
-        "SELECT * FROM research_reports WHERE market_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-        (market_id,),
+        """SELECT * FROM research_reports WHERE market_id = ? AND COALESCE(research_mode, 'single') = ?
+           ORDER BY created_at DESC, id DESC LIMIT 1""",
+        (market_id, mode or research_mode()),
     ).fetchone()
     return _row_to_report(dict(r), True) if r else None
 
@@ -135,10 +145,56 @@ def cache_stale_reason(
 
 
 class ResearchBudgetExceededError(Exception):
-    def __init__(self, limit: float) -> None:
+    def __init__(self, limit: float | None = None, reason: str | None = None) -> None:
         super().__init__(
-            f"Daily research budget reached ({limit:g} runs). Use cached results, or raise it: `pmbot config research.daily_limit <n>`."
+            f"Daily research budget reached: {reason}. Use cached results, or raise the cap with `pmbot config`."
+            if reason
+            else f"Daily research budget reached ({limit:g} runs). Use cached results, or raise it: `pmbot config research.daily_limit <n>`."
         )
+
+
+def daily_room(db: sqlite3.Connection, wanted: int = 1) -> tuple[int, str | None]:
+    """research.daily_limit alone (markets per UTC day, whatever the mode)."""
+    limit = int(num_setting("research.daily_limit"))
+    n = min(wanted, max(0, limit - research_runs_today(db)))
+    return n, (f"research.daily_limit ({limit} markets) reached" if n < wanted else None)
+
+
+def research_budget_problem(
+    db: sqlite3.Connection, provider: ResearchProvider, wanted: int = 1
+) -> tuple[int, str | None]:
+    """How many of `wanted` new runs today's budget allows, and why fewer (None
+    if all): research.daily_limit counts markets, whatever the mode; the
+    LLM-call and web-search caps count each run at its worst case."""
+    from .roles import affordable_runs, research_mode
+
+    n, why = daily_room(db, wanted)
+    fit, cap_why = affordable_runs(db, provider, research_mode(), n)
+    if fit < n:
+        n, why = fit, cap_why
+    return n, why
+
+
+def run_and_store(
+    db: sqlite3.Connection,
+    market: PmMarket,
+    provider: ResearchProvider,
+    market_prob: float | None,
+) -> ResearchReport:
+    """One research run in the active mode, stored, with its usage recorded.
+    A failed run is charged its worst case (what it used is unknown)."""
+    from .roles import charge_kind, record_usage, research_mode, run_research, worst_case
+
+    mode = research_mode()
+    try:
+        out = run_research(provider, subject_from_market(market), mode)
+    except Exception:
+        record_usage(db, market.id, mode, worst_case(provider, mode), None, "worst_case")
+        db.commit()
+        raise
+    report = store_research(db, market, provider, out, market_prob)
+    record_usage(db, market.id, mode, Usage.from_dict(out.usage), report.id, charge_kind(out))
+    return report
 
 
 def get_research(
@@ -164,16 +220,19 @@ def get_research(
     if not timing.research_allowed:
         raise ResearchBlockedError(market, timing)
 
-    limit = num_setting("research.daily_limit")
-    if research_runs_today(db) >= limit:
+    # The market count first: it needs no provider (and no API key).
+    allowed, why = daily_room(db)
+    if allowed:
+        provider = provider or create_research_provider()
+        allowed, why = research_budget_problem(db, provider)
+    if not allowed:
         if cached:
             # Stale beats nothing; the caller shows why it is stale.
-            return cached.model_copy(update={"stale_reason": reason})
-        raise ResearchBudgetExceededError(limit)
+            return cached.model_copy(update={"stale_reason": reason or why})
+        raise ResearchBudgetExceededError(reason=why)
 
-    provider = provider or create_research_provider()
-    out = provider.research(subject_from_market(market))
-    report = store_research(db, market, provider, out, market_prob)
+    assert provider is not None
+    report = run_and_store(db, market, provider, market_prob)
     if cached and reason and not refresh:
         report = report.model_copy(update={"refresh_reason": reason})
     return report
@@ -190,11 +249,13 @@ def store_research(
     worker threads and write to SQLite on the main thread)."""
     created = now_sec()
     expires = created + ttl_seconds_for_end_date(market.end_date)
+    if out.research_mode is None:
+        out = out.model_copy(update={"research_mode": "single"})
     dump = out.model_dump()
     cur = db.execute(
         """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
-             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             market.id,
             market.slug,
@@ -212,6 +273,7 @@ def store_research(
             json.dumps(dump),
             created,
             expires,
+            out.research_mode,
         ),
     )
     # The forecast event: once per new report (cache hits never get here).

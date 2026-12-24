@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..db import now_sec
 from ..polymarket.types import PmMarket
 from ..research.eligibility import market_timing
+from ..research.roles import roles_summary
 from ..research.types import ResearchOutput, ResearchReport
 from .snapshots import latest_data_time, market_quote
 from .store import (
@@ -28,6 +29,7 @@ from .versions import (
     DECISION_SETTING_PREFIXES,
     config_hash,
     config_snapshot,
+    role_hashes,
     version_info,
 )
 
@@ -87,6 +89,12 @@ def forecast_payload(
             "web_results": out.web_results,
             "unverified_sources": len(out.unverified_sources),
         },
+        # Multi-role research (v0.9): the mode, what the extra roles returned and
+        # every hash the report depends on; usage of the run.
+        "research_mode": out.research_mode or "single",
+        "roles": roles_summary(out),
+        "role_hashes": role_hashes() if out.research_mode == "roles" else None,
+        "usage": out.usage,
         # Timing class at forecast time: only PRE_EVENT / OPEN_WINDOW forecasts are
         # the main evaluation cohort (the gate refuses the rest before research).
         "timing": market_timing(market, created_at).to_dict(),

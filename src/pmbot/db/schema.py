@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -264,6 +264,32 @@ def _migrate_v6(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE alerts ADD COLUMN fee_class TEXT")
 
 
+def _migrate_v7(db: sqlite3.Connection) -> None:
+    """v7: multi-role research. A report records the research.mode that made it
+    (NULL = single, every report from before v7), so the cache never returns a
+    report of the other mode. research_usage is the ledger of what each research
+    run used, failed runs included, for the daily LLM-call and web-search caps."""
+    if "research_mode" not in _columns(db, "research_reports"):
+        db.execute("ALTER TABLE research_reports ADD COLUMN research_mode TEXT")
+    db.executescript(
+        """
+CREATE TABLE IF NOT EXISTS research_usage (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at     INTEGER NOT NULL,
+  market_id      TEXT NOT NULL,
+  research_mode  TEXT NOT NULL,
+  report_id      INTEGER,              -- NULL when the run failed
+  llm_calls      INTEGER NOT NULL,
+  web_searches   INTEGER NOT NULL,
+  input_tokens   INTEGER,              -- NULL when the provider did not report them
+  output_tokens  INTEGER,
+  charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run
+);
+CREATE INDEX IF NOT EXISTS idx_research_usage_time ON research_usage(created_at);
+"""
+    )
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
@@ -271,6 +297,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v4(db)
     _migrate_v5(db)
     _migrate_v6(db)
+    _migrate_v7(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),

@@ -43,6 +43,44 @@ def prompt_hash() -> str:
     return _h(RESEARCH_SYSTEM_PROMPT + "\n" + template)
 
 
+@lru_cache(maxsize=2)
+def role_prompt_hash(role: str) -> str:
+    """Hash of one extra research role: system prompt, user template and output
+    schema together (roadmap v0.9 §6). Both role prompts are built on the
+    researcher's user template, so its source is part of each hash."""
+    from ..research import role_prompts as rp
+    from ..research.prompt import research_user_prompt
+
+    parts: tuple[str, Any, dict[str, Any]]
+    if role == "resolution":
+        parts = (rp.RESOLUTION_SYSTEM_PROMPT, rp.resolution_user_prompt, rp.RESOLUTION_JSON_SCHEMA)
+    elif role == "adversarial":
+        parts = (rp.ADVERSARIAL_SYSTEM_PROMPT, rp.adversarial_user_prompt, rp.ADVERSARIAL_JSON_SCHEMA)
+    else:
+        raise ValueError(f"unknown research role {role!r}")
+    system, template, schema = parts
+    try:
+        src = inspect.getsource(template) + inspect.getsource(research_user_prompt)
+        if role == "adversarial":
+            src += inspect.getsource(rp._forecast_view) + inspect.getsource(rp.adversarial_queries)
+    except (OSError, TypeError):
+        src = ""
+    return _h(f"{system}\n{src}\n{json.dumps(schema, sort_keys=True)}")
+
+
+def role_hashes() -> dict[str, str]:
+    """Every hash a roles report depends on: the researcher's (the single-mode
+    prompt), each extra role's, and the policy table's."""
+    from ..research.role_policy import policy_hash
+
+    return {
+        "researcher": prompt_hash(),
+        "resolution": role_prompt_hash("resolution"),
+        "adversarial": role_prompt_hash("adversarial"),
+        "policy": policy_hash(),
+    }
+
+
 @lru_cache(maxsize=1)
 def schema_hash() -> str:
     from ..research.types import RESEARCH_JSON_SCHEMA

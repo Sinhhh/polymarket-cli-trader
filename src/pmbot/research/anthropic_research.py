@@ -2,7 +2,7 @@
 
 - Anthropic's server-side web search tool does the searching (no extra key).
 - Adaptive thinking; depth is controlled with output_config.effort.
-- Structured output constrains the final answer to RESEARCH_JSON_SCHEMA.
+- Structured output constrains the final answer to the JSON schema given.
 - Server-side refusal fallbacks (`fallbacks="default"`) re-run a declined request
   on a fallback model inside the same call.
 """
@@ -17,10 +17,17 @@ from ..utils.bot_config import str_setting
 from .evidence import check_evidence
 from .parse import parse_research_json
 from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
-from .types import RESEARCH_JSON_SCHEMA, ResearchOutput, ResearchSubject
+from .types import (
+    RESEARCH_JSON_SCHEMA,
+    JsonCall,
+    ResearchOutput,
+    ResearchSubject,
+    Usage,
+)
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_CONTINUATIONS = 4
+RESEARCH_MAX_SEARCHES = 8
 
 
 def web_result_urls(content: Any) -> list[str]:
@@ -37,6 +44,23 @@ def web_result_urls(content: Any) -> list[str]:
     return urls
 
 
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def response_usage(response: Any) -> Usage:
+    """One response's usage: one call, its web_search requests and tokens
+    (missing numbers stay unknown rather than zero)."""
+    u = getattr(response, "usage", None)
+    stu = getattr(u, "server_tool_use", None)
+    return Usage(
+        llm_calls=1,
+        web_searches=_int(getattr(stu, "web_search_requests", None)) or 0,
+        input_tokens=_int(getattr(u, "input_tokens", None)),
+        output_tokens=_int(getattr(u, "output_tokens", None)),
+    )
+
+
 def research_effort() -> str:
     e = str_setting("research.effort")
     return e if e in EFFORTS else "high"
@@ -49,26 +73,48 @@ class AnthropicResearchProvider:
         self.model = model
         self.client = client or anthropic.Anthropic()
 
-    def research(self, subject: ResearchSubject) -> ResearchOutput:
-        messages: list[dict[str, Any]] = [
-            {"role": "user", "content": research_user_prompt(subject)}
-        ]
+    def worst_case(self, max_searches: int) -> Usage:
+        """The most one call_json can use: server tools can pause the turn, and
+        each continuation is another call. Without search there is no pause."""
+        return Usage(
+            llm_calls=1 + MAX_CONTINUATIONS if max_searches else 1,
+            web_searches=max_searches,
+        )
+
+    def call_json(
+        self,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        *,
+        search_queries: list[str] | None = None,
+        max_searches: int = 0,
+    ) -> JsonCall:
+        """One structured answer. With max_searches > 0 the server-side web search
+        tool is available (search_queries are only a hint for other providers)."""
+        messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
         results: list[str] = []  # URLs the server-side search returned
+        usage = Usage()
+        # No tools at all without search (rather than an empty list).
+        extra: dict[str, Any] = (
+            {"tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_searches}]}
+            if max_searches
+            else {}
+        )
         for _ in range(MAX_CONTINUATIONS + 1):
             with self.client.beta.messages.stream(
                 model=self.model,
                 max_tokens=32000,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
-                system=RESEARCH_SYSTEM_PROMPT,
+                system=system,
                 thinking={"type": "adaptive"},
-                output_config={"effort": research_effort(), "format": {"type": "json_schema", "schema": RESEARCH_JSON_SCHEMA}},  # type: ignore[arg-type]
-                tools=[
-                    {"type": "web_search_20260318", "name": "web_search", "max_uses": 8}
-                ],
+                output_config={"effort": research_effort(), "format": {"type": "json_schema", "schema": schema}},  # type: ignore[arg-type]
                 messages=messages,  # type: ignore[arg-type]
+                **extra,
             ) as stream:
                 response = stream.get_final_message()
+            usage = usage.add(response_usage(response))
 
             if response.stop_reason == "refusal":
                 category = (
@@ -88,5 +134,18 @@ class AnthropicResearchProvider:
                 )
             text = "".join(b.text for b in response.content if b.type == "text")
             results.extend(web_result_urls(response.content))
-            return check_evidence(parse_research_json(text), results)
+            return JsonCall(text, results, usage)
         raise RuntimeError("Research did not finish after several continuations.")
+
+    def research_worst_case(self) -> Usage:
+        return self.worst_case(RESEARCH_MAX_SEARCHES)
+
+    def research(self, subject: ResearchSubject) -> ResearchOutput:
+        call = self.call_json(
+            RESEARCH_SYSTEM_PROMPT,
+            research_user_prompt(subject),
+            RESEARCH_JSON_SCHEMA,
+            max_searches=RESEARCH_MAX_SEARCHES,
+        )
+        out = check_evidence(parse_research_json(call.text), call.result_urls)
+        return out.model_copy(update={"usage": call.usage.to_dict()})

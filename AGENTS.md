@@ -100,6 +100,23 @@ backtesting, and a conversational agent. Python 3.11+.
   without web results or without one cited source among them. The fields pmbot
   sets itself (`types.PMBOT_SET_FIELDS`) are dropped from the model's answer by
   the parser; a new provider must call `check_evidence` too.
+- Research roles (`research.mode=roles`, `research/roles.py`): only the researcher
+  produces a probability; the resolution analyst (flags) and the adversarial
+  reviewer (counter-evidence) have no probability field. Their output is combined
+  in Python, never by another model. What a flag may change goes through
+  `research/role_policy.POLICY` only: an unmapped entry is `display_only`, effects
+  only tighten (range width, uncertain multiplier, no AI sizing) and never touch the
+  probability. Mapping an entry to a sizing effect is its own reviewed change.
+  An incomplete roles report fails closed for AI orders, and `latest_report` never
+  returns a report of the other mode. Role prompts get neither the market price
+  nor forecast memory, and their hashes (`history/versions.role_hashes`) are in
+  every roles report.
+- Role prompt hashes include the researcher's user template they are built on.
+  A failed role is charged its worst case (`RoleRun.charged`). The forecast
+  evaluation scores only the active `research.mode`.
+- Every research run goes through `research.run_and_store` or, in `scan`,
+  `roles.run_research` + `store_research` + `roles.record_usage`, after the
+  budget check (`research_budget_problem`): a new caller must record its usage.
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read

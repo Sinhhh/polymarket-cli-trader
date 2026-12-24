@@ -61,7 +61,7 @@ Exact syntax for every command is in the [Command Cookbook](references/command-c
 - Free alternatives: `pmbot scan --dry-run`, `pmbot edges --min-edge 5`, `pmbot alerts`. In `scan --json`, a row with `stale` set uses a report that expired or whose market moved since: quote it as old, not as a current edge (it raised no alert).
 - Prices across one event's outcomes (no LLM, never trades): `pmbot arb-scan --json` or `pmbot arb-scan <event> --json`. Only `verification: structural` events are priced. `monitor` means a positive net edge on a snapshot that faster traders usually take within seconds: never present it as a sure profit or an order to place; mention leg risk and the resolution risks. pmbot cannot place baskets. Persistence: `pmbot arb-report --json` (after `pmbot arb-scan --interval 60` has run for a while) — quote the scan interval with any duration, and treat episodes seen in one scan as gone immediately.
 
-Each research run counts against `research.daily_limit`. Prefer the free commands and cached reports; use `--refresh` only when the report is stale (see the checklist).
+Each research run counts against `research.daily_limit` (markets) and the daily LLM-call and web-search caps; with `research.mode roles` a run costs about three times the calls. Prefer the free commands and cached reports; use `--refresh` only when the report is stale (see the checklist).
 
 ### Monitoring and Portfolio (read-only)
 - `pmbot portfolio --paper --json` (or without `--paper` for the live wallet)
