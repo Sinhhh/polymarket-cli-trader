@@ -33,6 +33,14 @@ Before trusting an estimate (pmbot's or the user's), check for:
 - **Availability:** is the evidence important, or just easy to recall?
 - **Anchoring:** has the estimate absorbed the market price or bookmaker odds? Check `market_odds_mentions`; a hit there is *possible* anchoring.
 
+## Reading Forecast Memory
+
+`pmbot memory <market> --json` (or `--category X`) shows how pmbot's own resolved forecasts in that category scored, as of now:
+- `stats.n` below 30 is an anecdote: say so, and draw no conclusion from it.
+- `stats.bias` > 0 means past forecasts were too high on YES on average; `stats.skill` < 0 means they did worse than the market price at the time. Mention it next to the new estimate as context, never as a correction you apply to the number.
+- The memory changes nothing in pmbot (no prompt, size or gate reads it). Do not adjust a Kelly size or a probability yourself because of it.
+- With `--as-of`, the figures are what pmbot could have known at that time; use it when explaining a past decision.
+
 ## When the User Brings a Number
 
 "I think it's 80%." Do not size on it straight away:

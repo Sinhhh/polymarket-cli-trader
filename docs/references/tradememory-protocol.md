@@ -72,3 +72,11 @@ The data and the timestamps are. The recall and its `as_of` filter are not.
 
 A replay test seeds one outcome observed after the replay time and asserts
 that recall never returns it, including through categories and aggregates.
+
+## Status (v0.8.0)
+
+Implemented as `src/pmbot/memory/recall.py` (`recall(db, *, as_of=...)`) and
+`pmbot memory`, in v0.8.0 rather than v0.7 (v0.7 became event intelligence).
+The acceptance test above is `tests/test_memory.py::TestPointInTime::test_an_outcome_observed_after_as_of_never_reaches_recall`.
+Recency weighting is used for ranking examples and one weighted bias only.
+Nothing was copied.
