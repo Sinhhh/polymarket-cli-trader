@@ -79,6 +79,14 @@ def forecast_payload(
         ],
         "confidence": out.confidence,
         "normalization_notes": list(out.normalization_notes),
+        # Checked in Python (research/evidence.py), None before it existed.
+        "evidence": {
+            "grade": out.evidence_grade,
+            "grade_reported": out.evidence_grade_reported,
+            "mode": out.evidence_mode,
+            "web_results": out.web_results,
+            "unverified_sources": len(out.unverified_sources),
+        },
         # Timing class at forecast time: only PRE_EVENT / OPEN_WINDOW forecasts are
         # the main evaluation cohort (the gate refuses the rest before research).
         "timing": market_timing(market, created_at).to_dict(),

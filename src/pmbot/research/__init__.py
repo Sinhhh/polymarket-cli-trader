@@ -90,6 +90,10 @@ def _row_to_report(r: dict[str, Any], from_cache: bool) -> ResearchReport:
         method_estimates=raw.get("method_estimates") or [],
         invalidation=raw.get("invalidation") or [],
         normalization_notes=raw.get("normalization_notes") or [],
+        evidence_mode=raw.get("evidence_mode"),
+        web_results=raw.get("web_results"),
+        unverified_sources=raw.get("unverified_sources") or [],
+        evidence_grade_reported=raw.get("evidence_grade_reported"),
         market_prob_at=r["market_prob_at"],
     )
 

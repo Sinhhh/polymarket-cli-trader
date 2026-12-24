@@ -695,6 +695,8 @@ chmod 600 ~/.polymarket-bot/.env
 
 Each research run is one LLM call with web search, billed by your provider. Reports are cached with tiered TTLs based on time to the market's end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`). A cached report also goes stale when the market has moved more than `research.max_price_move` (5pp) since it was made: the bot researches it again, and `analyze` shows why. Past the daily cap the stale report is still shown, with a warning. Use `--refresh` to force a fresh report. Cap the runs per UTC day with `config research.daily_limit <n>`; past the cap, `scan` falls back to cached reports. Claude requests opt into server-side refusal fallbacks (`fallbacks: "default"`).
 
+The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
+
 ### Runtime Settings
 
 ```bash

@@ -172,7 +172,9 @@ class TestSchema:
         assert _walk(RESEARCH_JSON_SCHEMA) == []
 
     def test_schema_matches_model_fields(self) -> None:
-        provider_fields = set(ResearchOutput.model_fields) - {"normalization_notes"}
+        from pmbot.research.types import PMBOT_SET_FIELDS
+
+        provider_fields = set(ResearchOutput.model_fields) - PMBOT_SET_FIELDS
         assert set(RESEARCH_JSON_SCHEMA["properties"]) == provider_fields
 
     def test_nullable_range_and_method_enum(self) -> None:

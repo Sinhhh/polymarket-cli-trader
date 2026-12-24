@@ -33,6 +33,10 @@ Before trusting an estimate (pmbot's or the user's), check for:
 - **Availability:** is the evidence important, or just easy to recall?
 - **Anchoring:** has the estimate absorbed the market price or bookmaker odds? Check `market_odds_mentions`; a hit there is *possible* anchoring.
 
+## Reading the Evidence Record
+
+`analyze --json` reports carry `evidence_mode` (`web` or `none`), `web_results`, `unverified_sources` and `evidence_grade_reported`. With `evidence_mode: none` the estimate rests on the model's own knowledge, which may be out of date for news-driven questions: say so. An `evidence_grade` lower than `evidence_grade_reported` was capped by pmbot (no web results, or no cited source among them). List `unverified_sources` as unverified, never as evidence.
+
 ## Reading Forecast Memory
 
 `pmbot memory <market> --json` (or `--category X`) shows how pmbot's own resolved forecasts in that category scored, as of now:

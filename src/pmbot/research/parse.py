@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .types import ResearchOutput
+from .types import PMBOT_SET_FIELDS, ResearchOutput
 
 _P_MIN, _P_MAX = 0.01, 0.99
 
@@ -35,7 +35,9 @@ def normalize_research_raw(raw: dict[str, Any]) -> dict[str, Any]:
     actionable); range ends and method estimates keep the full 0–1 scale."""
     notes: list[str] = []
     out = dict(raw)
-    out.pop("normalization_notes", None)  # provider may not set it
+    # Fields pmbot sets itself: a provider's answer may not set them.
+    for k in PMBOT_SET_FIELDS:
+        out.pop(k, None)
 
     p = _prob(out.get("probability_yes"), "probability_yes")
     if p is not None:

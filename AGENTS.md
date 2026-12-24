@@ -95,6 +95,11 @@ backtesting, and a conversational agent. Python 3.11+.
   levels LAST).
 - Research providers must never receive the market price (avoids anchored,
   "mechanical" edge).
+- A provider's evidence grade is checked in Python (`research/evidence.check_evidence`),
+  called by every provider with the URLs its search returned: A/B is capped at C
+  without web results or without one cited source among them. The fields pmbot
+  sets itself (`types.PMBOT_SET_FIELDS`) are dropped from the model's answer by
+  the parser; a new provider must call `check_evidence` too.
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read

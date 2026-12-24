@@ -183,7 +183,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Edges above alerts.min_edge raised by scans.",
         "Raised on the gross edge; each alert also shows the edge after the estimated taker fee and a class:\n"
         "edge after fees (still >= alerts.min_edge), fees eat it, or fee unknown (no fee schedule).\n"
-        "Alerts from before 0.8.3 are not classified.",
+        "Alerts recorded before this was added are shown as not classified.",
     ),
     "mandate": (
         "mandate | kill [reason] | resume",
