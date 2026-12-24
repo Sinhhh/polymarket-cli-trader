@@ -337,3 +337,16 @@ def test_backtest_mode_ab_renders_and_exports(always: None, tmp_path: Any) -> No
     assert [r["status"] for r in rows] == ["scored", "scored"] and rows[0][
         "p_roles"
     ] == "0.8"
+
+
+def test_backtest_mode_ab_hides_the_difference_until_a_pair_is_scored(
+    always: None,
+) -> None:
+    from pmbot.cli.parse_args import parse_args
+    from pmbot.commands import misc
+
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, None)  # sampled, not resolved
+    res = misc.handle_ab_backtest(parse_args(["backtest", "--mode", "ab"]), db)
+    assert "Paired difference" not in res.human and "No scored pair yet" in res.human
+    assert "Coverage and cost" in res.human
