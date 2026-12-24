@@ -183,6 +183,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
+| `run` | The paper runtime: `run --paper` runs one data-collection cycle (settle, review --record, scan) and exits, for cron or a systemd timer; places no orders. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -207,6 +208,8 @@ pmbot backtest --mode kelly                # how each sizing policy would have g
 pmbot backtest --mode exits                # exit rules vs. holding to resolution
 pmbot backtest --mode ab                   # research roles vs. single on paired forecasts
 pmbot backtest --mode ab --record          # the monthly fixed read (only these count, §9.7)
+pmbot run --paper                          # one paper-runtime cycle (cron it); places no orders
+pmbot run --status                         # last runs, missed or crashed ones, research used today
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
@@ -231,8 +234,9 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--all` | Cancel every open order on the account (cancel) |
 | `--record` | Record one shadow observation per position (review); keep this run as a fixed read (`backtest --mode ab`) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
+| `--status` | Show the paper runtime's heartbeat; start nothing (run) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
-| `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30) |
+| `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30), or minutes between cycles (run --paper, at least 15) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest, memory) |
 | `--as-of <time>` | memory: an ISO date/date-time (UTC when no zone) or epoch seconds; default now |
 | `--tag <slug>` | Filter events by tag (events) |
@@ -574,6 +578,56 @@ A live market BUY (no limit) spends what the requested shares cost on the order 
 
 Paper is the default: orders go to the local paper ledger unless you pass `--live` or set `PM_BOT_LIVE=true` (and `PM_BOT_PAPER=true` forces paper even then). Paper orders walk the live order book up to their bound (the limit, or the touch ± `--slippage`), so a large order pays the VWAP over the levels it takes. Whatever the book cannot fill within the bound is not filled: the order reports `partial` and the ledger records only the shares filled. A limit that does not cross stays `unfilled` (paper has no resting orders). `analyze`, `review` and paper fills share one book walk, so a recommendation executed at once on the same book fills at the VWAP it showed. Paper assumes pmbot is the only taker and the book does not move, so its fills are still optimistic. Settlement, calibration and backtests score paper positions the same way as live ones. Without a usable private key (unset, placeholder or malformed) paper sizes against a hypothetical `paper.bankroll`; an explicit `--live` is refused.
 
+## Paper runtime
+
+`pmbot run --paper` collects data on a schedule, so the forecast evaluation and the research-mode A/B fill up without anyone running commands by hand. One cycle, in order:
+
+1. Records resolved outcomes (`settle`).
+2. Records review observations of paper and shadow positions (`review --record`, cache only).
+3. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
+
+It places **no order** of any kind and needs no wallet key. A failed step is recorded and the next one still runs; the next cycle retries it. A config problem blocks the cycle. Only one runtime runs at a time: an OS lock (`run.lock` in the app home) is released by the OS if the process dies. Every cycle writes a heartbeat row.
+
+```bash
+# cron: every hour, at minute 7
+7 * * * * pmbot run --paper >> ~/.polymarket-bot/run.log 2>&1
+```
+
+```ini
+# ~/.config/systemd/user/pmbot-run.service
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/pmbot run --paper
+
+# ~/.config/systemd/user/pmbot-run.timer  (systemctl --user enable --now pmbot-run.timer)
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+Without a scheduler, `pmbot run --paper --interval 60` loops in the process and holds the lock throughout. The first Ctrl+C or SIGTERM stops after the step in progress.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | a step failed, or a usage error |
+| 2 | blocked by a config problem |
+| 3 | another run holds the lock |
+| 4 | database error |
+| 130 / 143 | interrupted (SIGINT / SIGTERM) |
+
+`pmbot run --status` (and one line in `pmbot status`) shows:
+- the last runs;
+- a **missed** run: no ok run within 2 × `runtime.expected_interval_min`;
+- a **crashed** one: a cycle whose process died;
+- research used today against the caps.
+
+Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend.
+
 ## Scripting & Parallel Use
 
 Install once and call the `pmbot` binary directly — every invocation is a separate process with its own SQLite connection (WAL mode, busy timeout), so fanning out is safe:
@@ -753,6 +807,9 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `research.max_web_searches_per_day` | `400` | Web searches per UTC day (Claude `web_search` uses, Tavily queries), same rule |
 | `research.ab_fraction` | `0` | Share of research runs also run in the other mode as a shadow, for `backtest --mode ab` (0 = off) |
 | `research.ab_read_every_days` | `30` | `backtest --mode ab --record` keeps at most one fixed read per this many days |
+| `runtime.scan_limit` | `20` | `run --paper`: markets per scan |
+| `runtime.closing_within_days` | `30` | `run --paper`: scan only markets closing within this many days (0 = all). Resolutions arrive sooner, but the evaluations then describe short-dated markets only |
+| `runtime.expected_interval_min` | `60` | `run --status`: how often the runtime is scheduled; no ok run within twice this is flagged as missed |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |
 | `research.max_price_move` | `0.05` | Re-research a cached report once the market moved more than this |
 | `history.enabled` | `true` | Record point-in-time forecast, decision, scan and resolution events |
