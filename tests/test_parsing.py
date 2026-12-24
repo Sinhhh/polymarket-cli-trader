@@ -65,6 +65,14 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["arb-report", "--nope"])
 
+    def test_memory_command(self) -> None:
+        a = parse_args(["memory", "some-market", "--category", "Sports", "--as-of", "2026-06-01", "--json"])
+        assert a.command == "memory" and a.positionals == ["some-market"]
+        assert a.category == "Sports" and a.as_of == 1780272000 and a.json
+        assert parse_args(["memory"]).as_of is None  # now
+        with pytest.raises(ArgError):
+            parse_args(["memory", "--as-of", "soon"])
+
     def test_fee_check_command(self) -> None:
         a = parse_args(["fee-check", "--limit", "20", "--json"])
         assert a.command == "fee-check" and a.limit == 20 and a.json

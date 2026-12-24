@@ -181,6 +181,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `trades` | Local trade ledger: executed fills only (an unfilled or resting order is an order, not a trade) |
 | `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
+| `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
 | `config [key] [value]` | List, read or change runtime settings |
@@ -195,6 +196,8 @@ Learning-loop examples:
 ```bash
 pmbot settle                             # settle resolved positions, label edge history
 pmbot calibration --paper                # Brier/skill per category from settled paper positions
+pmbot memory --category Sports           # what past resolved Sports forecasts say
+pmbot memory --category Sports --as-of 2026-06-01  # the same, as it was known then
 pmbot execution --live --days 7          # slippage and fill rate of the last week's live orders
 pmbot fee-check --limit 100              # how many top markets net Kelly can size (Gamma fee = CLOB fee)
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
@@ -228,7 +231,8 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30) |
-| `--category <cat>` | Filter by category or tag (search, scan, backtest) |
+| `--category <cat>` | Filter by category or tag (search, scan, backtest, memory) |
+| `--as-of <time>` | memory: an ISO date/date-time (UTC when no zone) or epoch seconds; default now |
 | `--tag <slug>` | Filter events by tag (events) |
 | `--side yes\|no` | Outcome side (book, buy, sell) |
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
@@ -506,6 +510,16 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
 
 Realized P&L in the ledger is net of fees where it says so (see [Fees](#fees)).
 
+### Forecast Memory
+
+`pmbot memory` recalls pmbot's own resolved research forecasts, **strictly as of a point in time**: which kinds of markets the model gets wrong, and in which direction.
+
+- **Two timestamps.** A past forecast counts only if it was **made** before the as-of time **and** pmbot had **observed its outcome** (`settle`) by then. A market that closed earlier but was settled later is not known yet. Nothing after the as-of time is used, not even counted, so `--as-of` replays what pmbot could have known on a past date.
+- **Which forecasts:** valid ones only (made before the close and the event start), and the last one per market, so a market researched many times does not dominate.
+- **Reported:** Brier score, the market's Brier on the same forecasts (the price recorded with each report) and the skill against it, the **bias** (mean forecast − outcome: positive means too high on YES), the same bias weighted by recency (half-life 90 days), and the most recent examples. Below 30 forecasts the figures are flagged as anecdotes.
+- With a market argument, the market's category is used and the market itself is left out.
+- **Read-only.** The memory changes no research prompt, Kelly size or gate. Feeding it into research would change forecasts and is a separate decision (see `docs/roadmap/v0.8-forecast-memory.md`).
+
 ### Historical Data
 
 Order books cannot be reconstructed afterwards, so pmbot records point-in-time data as it runs (`history.enabled`, on by default):
@@ -766,7 +780,7 @@ Default model is `claude-opus-5-5`. Switch with `--model`, `DEFAULT_MODEL`, or `
 .venv/bin/mypy src                 # Type checking
 ```
 
-Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `arb` (event basket research, no orders), `eval` (settlement, Brier, log loss, backtest, forecast evaluation, calibration), `history` (point-in-time events and order-book snapshots), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
+Package layout (`src/pmbot/`): `polymarket` (SDK adapter + normalization), `research` (providers, edge), `risk` (Kelly, gate, mandate, circuit breaker), `trading` (order chokepoint, bankroll), `arb` (event basket research, no orders), `memory` (point-in-time forecast recall), `eval` (settlement, Brier, log loss, backtest, forecast evaluation, calibration), `history` (point-in-time events and order-book snapshots), `commands`, `cli`, `agent`, `setup`, `db`, `llm`, `utils`. See `AGENTS.md` for repository guidelines.
 
 ## Telemetry
 

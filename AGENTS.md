@@ -42,6 +42,9 @@ backtesting, and a conversational agent. Python 3.11+.
   NO-on-all baskets at a common size on real asks, with fees), `scanner.py`
   (`arb-scan`, ARB_SCAN history events), `persistence.py` (`arb-report`:
   episodes across recorded scans). See "Event Basket Invariants".
+- `src/pmbot/memory/` — forecast experience memory, read-only (v0.8):
+  `recall.py` (point-in-time recall with a required `as_of`), used by
+  `commands/memory.py`. See "Forecast Memory Invariants".
 - `src/pmbot/history/` — point-in-time data for backtesting: `store.py`
   (events in `audit_log`, order-book snapshots in
   `PM_BOT_HOME/snapshots/YYYY-MM-DD.jsonl`), `events.py` (forecast, decision,
@@ -271,6 +274,20 @@ around silently:
 - `arb/persistence.py` (`arb-report`) only reads `ARB_SCAN` events: it never
   turns an episode into a fill or a P&L. An episode's duration is bounded by the
   time between scans, and the report says so.
+
+## Forecast Memory Invariants (`memory/`)
+
+- Every recall takes a required integer `as_of` (`memory/recall.recall`); there
+  is no default. A forecast is a memory only if it was made AND its outcome was
+  observed by pmbot (`observed_at`, not the market's close) by `as_of`.
+- The `as_of` filter runs before any choice or aggregate (one per market,
+  stats, recency weights). Nothing about forecasts that are not memories yet is
+  returned, not even their count. `tests/test_memory.py` holds the leakage test:
+  keep it passing for every new consumer.
+- A replay of a past decision passes that decision's time as `as_of`.
+- The memory is read-only: no research prompt, Kelly size or gate reads it.
+  Feeding it into research changes forecasts and needs its own approval, with
+  the prompt change hashed in `history/versions.py` like any runtime prompt.
 
 ## Historical Data Invariants
 

@@ -19,6 +19,7 @@ from ..commands.discovery import (
 )
 from ..commands.execution import handle_execution
 from ..commands.fee_check import handle_fee_check
+from ..commands.memory import handle_memory
 from ..commands.misc import (
     handle_alerts,
     handle_backtest,
@@ -132,6 +133,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_fee_check(a)
     if cmd == "calibration":
         return handle_calibration(a, db)
+    if cmd == "memory":
+        return handle_memory(a, db)
     if cmd == "backtest":
         return handle_backtest(a, db)
     if cmd == "alerts":
