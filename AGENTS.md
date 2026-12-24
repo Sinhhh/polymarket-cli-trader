@@ -98,7 +98,15 @@ backtesting, and a conversational agent. Python 3.11+.
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read
-  them with `num_setting`/`bool_setting`/`str_setting`.
+  them with `num_setting`/`bool_setting`/`str_setting`. `config.json` is risk
+  state: it is written atomically (temp file + `os.replace`), and while it
+  cannot be read or holds a known setting of the wrong type
+  (`config_problem()`), `check_mandate` refuses every BUY. Writes are refused
+  then too. The kill switch is read with `mandate.kill_switch_on()`: only a
+  stored `false` releases it, never a fallback to the default.
+- A stale research report (`cache_stale_reason`) is never a fresh signal:
+  `scan` (with `--dry-run`, or past the research budget) shows it marked
+  stale, and raises no alert, records no edge row and no scan signal from it.
 - Agent tool inputs are validated with pydantic before running; model output is
   never trusted.
 - Colored table cells must go through `format_table`, which measures visible
@@ -310,6 +318,13 @@ around silently:
   resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
+- Several processes may reconcile one order at once (`pmbot sync`, the
+  auto-sync before a BUY). `reconcile_order` reads the exchange outside any
+  transaction, then decides the delta to book INSIDE `atomic()` against the
+  ledger as it is then; never book a delta computed from an earlier read. A
+  snapshot below the ledger's filled quantity is audited as `LEDGER_MISMATCH`
+  and never moves an order's status backwards (a final exchange status still
+  applies). Covered by `tests/test_reconcile.py::TestConcurrentSync`.
 - A live BUY needs reconciliation health (`reconcile.live_buy_block_reason`):
   a sync at most `orders.max_sync_age_seconds` old, without errors, and no
   mismatch on that token (auto-synced first with `orders.auto_sync`). A gap

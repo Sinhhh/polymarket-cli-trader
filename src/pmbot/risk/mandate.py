@@ -17,7 +17,13 @@ from typing import Any, Literal
 
 from ..db import start_of_utc_day
 from ..db.repo import fees_paid_since, realized_pnl_today
-from ..utils.bot_config import bool_setting, num_setting, set_bot_setting
+from ..utils.bot_config import (
+    config_problem,
+    config_unreadable,
+    num_setting,
+    set_bot_setting,
+    stored_settings,
+)
 
 
 @dataclass
@@ -39,7 +45,12 @@ def check_mandate(
         return MandateDecision(
             True, "Sells reduce exposure (allowed with the kill switch on)"
         )
-    if bool_setting("mandate.kill_switch"):
+    problem = config_problem()
+    if problem:
+        return MandateDecision(
+            False, f"Settings cannot be trusted — new exposure is refused: {problem}"
+        )
+    if kill_switch_on():
         return MandateDecision(
             False,
             "Kill switch is ON — new exposure is refused (sells and cancels still work). "
@@ -70,6 +81,18 @@ def check_mandate(
     return MandateDecision(True, "Within mandate")
 
 
+def kill_switch_on() -> bool:
+    """Only a stored `false`, or no stored value in a readable config.json,
+    releases it. Anything else (a typo, a non-boolean, null, a file that cannot
+    be read) counts as engaged."""
+    if config_unreadable():
+        return True
+    stored = stored_settings()
+    return (
+        "mandate.kill_switch" in stored and stored["mandate.kill_switch"] is not False
+    )
+
+
 def engage_kill_switch() -> None:
     set_bot_setting("mandate.kill_switch", True)
 
@@ -81,7 +104,8 @@ def release_kill_switch() -> None:
 def mandate_status(db: sqlite3.Connection) -> dict[str, Any]:
     since = start_of_utc_day()
     return {
-        "kill_switch": bool_setting("mandate.kill_switch"),
+        "kill_switch": kill_switch_on(),
+        "config_problem": config_problem(),
         "max_shares_per_order": num_setting("mandate.max_shares_per_order"),
         "max_notional_per_order": num_setting("mandate.max_notional_per_order"),
         "max_daily_loss": num_setting("mandate.max_daily_loss"),

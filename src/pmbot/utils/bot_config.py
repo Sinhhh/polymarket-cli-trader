@@ -4,10 +4,12 @@ Polymarket units (dollars and 0–1 prices instead of cents)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import re
+import tempfile
 from typing import Any
 
 from .paths import app_path, ensure_app_home
@@ -80,6 +82,7 @@ _TRUE = re.compile(r"(true|1|yes|on)", re.IGNORECASE)
 _FALSE = re.compile(r"(false|0|no|off)", re.IGNORECASE)
 
 _cache: dict[str, Any] | None = None
+_load_error: str | None = None
 
 
 def _config_file() -> Any:
@@ -87,18 +90,67 @@ def _config_file() -> Any:
 
 
 def _load() -> dict[str, Any]:
-    global _cache
+    """The stored settings. A file that cannot be read or parsed gives the
+    defaults for reading AND records why (`config_problem()`): new exposure is
+    refused until it is fixed, so a crash mid-write cannot silently release the
+    kill switch or the user's risk limits."""
+    global _cache, _load_error
     if _cache is not None:
         return _cache
     path = _config_file()
-    _cache = {}
+    _cache, _load_error = {}, None
     if path.exists():
         try:
             data = json.loads(path.read_text("utf-8"))
-            _cache = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            _cache = {}
+        except (OSError, ValueError) as e:
+            _load_error = f"{path} cannot be read ({type(e).__name__}: {e})"
+        else:
+            if isinstance(data, dict):
+                _cache = data
+            else:
+                _load_error = f"{path} cannot be read (not a JSON object)"
     return _cache
+
+
+def _type_problem(key: str, v: Any) -> str | None:
+    d = DEFAULT_SETTINGS[key]
+    if isinstance(d, bool):
+        return (
+            None
+            if isinstance(v, bool)
+            else f"{key} must be true or false, is {json.dumps(v)}"
+        )
+    if isinstance(d, int | float):
+        ok = isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+        return None if ok else f"{key} must be a number, is {json.dumps(v)}"
+    return None if isinstance(v, str) else f"{key} must be text, is {json.dumps(v)}"
+
+
+def stored_settings() -> dict[str, Any]:
+    """The values in config.json as stored (a copy), defaults not applied."""
+    return dict(_load())
+
+
+def config_unreadable() -> bool:
+    _load()
+    return _load_error is not None
+
+
+def config_problem() -> str | None:
+    """Why the stored settings cannot be trusted, or None: config.json cannot be
+    read, or a known setting is stored with the wrong type (it would otherwise
+    fall back to its default without a word). Unknown keys are ignored."""
+    stored = _load()
+    if _load_error:
+        return _load_error
+    problems = [
+        p
+        for k, v in stored.items()
+        if k in DEFAULT_SETTINGS and (p := _type_problem(k, v))
+    ]
+    if problems:
+        return f"{_config_file()}: " + "; ".join(problems[:3])
+    return None
 
 
 def is_setting_key(key: str) -> bool:
@@ -155,12 +207,31 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
 
 
 def set_bot_setting(key: str, value: SettingValue) -> None:
+    """Write one setting. Atomic: the new file replaces the old one in a single
+    rename, so a crash leaves either the old file or the new one, never half of
+    it. Refused while config.json cannot be read: writing would drop every other
+    stored setting."""
     global _cache
-    data = {**_load(), key: value}
+    stored = _load()
+    if _load_error:
+        raise ValueError(
+            f"{_load_error}. Fix or remove it first; new BUYs are refused until then"
+        )
+    data = {**stored, key: value}
     ensure_app_home()
     path = _config_file()
-    path.write_text(json.dumps(data, indent=2), "utf-8")
-    os.chmod(path, 0o600)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="config.json.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
     _cache = data
 
 
@@ -174,5 +245,5 @@ def list_settings() -> list[dict[str, Any]]:
 
 def reset_bot_config_cache() -> None:
     """Test hook."""
-    global _cache
-    _cache = None
+    global _cache, _load_error
+    _cache, _load_error = None, None

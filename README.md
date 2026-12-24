@@ -162,7 +162,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `book <ref> [--side yes\|no]` | Order book depth for one outcome, best levels first |
 | `history <ref> [1h\|6h\|1d\|1w\|1m\|max]` | YES price history as a sparkline |
 | `analyze <ref>` | Deep research → independent probability with a plausible range and three method estimates → edge vs. market → half- or quarter-Kelly size → 6 risk gates. Offers to place the trade when every gate passes. `--refresh` forces a new research run |
-| `scan` | Research the most active markets and rank them by edge; raises alerts above `alerts.min_edge`. `--dry-run` uses cached research only (free) |
+| `scan` | Research the most active markets and rank them by edge; raises alerts above `alerts.min_edge`. `--dry-run` uses cached research only (free); a cached report that expired or whose market moved since is shown marked `stale`, with no alert |
 | `arb-scan [event]` | Research only: across the outcomes of neg-risk events (top `--limit` by 24h volume, default 50, or one event), price the YES-on-all and NO-on-all baskets on the real books, net of fees, and say which events are structurally verified. Never places an order. `--interval S` repeats it every S seconds (≥ 30) until Ctrl+C. See [Event Baskets](#event-baskets) |
 | `arb-report` | How long recorded basket candidates lasted, from past `arb-scan` runs: episodes, lasted at least, gone within, how each ended. Metrics only. `--days N` (default 7), `--limit N` episodes listed |
 | `edges` | Latest stored edge per market (no research, no cost) |
@@ -341,6 +341,7 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 
 - Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate applies to every order, the kill switch and the circuit breaker to every buy.
 - The kill switch refuses buys only: sells and cancels still work, so you can wind down. Buy orders already resting on the exchange can still fill — run `pmbot cancel --all` after `pmbot kill`.
+- `config.json` holds the kill switch and every limit, so it fails closed: it is written atomically, and if it cannot be read (or a setting has the wrong type, e.g. `"0.1"` instead of `0.1`) every BUY is refused, the kill switch counts as on, and `pmbot config` / `pmbot mandate` say why. Fix or remove the file to recover (removing it restores the defaults).
 - Live positions not opened through pmbot enter the local ledger only when `pmbot sync` imports them; until then the concentration gate and `review` do not see them (the total exposure cap does, from the wallet).
 - Live fills that happen after an order is placed (a resting limit order, the rest of a partial fill) are booked when `pmbot sync` runs — by hand, or automatically before a live buy — which also resolves orders whose submission timed out and imports wallet positions opened outside pmbot. Run it before acting on a live `review` suggestion.
 - `sync` reports ledger/wallet differences but does not correct them. A token whose difference is not explained by a recent trade (for example shares sold or redeemed outside pmbot) stays a mismatch, and live buys of that token are refused until the ledger and the wallet agree again. Other tokens are not affected.

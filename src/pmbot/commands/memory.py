@@ -28,7 +28,13 @@ def handle_memory(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         category = category or m.category
         if not category:
             raise ArgError("This market has no category: pass --category")
-    r = recall(db, as_of=as_of, category=category, exclude_market=exclude, limit=a.limit or DEFAULT_LIMIT)
+    r = recall(
+        db,
+        as_of=as_of,
+        category=category,
+        exclude_market=exclude,
+        limit=a.limit or DEFAULT_LIMIT,
+    )
     return CommandResult(r, render_memory(r))
 
 
@@ -53,7 +59,11 @@ def render_memory(r: Recall) -> str:
     if not s.n:
         lines.append("No resolved forecast was known at this time.")
         return "\n".join(lines)
-    bias_dir = "" if s.bias is None or abs(s.bias) < 0.005 else (" (too high on YES)" if s.bias > 0 else " (too low on YES)")
+    bias_dir = (
+        ""
+        if s.bias is None or abs(s.bias) < 0.005
+        else (" (too high on YES)" if s.bias > 0 else " (too low on YES)")
+    )
     lines += [
         "",
         f"Resolved forecasts known: {s.n} (one per market)"

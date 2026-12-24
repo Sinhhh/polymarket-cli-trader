@@ -57,6 +57,9 @@ class ScanRow:
     # Edge left after the estimated taker fee at the market price; None when the
     # fee schedule is unknown. The filter and the sort use the gross edge.
     net_edge: float | None = None
+    # Why the cached report is no longer valid (expired, or the market moved
+    # since): shown for reference only, never alerted or recorded as a signal.
+    stale: str | None = None
 
 
 @dataclass
@@ -133,16 +136,20 @@ def run_scan(
     result = ScanResult(scanned=len(candidates), skipped=blocked)
 
     reports: dict[str, ResearchReport] = {}
+    stale: dict[str, str] = {}
     to_research: list[PmMarket] = []
     for m in candidates:
         cached = latest_report(db, m.id)
-        # A report goes stale when it expires or the market has moved since it was made.
-        if cached and (
-            cache_only or cache_stale_reason(cached, market_probability(m)) is None
-        ):
+        # A report goes stale when it expires or the market has moved since it
+        # was made. Without new research (--dry-run, or the budget is spent) a
+        # stale one is still shown, marked, but it raises no alert.
+        why = cache_stale_reason(cached, market_probability(m)) if cached else None
+        if cached and why is None:
             reports[m.id] = cached
         elif not cache_only:
             to_research.append(m)
+        elif cached and why:
+            reports[m.id], stale[m.id] = cached, why
         else:
             result.skipped.append(
                 {"market": m.slug or m.id, "reason": "no cached research"}
@@ -152,9 +159,13 @@ def run_scan(
     if len(to_research) > budget:
         result.budget_exhausted = True
         for m in to_research[budget:]:
-            stale = latest_report(db, m.id)
-            if stale:
-                reports[m.id] = stale
+            old = latest_report(db, m.id)
+            if old:
+                reports[m.id] = old
+                stale[m.id] = (
+                    cache_stale_reason(old, market_probability(m))
+                    or "research budget reached"
+                )
             else:
                 result.skipped.append(
                     {"market": m.slug or m.id, "reason": "research budget reached"}
@@ -192,10 +203,13 @@ def run_scan(
         if not edge:
             result.skipped.append({"market": m.slug or m.id, "reason": "no price"})
             continue
-        record_edge(db, m, edge, r.id)
+        if m.id not in stale:
+            # A stale report is not the model's view now: it is neither an edge
+            # observation nor a scan signal.
+            record_edge(db, m, edge, r.id)
         # A candidate that passes the edge filter is a scan signal worth keeping,
         # with the Gamma quote it was priced from (no extra API calls).
-        if record and abs(edge.edge) >= min_edge:
+        if record and m.id not in stale and abs(edge.edge) >= min_edge:
             record_scan_signal(
                 db,
                 m,
@@ -220,6 +234,7 @@ def run_scan(
                 cached=r.from_cache,
                 market_odds_mentions=market_odds_mentions(r),
                 net_edge=edge.net_edge,
+                stale=stale.get(m.id),
             )
         )
         if on_progress:
@@ -231,7 +246,8 @@ def run_scan(
     max_edge = num_setting("risk.max_edge")
     for row in result.rows:
         if (
-            abs(row.edge) >= alert_min
+            row.stale is None
+            and abs(row.edge) >= alert_min
             and row.evidence_grade != "D"
             and abs(row.edge) <= max_edge
         ):
@@ -264,6 +280,14 @@ def render_scan(r: ScanResult) -> str:
                 "Daily research budget reached — remaining markets used cached reports only."
             )
         )
+    n_stale = sum(1 for x in r.rows if x.stale)
+    if n_stale:
+        lines.append(
+            c.yellow(
+                f"{n_stale} row(s) use a stale report (expired, or the market moved since): "
+                "shown for reference, no alert. Refresh with analyze <slug>."
+            )
+        )
     if r.rows:
         lines += [
             "",
@@ -287,7 +311,7 @@ def render_scan(r: ScanResult) -> str:
                         + (c.yellow(" !") if abs(x.edge) > max_edge else "")
                         + (c.yellow(" *") if x.market_odds_mentions else ""),
                         fmt_edge(x.net_edge) if x.net_edge is not None else "?",
-                        x.evidence_grade,
+                        x.evidence_grade + (c.yellow(" stale") if x.stale else ""),
                         fmt_compact(x.volume_24h),
                         fmt_date(x.end_date),
                     ]
