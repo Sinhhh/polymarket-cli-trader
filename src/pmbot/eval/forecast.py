@@ -118,12 +118,18 @@ def classify(r: ForecastRecord) -> str:
 
 
 def load_forecasts(
-    db: sqlite3.Connection, *, since: int | None = None, mode: str | None = None
+    db: sqlite3.Connection,
+    *,
+    since: int | None = None,
+    mode: str | None = None,
+    include_shadows: bool = False,
 ) -> list[ForecastRecord]:
     """Every research report (one per forecast), joined with what is known about
     its market: category and scheduled end (forecast event, else the first edge
     row), and the outcome (RESOLUTION event, else the legacy edge label).
-    With `mode`, only reports of that research.mode (NULL = single)."""
+    With `mode`, only reports of that research.mode (NULL = single). A/B shadow
+    reports (a second forecast of the same market at the same time) only with
+    `include_shadows`."""
     meta: dict[int, dict[str, Any]] = {}
     for e in events(db, FORECAST):
         rid = e["payload"].get("report_id")
@@ -152,7 +158,7 @@ def load_forecasts(
 
     sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
                     market_prob_at, raw_json, created_at FROM research_reports"""
-    where: list[str] = []
+    where: list[str] = [] if include_shadows else ["shadow = 0"]
     params: tuple[Any, ...] = ()
     if since is not None:
         where.append("created_at >= ?")
@@ -542,7 +548,7 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
     recs = load_forecasts(db, since=since, mode=mode)
     other = int(
         db.execute(
-            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND COALESCE(research_mode, 'single') != ?",
+            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND shadow = 0 AND COALESCE(research_mode, 'single') != ?",
             (since, mode),
         ).fetchone()[0]
     )

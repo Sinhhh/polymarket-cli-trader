@@ -20,20 +20,14 @@ from ..research import (
     daily_room,
     latest_report,
     research_budget_problem,
-    store_research,
     subject_from_market,
 )
+from ..research.ab import draw_sample, run_pair, shadow_room, store_pair
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.roles import (
-    charge_kind,
-    record_usage,
-    research_mode,
-    run_research,
-    worst_case,
-)
-from ..research.types import ResearchReport, Usage
+from ..research.roles import record_usage, research_mode, worst_case
+from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
     Column,
@@ -192,15 +186,22 @@ def run_scan(
 
     if to_research and provider:
         mode = research_mode()
+        # A/B: the draw is made before research, per market; shadows are only
+        # started when their worst case fits after every planned run's.
+        drawn = [m.id for m in to_research if draw_sample()]
+        room = shadow_room(db, provider, mode, len(drawn), planned=len(to_research))
+        sampled = set(drawn[:room])
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
             futures = {
-                pool.submit(run_research, provider, subject_from_market(m), mode): m
+                pool.submit(
+                    run_pair, provider, subject_from_market(m), mode, m.id in sampled
+                ): m
                 for m in to_research
             }
             for fut in as_completed(futures):
                 m = futures[fut]
                 try:
-                    out = fut.result()
+                    pr = fut.result()
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
@@ -211,16 +212,8 @@ def run_scan(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
                     )
                     continue
-                reports[m.id] = store_research(
-                    db, m, provider, out, market_probability(m)
-                )
-                record_usage(
-                    db,
-                    m.id,
-                    mode,
-                    Usage.from_dict(out.usage),
-                    reports[m.id].id,
-                    charge_kind(out),
+                reports[m.id] = store_pair(
+                    db, m, provider, pr, market_probability(m), mode
                 )
                 result.researched += 1
 

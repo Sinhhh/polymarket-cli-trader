@@ -80,12 +80,18 @@ def usage_today(db: sqlite3.Connection) -> Usage:
 
 
 def affordable_runs(
-    db: sqlite3.Connection, provider: ResearchProvider, mode: Mode, wanted: int
+    db: sqlite3.Connection,
+    provider: ResearchProvider,
+    mode: Mode,
+    wanted: int,
+    reserved: Usage | None = None,
 ) -> tuple[int, str | None]:
     """How many of `wanted` runs fit in today's LLM-call and web-search caps at
     their worst case, and which cap cut them (None if all fit). A run that might
     not fit is not started: a role is never cut off midway."""
     w, used = worst_case(provider, mode), usage_today(db)
+    if reserved is not None:  # runs already planned but not yet recorded
+        used = used.add(reserved)
     n, why = wanted, None
     for key, need, have in (
         ("research.max_llm_calls_per_day", w.llm_calls, used.llm_calls),
@@ -231,7 +237,9 @@ def run_research(
     mode = mode or research_mode()
     if mode == "single":
         out = provider.research(subject)
-        return out.model_copy(update={"research_mode": "single"})
+        return out.model_copy(
+            update={"research_mode": "single", "prompt_hash": prompt_hash()}
+        )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_out = pool.submit(provider.research, subject)
@@ -262,6 +270,7 @@ def run_research(
     return out.model_copy(
         update={
             "research_mode": "roles",
+            "prompt_hash": prompt_hash(),
             "roles": record,
             "usage": total.to_dict(),
             "normalization_notes": notes,

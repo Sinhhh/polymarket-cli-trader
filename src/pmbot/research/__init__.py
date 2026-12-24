@@ -21,7 +21,6 @@ from .types import (
     ResearchProvider,
     ResearchReport,
     ResearchSubject,
-    Usage,
 )
 
 
@@ -111,11 +110,13 @@ def latest_report(
     db: sqlite3.Connection, market_id: str, mode: str | None = None
 ) -> ResearchReport | None:
     """The newest report of `mode` (default: the active research.mode). A report
-    of the other mode is never returned: it would size on a different method."""
+    of the other mode is never returned: it would size on a different method.
+    Nor is an A/B shadow report: it is only evaluated."""
     from .roles import research_mode
 
     r = db.execute(
-        """SELECT * FROM research_reports WHERE market_id = ? AND COALESCE(research_mode, 'single') = ?
+        """SELECT * FROM research_reports
+           WHERE market_id = ? AND COALESCE(research_mode, 'single') = ? AND shadow = 0
            ORDER BY created_at DESC, id DESC LIMIT 1""",
         (market_id, mode or research_mode()),
     ).fetchone()
@@ -125,7 +126,8 @@ def latest_report(
 def research_runs_today(db: sqlite3.Connection) -> int:
     return int(
         db.execute(
-            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ?",
+            # Markets researched: A/B shadows are not counted (the caps count them).
+            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND shadow = 0",
             (start_of_utc_day(),),
         ).fetchone()[0]
     )
@@ -189,30 +191,23 @@ def run_and_store(
     provider: ResearchProvider,
     market_prob: float | None,
 ) -> ResearchReport:
-    """One research run in the active mode, stored, with its usage recorded.
-    A failed run is charged its worst case (what it used is unknown)."""
-    from .roles import (
-        charge_kind,
-        record_usage,
-        research_mode,
-        run_research,
-        worst_case,
-    )
+    """One research run in the active mode, stored, with its usage recorded,
+    and, if the A/B draw samples it and the caps allow, its shadow in the other
+    mode. A failed run is charged its worst case (what it used is unknown)."""
+    from .ab import draw_sample, run_pair, shadow_room, store_pair
+    from .roles import record_usage, research_mode, worst_case
 
     mode = research_mode()
+    sampled = draw_sample() and shadow_room(db, provider, mode, 1, planned=1) >= 1
     try:
-        out = run_research(provider, subject_from_market(market), mode)
+        pr = run_pair(provider, subject_from_market(market), mode, sampled)
     except Exception:
         record_usage(
             db, market.id, mode, worst_case(provider, mode), None, "worst_case"
         )
         db.commit()
         raise
-    report = store_research(db, market, provider, out, market_prob)
-    record_usage(
-        db, market.id, mode, Usage.from_dict(out.usage), report.id, charge_kind(out)
-    )
-    return report
+    return store_pair(db, market, provider, pr, market_prob, mode)
 
 
 def get_research(
@@ -262,9 +257,13 @@ def store_research(
     provider: ResearchProvider,
     out: ResearchOutput,
     market_prob: float | None,
+    *,
+    shadow: bool = False,
+    ab_pair: int | None = None,
 ) -> ResearchReport:
     """Persist one provider answer as a report (split out so scans can research on
-    worker threads and write to SQLite on the main thread)."""
+    worker threads and write to SQLite on the main thread). A shadow is the A/B
+    second report of a market: never cached, sized or alerted on."""
     created = now_sec()
     expires = created + ttl_seconds_for_end_date(market.end_date)
     if out.research_mode is None:
@@ -272,8 +271,8 @@ def store_research(
     dump = out.model_dump()
     cur = db.execute(
         """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
-             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             market.id,
             market.slug,
@@ -292,6 +291,8 @@ def store_research(
             created,
             expires,
             out.research_mode,
+            1 if shadow else 0,
+            ab_pair,
         ),
     )
     # The forecast event: once per new report (cache hits never get here).
@@ -311,7 +312,8 @@ def store_research(
                 model=provider.model,
                 out=out,
                 market_prob=market_prob,
-            ),
+            )
+            | ({"shadow": True, "ab_pair": ab_pair} if shadow else {}),
         )
     else:
         audit(

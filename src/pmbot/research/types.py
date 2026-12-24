@@ -53,6 +53,7 @@ PMBOT_SET_FIELDS = frozenset(
         "research_mode",
         "roles",
         "usage",
+        "prompt_hash",
     }
 )
 
@@ -192,6 +193,8 @@ class ResearchOutput(BaseModel):
     research_mode: Literal["single", "roles"] | None = None
     roles: RolesRecord | None = None
     usage: dict[str, int | None] | None = None
+    # The researcher's prompt hash when the report was made (None before v0.9.1).
+    prompt_hash: str | None = None
 
     @model_validator(mode="after")
     def _check_structure(self) -> ResearchOutput:
