@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.12"]
     env:
       # Tests never touch the network, real keys or the real data directory
       # (tests/conftest.py also enforces this); keep CI explicit anyway.
