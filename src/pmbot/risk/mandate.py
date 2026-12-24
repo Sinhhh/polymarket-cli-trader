@@ -16,7 +16,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from ..db import start_of_utc_day
-from ..db.repo import fees_paid_since, realized_pnl_today
+from ..db.repo import (
+    fees_paid_since,
+    realized_pnl_today,
+    shares_sold_without_basis_since,
+)
 from ..utils.bot_config import (
     config_problem,
     config_unreadable,
@@ -111,6 +115,8 @@ def mandate_status(db: sqlite3.Connection) -> dict[str, Any]:
         "max_daily_loss": num_setting("mandate.max_daily_loss"),
         "max_total_exposure": num_setting("mandate.max_total_exposure"),
         "realized_pnl_today": round(realized_pnl_today(db, False), 2),
+        # Not in realized_pnl_today: their P&L is unknown (no cost basis).
+        "shares_sold_without_basis_today": shares_sold_without_basis_since(db, since),
         "paper_realized_pnl_today": round(realized_pnl_today(db, True), 2),
         # Both realized figures are net of these fees (unknown ones not included).
         "fees_today": fees_paid_since(db, since, False).to_dict(),

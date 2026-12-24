@@ -114,6 +114,16 @@ def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
             f"  Max notional / order   ${s['max_notional_per_order']:g}",
             f"  Max daily loss         ${s['max_daily_loss']:g}",
             f"  Realized P&L today     {fmt_signed_usd(s['realized_pnl_today'])} (paper {fmt_signed_usd(s['paper_realized_pnl_today'])}), net of fees",
+            *(
+                [
+                    c.yellow(
+                        f"  ⚠ {s['shares_sold_without_basis_today']:g} shares sold today had no cost basis in the "
+                        "ledger (bought outside pmbot): their P&L is unknown and not in the figure above"
+                    )
+                ]
+                if s["shares_sold_without_basis_today"]
+                else []
+            ),
             f"  Fees today             {fees_line(s['fees_today'])} (paper {fees_line(s['paper_fees_today'])})",
             c.dim("  Change with: config mandate.max_notional_per_order 250"),
         ]
