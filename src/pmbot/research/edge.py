@@ -91,6 +91,15 @@ def compute_edge(
     )
 
 
+def alert_fee_class(edge: float, net_edge: float | None, threshold: float) -> str:
+    """What an edge alert (raised on the gross edge) means after the estimated
+    taker fee: 'net' — still at least `threshold` after fees; 'gross_only' —
+    fees take it below; 'fee_unknown' — no fee schedule, no conclusion."""
+    if net_edge is None:
+        return "fee_unknown"
+    return "net" if abs(net_edge) >= threshold - 1e-12 else "gross_only"
+
+
 @dataclass
 class NetEdge:
     """The executable edge of the sized buy, net of its estimated taker fee.

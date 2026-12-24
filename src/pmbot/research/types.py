@@ -41,6 +41,19 @@ class MethodEstimate(BaseModel):
     note: str  # prior / reference class, evidence used, why adjusted, limits
 
 
+# ResearchOutput fields pmbot sets itself, never the provider: not in the JSON
+# schema the model is given, and dropped from its answer by the parser.
+PMBOT_SET_FIELDS = frozenset(
+    {
+        "normalization_notes",
+        "evidence_mode",
+        "web_results",
+        "unverified_sources",
+        "evidence_grade_reported",
+    }
+)
+
+
 class ResearchOutput(BaseModel):
     probability_yes: float = Field(ge=0, le=1)
     confidence: Literal["low", "moderate", "high"]
@@ -59,6 +72,13 @@ class ResearchOutput(BaseModel):
     invalidation: list[str] = Field(default_factory=list)
     # Set by the parser, never by the provider: what it had to fix in the answer.
     normalization_notes: list[str] = Field(default_factory=list)
+    # Set by research/evidence.check_evidence, never by the model (None on
+    # reports made before it): whether web results existed, how many, cited
+    # sources not among them, and the grade the model gave before any cap.
+    evidence_mode: Literal["web", "none"] | None = None
+    web_results: int | None = None
+    unverified_sources: list[str] = Field(default_factory=list)
+    evidence_grade_reported: Literal["A", "B", "C", "D"] | None = None
 
     @model_validator(mode="after")
     def _check_structure(self) -> ResearchOutput:

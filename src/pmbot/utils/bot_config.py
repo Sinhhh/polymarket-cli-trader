@@ -10,6 +10,7 @@ import math
 import os
 import re
 import tempfile
+from dataclasses import dataclass
 from typing import Any
 
 from .paths import app_path, ensure_app_home
@@ -65,18 +66,104 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "paper.bankroll": 1000,  # starting paper balance, dollars (also the sizing bankroll without a wallet)
 }
 
-# Settings that only make sense as a fraction in (0, 1]; `config set` rejects others.
-FRACTION_SETTINGS = frozenset(
-    {
-        "risk.kelly_multiplier",
-        "risk.kelly_multiplier_uncertain",
-        "research.max_range_width",
-        "research.max_method_spread",
-        "review.min_hold_edge",
-        "review.exit_edge_buffer",
-        "risk.max_quote_gap",
-    }
-)
+
+@dataclass(frozen=True)
+class Range:
+    """Valid values of a numeric setting: lo (open or closed) to hi (None = no
+    upper bound); `integer` for counts."""
+
+    lo: float
+    hi: float | None = None
+    lo_open: bool = False
+    hi_open: bool = False
+    integer: bool = False
+    label: str = ""
+
+    def problem(self, key: str, n: float) -> str | None:
+        if self.integer and not float(n).is_integer():
+            return f"{key} must be a whole number, is {n:g}"
+        low_ok = n > self.lo if self.lo_open else n >= self.lo
+        high_ok = self.hi is None or (n < self.hi if self.hi_open else n <= self.hi)
+        if low_ok and high_ok:
+            return None
+        lo = f"{'(' if self.lo_open else '['}{self.lo:g}"
+        hi = "∞)" if self.hi is None else f"{self.hi:g}{')' if self.hi_open else ']'}"
+        what = f"{self.label} in " if self.label else "in "
+        return f"{key} must be {what}{lo}, {hi}, is {n:g}"
+
+
+_FRACTION = Range(0, 1, lo_open=True, label="a fraction")  # (0, 1]
+_PROB = Range(0, 1, hi_open=True, label="a fraction")  # [0, 1)
+_POSITIVE = Range(0, lo_open=True)  # (0, ∞)
+_NON_NEGATIVE = Range(0)  # [0, ∞)
+_COUNT = Range(1, integer=True)  # 1, 2, …
+_COUNT0 = Range(0, integer=True)  # 0, 1, …
+
+# Every numeric setting's valid range: `config set` refuses a value outside it,
+# and a stored value outside it is a config problem that refuses BUYs.
+SETTING_RANGES: dict[str, Range] = {
+    "risk.kelly_multiplier": _FRACTION,
+    "risk.kelly_multiplier_uncertain": _FRACTION,
+    "risk.max_position_pct": _FRACTION,
+    "risk.min_edge_threshold": _PROB,
+    "risk.max_spread": _FRACTION,
+    "risk.min_volume_24h": _NON_NEGATIVE,
+    "risk.max_per_category": _COUNT0,  # 0 = no new positions: restrictive, allowed
+    "risk.max_positions": _COUNT0,
+    "risk.max_drawdown": _FRACTION,
+    "risk.max_edge": _FRACTION,
+    "risk.min_market_prob": _PROB,
+    "risk.max_market_prob": Range(0, 1, lo_open=True),
+    "risk.daily_loss_limit": _POSITIVE,
+    "risk.liquidity_spread_threshold": _FRACTION,
+    "risk.liquidity_volume_threshold": _NON_NEGATIVE,
+    "risk.liquidity_haircut": _FRACTION,
+    "risk.max_book_age_seconds": _POSITIVE,
+    "risk.max_quote_gap": _FRACTION,
+    "risk.max_snapshot_age_seconds": _POSITIVE,
+    "risk.wallet_index_lag_seconds": _NON_NEGATIVE,
+    "orders.unknown_grace_seconds": _NON_NEGATIVE,
+    "orders.max_sync_age_seconds": _POSITIVE,
+    "mandate.max_shares_per_order": _POSITIVE,
+    "mandate.max_notional_per_order": _POSITIVE,
+    "mandate.max_daily_loss": _POSITIVE,
+    "mandate.max_total_exposure": _POSITIVE,
+    "research.max_age_hours": _POSITIVE,
+    "research.daily_limit": _COUNT0,
+    "research.max_price_move": _FRACTION,
+    "research.max_method_spread": _FRACTION,
+    "research.max_range_width": _FRACTION,
+    "review.min_hold_edge": _FRACTION,
+    "review.exit_edge_buffer": _FRACTION,
+    "review.ending_soon_hours": _NON_NEGATIVE,
+    "history.book_levels": _COUNT0,
+    "scan.interval": _POSITIVE,
+    "scan.limit": _COUNT,
+    "scan.min_liquidity": _NON_NEGATIVE,
+    "alerts.min_edge": _PROB,
+    "paper.bankroll": _POSITIVE,
+}
+
+
+def _pair_problems(get: Any) -> list[str]:
+    """Settings that are each valid but contradict each other."""
+    out = []
+    lo, hi = get("risk.min_market_prob"), get("risk.max_market_prob")
+    if _is_num(lo) and _is_num(hi) and lo >= hi:
+        out.append(
+            f"risk.min_market_prob ({lo:g}) must be below risk.max_market_prob ({hi:g})"
+        )
+    base, unc = get("risk.kelly_multiplier"), get("risk.kelly_multiplier_uncertain")
+    if _is_num(base) and _is_num(unc) and unc > base:
+        out.append(
+            f"risk.kelly_multiplier_uncertain ({unc:g}) must not exceed risk.kelly_multiplier ({base:g})"
+        )
+    return out
+
+
+def _is_num(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
 
 _TRUE = re.compile(r"(true|1|yes|on)", re.IGNORECASE)
 _FALSE = re.compile(r"(false|0|no|off)", re.IGNORECASE)
@@ -136,18 +223,27 @@ def config_unreadable() -> bool:
     return _load_error is not None
 
 
+def _range_problem(key: str, v: Any) -> str | None:
+    rng = SETTING_RANGES.get(key)
+    return rng.problem(key, float(v)) if rng and _is_num(v) else None
+
+
 def config_problem() -> str | None:
     """Why the stored settings cannot be trusted, or None: config.json cannot be
-    read, or a known setting is stored with the wrong type (it would otherwise
-    fall back to its default without a word). Unknown keys are ignored."""
+    read, a known setting is stored with the wrong type (it would otherwise
+    fall back to its default without a word) or outside its SETTING_RANGES, or
+    two settings contradict each other. Unknown keys are ignored."""
     stored = _load()
     if _load_error:
         return _load_error
     problems = [
         p
         for k, v in stored.items()
-        if k in DEFAULT_SETTINGS and (p := _type_problem(k, v))
+        if k in DEFAULT_SETTINGS and (p := _type_problem(k, v) or _range_problem(k, v))
     ]
+    if not problems:
+        merged = {**DEFAULT_SETTINGS, **stored}
+        problems = _pair_problems(merged.get)
     if problems:
         return f"{_config_file()}: " + "; ".join(problems[:3])
     return None
@@ -200,9 +296,16 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
             n = math.nan
         if not math.isfinite(n):
             raise ValueError(f'{key} expects a number, got "{raw}"')
-        if key in FRACTION_SETTINGS and not 0 < n <= 1:
-            raise ValueError(f'{key} expects a fraction in (0, 1], got "{raw}"')
-        return int(n) if n.is_integer() and isinstance(d, int) else n
+        rng = SETTING_RANGES.get(key)
+        problem = rng.problem(key, n) if rng else None
+        if problem:
+            raise ValueError(problem)
+        v: SettingValue = int(n) if n.is_integer() and isinstance(d, int) else n
+        stored = {**DEFAULT_SETTINGS, **_load(), key: v}
+        pairs = [p for p in _pair_problems(stored.get) if key in p]
+        if pairs:
+            raise ValueError(pairs[0])
+        return v
     return raw
 
 

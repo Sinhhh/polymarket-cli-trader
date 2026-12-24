@@ -119,7 +119,9 @@ def market_buy_amount(est: ExecutionEstimate, shares: float, bound: float) -> fl
     shares: those are booked as the exchange reports them and audited as
     ORDER_OVERFILL (`trading/ledger.record_fill`)."""
     cost = math.ceil(round(est.gross_cost * 100, 6)) / 100
-    return min(cost, math.floor(round(shares * bound * 100, 6)) / 100) if cost > 0 else 0.0
+    return (
+        min(cost, math.floor(round(shares * bound * 100, 6)) / 100) if cost > 0 else 0.0
+    )
 
 
 def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
@@ -352,7 +354,12 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
     est, pretrade = pretrade_estimate(
         book, action, req.shares, bound, market.fee, observed_at=now_sec()
     )
-    if not req.paper and order_type == "market" and action == "buy" and est.fillable_shares <= 0:
+    if (
+        not req.paper
+        and order_type == "market"
+        and action == "buy"
+        and est.fillable_shares <= 0
+    ):
         raise OrderRejectedError(
             f"The {side.upper()} book holds no asks within ${bound:.3f}: nothing to buy at market"
         )

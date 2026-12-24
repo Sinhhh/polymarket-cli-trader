@@ -181,7 +181,9 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     "alerts": (
         "alerts [--limit N]",
         "Edges above alerts.min_edge raised by scans.",
-        None,
+        "Raised on the gross edge; each alert also shows the edge after the estimated taker fee and a class:\n"
+        "edge after fees (still >= alerts.min_edge), fees eat it, or fee unknown (no fee schedule).\n"
+        "Alerts recorded before this was added are shown as not classified.",
     ),
     "mandate": (
         "mandate | kill [reason] | resume",
@@ -192,7 +194,10 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     "config": (
         "config [key] [value]",
         "List, read or change runtime settings (risk.*, mandate.*, research.*, model, ...).",
-        None,
+        "Every numeric setting has a valid range (SETTING_RANGES: fractions in (0, 1], counts as whole\n"
+        "numbers, money and times positive) and related pairs must agree (min_market_prob < max_market_prob,\n"
+        "kelly_multiplier_uncertain <= kelly_multiplier). An out-of-range value is refused; one found in\n"
+        "config.json (a hand edit) refuses every BUY until it is fixed.",
     ),
     "chat": (
         "chat   (or run with no command)",

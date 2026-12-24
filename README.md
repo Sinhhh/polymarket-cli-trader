@@ -168,7 +168,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `edges` | Latest stored edge per market (no research, no cost) |
 | `watch <ref>` | Live order-book ticker for one market |
 | `watch --scan` | Recurring edge scan every `--interval` minutes |
-| `alerts` | Edges above `alerts.min_edge` raised by scans |
+| `alerts` | Edges above `alerts.min_edge` raised by scans, each classified after the estimated taker fee: `edge after fees`, `fees eat it` (below the threshold net of fees) or `fee unknown` |
 | `buy <ref> <shares> [price] [yes\|no]` | Buy shares. With a price: limit order (`0.42` or `42` = 42¢). Without: marketable order capped at touch + slippage (default 2¢) |
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
@@ -184,7 +184,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
-| `config [key] [value]` | List, read or change runtime settings |
+| `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
 | `init` | Launch the setup wizard (`setup` inside the REPL) |
 | `help [command]` | Detailed help for a command |
@@ -341,7 +341,7 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 
 - Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate applies to every order, the kill switch and the circuit breaker to every buy.
 - The kill switch refuses buys only: sells and cancels still work, so you can wind down. Buy orders already resting on the exchange can still fill — run `pmbot cancel --all` after `pmbot kill`.
-- `config.json` holds the kill switch and every limit, so it fails closed: it is written atomically, and if it cannot be read (or a setting has the wrong type, e.g. `"0.1"` instead of `0.1`) every BUY is refused, the kill switch counts as on, and `pmbot config` / `pmbot mandate` say why. Fix or remove the file to recover (removing it restores the defaults).
+- `config.json` holds the kill switch and every limit, so it fails closed: it is written atomically, and if it cannot be read (or a setting has the wrong type, e.g. `"0.1"` instead of `0.1`, is outside its valid range, e.g. `risk.max_drawdown` 10 instead of 0.1, or contradicts another, e.g. `risk.min_market_prob` above `risk.max_market_prob`) every BUY is refused, the kill switch counts as on, and `pmbot config` / `pmbot mandate` say why. Fix or remove the file to recover (removing it restores the defaults).
 - Live positions not opened through pmbot enter the local ledger only when `pmbot sync` imports them; until then the concentration gate and `review` do not see them (the total exposure cap does, from the wallet).
 - Live fills that happen after an order is placed (a resting limit order, the rest of a partial fill) are booked when `pmbot sync` runs — by hand, or automatically before a live buy — which also resolves orders whose submission timed out and imports wallet positions opened outside pmbot. Run it before acting on a live `review` suggestion.
 - `sync` reports ledger/wallet differences but does not correct them. A token whose difference is not explained by a recent trade (for example shares sold or redeemed outside pmbot) stays a mismatch, and live buys of that token are refused until the ledger and the wallet agree again. Other tokens are not affected.
@@ -401,7 +401,7 @@ Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; 
 `analyze` and `scan` also show the **edge net of fees**:
 - `scan`'s "Net" column (`net_edge` in `--json`) is the edge less the estimated taker fee per share at the market price, on the side the edge points to. A fee larger than the edge leaves 0, never an edge on the other side.
 - `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not (no size), and when the market's fee schedule is unknown (`?`: no size, never taken as gross).
-- The scan signal, filter and sort, and alerts still use the gross edge; `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
+- The scan signal, filter and sort, and alerts still use the gross edge (each alert records its net edge and whether it survives fees); `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
 
 #### Net Kelly
 
@@ -694,6 +694,8 @@ chmod 600 ~/.polymarket-bot/.env
 ### Research Budget
 
 Each research run is one LLM call with web search, billed by your provider. Reports are cached with tiered TTLs based on time to the market's end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`). A cached report also goes stale when the market has moved more than `research.max_price_move` (5pp) since it was made: the bot researches it again, and `analyze` shows why. Past the daily cap the stale report is still shown, with a warning. Use `--refresh` to force a fresh report. Cap the runs per UTC day with `config research.daily_limit <n>`; past the cap, `scan` falls back to cached reports. Claude requests opt into server-side refusal fallbacks (`fallbacks: "default"`).
+
+The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
 
 ### Runtime Settings
 

@@ -34,11 +34,15 @@ def order(db: Any, action: str, shares: float) -> int:
 
 
 def fill(db: Any, ref: int, shares: float, price: float, fid: str) -> Any:
-    return record_fill(db, ref, fill_id=fid, shares=shares, price=price, price_source="x")
+    return record_fill(
+        db, ref, fill_id=fid, shares=shares, price=price, price_source="x"
+    )
 
 
 def basis_audits(db: Any) -> list[dict[str, Any]]:
-    rows = db.execute("SELECT payload FROM audit_log WHERE type = 'BASIS_UNKNOWN'").fetchall()
+    rows = db.execute(
+        "SELECT payload FROM audit_log WHERE type = 'BASIS_UNKNOWN'"
+    ).fetchall()
     return [json.loads(r[0]) for r in rows]
 
 
@@ -46,10 +50,16 @@ def test_selling_more_than_the_ledger_holds() -> None:
     db = create_db(":memory:")
     fill(db, order(db, "buy", 50), 50, 0.40, "b1")
     booked = fill(db, order(db, "sell", 80), 80, 0.50, "s1")
-    assert booked.realized_pnl == pytest.approx(50 * 0.10)  # only the shares with a basis
+    assert booked.realized_pnl == pytest.approx(
+        50 * 0.10
+    )  # only the shares with a basis
     assert recent_trades(db, 5, False)[0]["shares"] == 80  # the fill is booked whole
     (a,) = basis_audits(db)
-    assert a["shares"] == 80 and a["shares_with_basis"] == 50 and a["shares_without_basis"] == 30
+    assert (
+        a["shares"] == 80
+        and a["shares_with_basis"] == 50
+        and a["shares_without_basis"] == 30
+    )
     s = mandate_status(db)
     assert s["shares_sold_without_basis_today"] == pytest.approx(30)
     assert realized_pnl_today(db, False) == pytest.approx(5)

@@ -14,12 +14,27 @@ from typing import Any
 import anthropic
 
 from ..utils.bot_config import str_setting
+from .evidence import check_evidence
 from .parse import parse_research_json
 from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
 from .types import RESEARCH_JSON_SCHEMA, ResearchOutput, ResearchSubject
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_CONTINUATIONS = 4
+
+
+def web_result_urls(content: Any) -> list[str]:
+    """URLs in the server-side web_search results of one response (blocks of
+    type web_search_tool_result whose content is a list of results; an error
+    result has none)."""
+    urls: list[str] = []
+    for b in content or ():
+        if getattr(b, "type", None) != "web_search_tool_result":
+            continue
+        items = getattr(b, "content", None)
+        if isinstance(items, list):
+            urls += [str(u) for i in items if (u := getattr(i, "url", None))]
+    return urls
 
 
 def research_effort() -> str:
@@ -38,6 +53,7 @@ class AnthropicResearchProvider:
         messages: list[dict[str, Any]] = [
             {"role": "user", "content": research_user_prompt(subject)}
         ]
+        results: list[str] = []  # URLs the server-side search returned
         for _ in range(MAX_CONTINUATIONS + 1):
             with self.client.beta.messages.stream(
                 model=self.model,
@@ -63,6 +79,7 @@ class AnthropicResearchProvider:
                 )
             # Server tool loop hit its iteration cap: append the turn unchanged and resume.
             if response.stop_reason == "pause_turn":
+                results.extend(web_result_urls(response.content))
                 messages.append({"role": "assistant", "content": response.content})
                 continue
             if response.stop_reason == "max_tokens":
@@ -70,5 +87,6 @@ class AnthropicResearchProvider:
                     "Research response was cut off (max_tokens). Try a lower research.effort."
                 )
             text = "".join(b.text for b in response.content if b.type == "text")
-            return parse_research_json(text)
+            results.extend(web_result_urls(response.content))
+            return check_evidence(parse_research_json(text), results)
         raise RuntimeError("Research did not finish after several continuations.")

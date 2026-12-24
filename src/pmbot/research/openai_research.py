@@ -11,6 +11,7 @@ from typing import Any
 from openai import OpenAI
 
 from ..llm.providers import ResolvedProvider
+from .evidence import check_evidence
 from .parse import parse_research_json
 from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
 from .types import RESEARCH_JSON_SCHEMA, ResearchOutput, ResearchSubject
@@ -93,4 +94,6 @@ class OpenAiCompatibleResearchProvider:
             response_format=response_format,
         )
         text = completion.choices[0].message.content if completion.choices else ""
-        return parse_research_json(text or "")
+        return check_evidence(
+            parse_research_json(text or ""), [r.url for r in evidence]
+        )

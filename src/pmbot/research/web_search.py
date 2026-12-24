@@ -73,14 +73,20 @@ def _check_url(url: httpx.URL) -> None:
     not stopped here. Run the agent behind an egress proxy or firewall where
     that matters."""
     if url.scheme not in ("http", "https"):
-        raise BlockedUrlError(f"Only http(s) URLs can be fetched, not {url.scheme or 'none'}:")
+        raise BlockedUrlError(
+            f"Only http(s) URLs can be fetched, not {url.scheme or 'none'}:"
+        )
     if url.userinfo:
         raise BlockedUrlError("URLs with credentials are not fetched")
     host = url.host
     if not host:
         raise BlockedUrlError("The URL has no host")
     try:
-        infos = socket.getaddrinfo(host, url.port or (443 if url.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(
+            host,
+            url.port or (443 if url.scheme == "https" else 80),
+            proto=socket.IPPROTO_TCP,
+        )
     except (socket.gaierror, UnicodeError) as e:
         raise BlockedUrlError(f"Cannot resolve {host}: {e}") from e
     addrs = {str(info[4][0]) for info in infos}
@@ -91,7 +97,9 @@ def _check_url(url: httpx.URL) -> None:
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
         if not ip.is_global or ip.is_multicast:
-            raise BlockedUrlError(f"{host} resolves to a non-public address ({a}): not fetched")
+            raise BlockedUrlError(
+                f"{host} resolves to a non-public address ({a}): not fetched"
+            )
 
 
 def fetch_page_text(url: str, max_chars: int = 12_000) -> str:

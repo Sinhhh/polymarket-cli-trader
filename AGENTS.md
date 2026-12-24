@@ -95,13 +95,20 @@ backtesting, and a conversational agent. Python 3.11+.
   levels LAST).
 - Research providers must never receive the market price (avoids anchored,
   "mechanical" edge).
+- A provider's evidence grade is checked in Python (`research/evidence.check_evidence`),
+  called by every provider with the URLs its search returned: A/B is capped at C
+  without web results or without one cited source among them. The fields pmbot
+  sets itself (`types.PMBOT_SET_FIELDS`) are dropped from the model's answer by
+  the parser; a new provider must call `check_evidence` too.
 - Prices are 0–1 decimals internally; the CLI accepts cents. Collateral is pUSD
   with 6 decimals.
 - Settings go in `DEFAULT_SETTINGS` (`src/pmbot/utils/bot_config.py`); read
   them with `num_setting`/`bool_setting`/`str_setting`. `config.json` is risk
   state: it is written atomically (temp file + `os.replace`), and while it
   cannot be read or holds a known setting of the wrong type
-  (`config_problem()`), `check_mandate` refuses every BUY. Writes are refused
+  (`config_problem()`), `check_mandate` refuses every BUY. Every numeric
+  setting needs an entry in `SETTING_RANGES` (a test enforces it); a stored value
+  outside it, or a contradicting pair (`_pair_problems`), is a config problem too. Writes are refused
   then too. The kill switch is read with `mandate.kill_switch_on()`: only a
   stored `false` releases it, never a fallback to the default.
 - A stale research report (`cache_stale_reason`) is never a fresh signal:
