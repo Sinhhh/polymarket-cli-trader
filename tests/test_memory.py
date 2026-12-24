@@ -27,15 +27,36 @@ def resolve(db: Any, mid: str, yes: bool, *, closed: int, observed: int) -> None
         db,
         store.RESOLUTION,
         mid,
-        {"yes_won": yes, "outcome": "YES" if yes else "NO", "closed_ts": closed,
-         "observed_at": observed, "verification": "verified"},
+        {
+            "yes_won": yes,
+            "outcome": "YES" if yes else "NO",
+            "closed_ts": closed,
+            "observed_at": observed,
+            "verification": "verified",
+        },
     )
 
 
-def forecast(db: Any, mid: str, p: float, yes: bool, *, made: int, observed: int,
-             category: str = "Sports", market: float | None = 0.5) -> int:
-    rid = add_report(db, mid, p, created=made, market_prob_at=market, category=category,
-                     end=observed - 2 * 3600)
+def forecast(
+    db: Any,
+    mid: str,
+    p: float,
+    yes: bool,
+    *,
+    made: int,
+    observed: int,
+    category: str = "Sports",
+    market: float | None = 0.5,
+) -> int:
+    rid = add_report(
+        db,
+        mid,
+        p,
+        created=made,
+        market_prob_at=market,
+        category=category,
+        end=observed - 2 * 3600,
+    )
     resolve(db, mid, yes, closed=observed - 3600, observed=observed)
     return rid
 
@@ -45,7 +66,9 @@ def db() -> Any:
     d = create_db(":memory:")
     forecast(d, "a", 0.8, True, made=T - 30 * DAY, observed=T - 20 * DAY)
     forecast(d, "b", 0.7, False, made=T - 20 * DAY, observed=T - 10 * DAY)
-    forecast(d, "c", 0.4, False, made=T - 10 * DAY, observed=T - 1 * DAY, category="Politics")
+    forecast(
+        d, "c", 0.4, False, made=T - 10 * DAY, observed=T - 1 * DAY, category="Politics"
+    )
     return d
 
 
@@ -63,8 +86,13 @@ class TestPointInTime:
         assert [e.market_id for e in r.examples] == ["c", "b", "a"]  # most recent first
         assert r.examples[0].weight > r.examples[-1].weight
 
-    def test_an_outcome_observed_after_as_of_never_reaches_recall(self, db: Any) -> None:
-        before = {cat: snapshot(recall(db, as_of=T, category=cat)) for cat in (None, "Sports", "Politics")}
+    def test_an_outcome_observed_after_as_of_never_reaches_recall(
+        self, db: Any
+    ) -> None:
+        before = {
+            cat: snapshot(recall(db, as_of=T, category=cat))
+            for cat in (None, "Sports", "Politics")
+        }
         # made before T, closed before T, but pmbot observed the outcome only after T
         forecast(db, "late", 0.95, False, made=T - 5 * DAY, observed=T + 60)
         for cat in (None, "Sports", "Politics"):
@@ -72,14 +100,18 @@ class TestPointInTime:
         assert recall(db, as_of=T + 60).stats.n == 4  # known from then on
 
     def test_closed_before_but_observed_after_is_not_known(self, db: Any) -> None:
-        add_report(db, "d", 0.9, created=T - 5 * DAY, category="Sports", end=T - 3 * DAY)
+        add_report(
+            db, "d", 0.9, created=T - 5 * DAY, category="Sports", end=T - 3 * DAY
+        )
         resolve(db, "d", False, closed=T - 2 * DAY, observed=T + DAY)
         assert "d" not in {e.market_id for e in recall(db, as_of=T).examples}
 
     def test_a_later_forecast_does_not_replace_the_known_one(self, db: Any) -> None:
         # Two forecasts of one market, the second made after T: recall at T must
         # pick the first, not drop the market for its later forecast.
-        add_report(db, "e", 0.6, created=T - 4 * DAY, category="Sports", end=T + 5 * DAY)
+        add_report(
+            db, "e", 0.6, created=T - 4 * DAY, category="Sports", end=T + 5 * DAY
+        )
         add_report(db, "e", 0.1, created=T + DAY, category="Sports", end=T + 5 * DAY)
         resolve(db, "e", True, closed=T + 6 * DAY, observed=T + 7 * DAY)
         at_later = recall(db, as_of=T + 8 * DAY)
@@ -88,8 +120,12 @@ class TestPointInTime:
         assert all(x.market_id != "e" for x in recall(db, as_of=T).examples)
 
     def test_forecasts_made_after_the_close_are_not_memories(self, db: Any) -> None:
-        add_report(db, "f", 0.99, created=T - 2 * DAY, category="Sports", end=T - 9 * DAY)
-        resolve(db, "f", True, closed=T - 8 * DAY, observed=T - 7 * DAY)  # forecast made after the close
+        add_report(
+            db, "f", 0.99, created=T - 2 * DAY, category="Sports", end=T - 9 * DAY
+        )
+        resolve(
+            db, "f", True, closed=T - 8 * DAY, observed=T - 7 * DAY
+        )  # forecast made after the close
         assert all(x.market_id != "f" for x in recall(db, as_of=T).examples)
 
     def test_as_of_is_required_and_an_integer(self, db: Any) -> None:
@@ -115,7 +151,10 @@ class TestFilters:
 class TestCommand:
     def test_as_of_flag(self) -> None:
         assert parse_args(["memory", "--as-of", "2026-01-02"]).as_of == 1767312000
-        assert parse_args(["memory", "--as-of", "2026-01-02T01:00:00Z"]).as_of == 1767315600
+        assert (
+            parse_args(["memory", "--as-of", "2026-01-02T01:00:00Z"]).as_of
+            == 1767315600
+        )
         assert parse_args(["memory", "--as-of", "1767312000"]).as_of == 1767312000
         with pytest.raises(ArgError):
             parse_args(["memory", "--as-of", "yesterday"])
@@ -131,13 +170,21 @@ class TestCommand:
     def test_a_market_argument_uses_its_category_and_excludes_itself(
         self, db: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(memory_cmd, "resolve_market", lambda ref: make_market(id="a", category="Sports"))
-        res = memory_cmd.handle_memory(parse_args(["memory", "a", "--as-of", str(T)]), db)
+        monkeypatch.setattr(
+            memory_cmd,
+            "resolve_market",
+            lambda ref: make_market(id="a", category="Sports"),
+        )
+        res = memory_cmd.handle_memory(
+            parse_args(["memory", "a", "--as-of", str(T)]), db
+        )
         assert res.data.category == "Sports" and res.data.stats.n == 1
 
     def test_future_as_of_is_refused(self, db: Any) -> None:
         with pytest.raises(ArgError, match="future"):
-            memory_cmd.handle_memory(parse_args(["memory", "--as-of", str(NOW + 10 * DAY)]), db)
+            memory_cmd.handle_memory(
+                parse_args(["memory", "--as-of", str(NOW + 10 * DAY)]), db
+            )
 
     def test_nothing_known(self) -> None:
         res = memory_cmd.handle_memory(parse_args(["memory"]), create_db(":memory:"))

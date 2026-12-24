@@ -525,7 +525,9 @@ class TestConcurrentSync:
     """Two processes reconcile one order from two exchange snapshots (80, then
     100 shares matched). The ledger must end at 100, never 180."""
 
-    def _two_processes(self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Any, Any, int]:
+    def _two_processes(
+        self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> tuple[Any, Any, int]:
         post(monkeypatch)
         ex.set_order("o1", status="LIVE", matched=0, size=100, price=0.5)
         path = str(tmp_path / "bot.db")
@@ -557,7 +559,9 @@ class TestConcurrentSync:
         assert get_order_row(a, ref)["filled_shares"] == pytest.approx(100)
         assert sum(f["shares"] for f in fills_for(a, ref)) == pytest.approx(100)
         assert get_open_positions(a, False)[0]["shares"] == pytest.approx(100)
-        assert get_order_row(a, ref)["status"] == "filled"  # the older snapshot does not downgrade it
+        assert (
+            get_order_row(a, ref)["status"] == "filled"
+        )  # the older snapshot does not downgrade it
 
     def test_an_older_snapshot_after_a_newer_one_books_nothing(
         self, ex: FakeExchange, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -582,5 +586,12 @@ class TestConcurrentSync:
         ex.set_order("o1", status="CANCELED", matched=50, size=100, price=0.5)
         sync_live(db)
         row = get_order_row(db, ref)
-        assert row["status"] == "cancelled" and row["filled_shares"] == pytest.approx(60)
-        assert db.execute("SELECT COUNT(*) FROM audit_log WHERE type = 'LEDGER_MISMATCH'").fetchone()[0] == 1
+        assert row["status"] == "cancelled" and row["filled_shares"] == pytest.approx(
+            60
+        )
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE type = 'LEDGER_MISMATCH'"
+            ).fetchone()[0]
+            == 1
+        )

@@ -34,9 +34,13 @@ def db() -> Any:
 
 
 class TestUnreadableConfig:
-    def test_a_truncated_file_blocks_buys_and_keeps_the_kill_switch_on(self, db: Any) -> None:
+    def test_a_truncated_file_blocks_buys_and_keeps_the_kill_switch_on(
+        self, db: Any
+    ) -> None:
         engage_kill_switch()
-        write_raw('{"mandate.kill_switch": true, "risk.max_drawdown": 0.1')  # crash mid-write
+        write_raw(
+            '{"mandate.kill_switch": true, "risk.max_drawdown": 0.1'
+        )  # crash mid-write
         assert "cannot be read" in (config_problem() or "")
         d = buy(db)
         assert not d.allowed and "config.json" in d.reason
@@ -51,7 +55,9 @@ class TestUnreadableConfig:
         write_raw('{"risk.max_drawdown": 0.1,')
         with pytest.raises(ValueError, match="cannot be read"):
             set_bot_setting("mandate.kill_switch", False)
-        assert bot_config._config_file().read_text("utf-8") == '{"risk.max_drawdown": 0.1,'
+        assert (
+            bot_config._config_file().read_text("utf-8") == '{"risk.max_drawdown": 0.1,'
+        )
 
     def test_a_missing_file_is_the_defaults(self, db: Any) -> None:
         bot_config._config_file().unlink()
@@ -61,7 +67,9 @@ class TestUnreadableConfig:
 
 class TestStoredValues:
     @pytest.mark.parametrize("value", ["ture", "false", 0, None])
-    def test_a_kill_switch_that_is_not_a_boolean_counts_as_on(self, db: Any, value: Any) -> None:
+    def test_a_kill_switch_that_is_not_a_boolean_counts_as_on(
+        self, db: Any, value: Any
+    ) -> None:
         data = json.loads(bot_config._config_file().read_text("utf-8"))
         data["mandate.kill_switch"] = value
         write_raw(json.dumps(data))
@@ -70,7 +78,11 @@ class TestStoredValues:
 
     @pytest.mark.parametrize(
         ("key", "value"),
-        [("risk.max_drawdown", "0.1"), ("mandate.max_daily_loss", True), ("orders.auto_sync", "yes")],
+        [
+            ("risk.max_drawdown", "0.1"),
+            ("mandate.max_daily_loss", True),
+            ("orders.auto_sync", "yes"),
+        ],
     )
     def test_a_wrong_type_blocks_buys(self, db: Any, key: str, value: Any) -> None:
         data = json.loads(bot_config._config_file().read_text("utf-8"))
@@ -99,4 +111,6 @@ def test_writes_are_atomic(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(OSError):
         set_bot_setting("risk.max_drawdown", 0.15)
     assert bot_config._config_file().read_text("utf-8") == before
-    assert not list(bot_config._config_file().parent.glob("config.json.*"))  # no temp file left
+    assert not list(
+        bot_config._config_file().parent.glob("config.json.*")
+    )  # no temp file left

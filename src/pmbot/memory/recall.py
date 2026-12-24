@@ -94,7 +94,13 @@ def _stats(ex: list[MemoryExample]) -> MemoryStats:
     model = [Forecast(e.p, e.outcome) for e in ex]
     paired = [e for e in ex if e.market_prob_at is not None]
     b_model_paired = brier_score([Forecast(e.p, e.outcome) for e in paired])
-    b_market = brier_score([Forecast(e.market_prob_at, e.outcome) for e in paired if e.market_prob_at is not None])
+    b_market = brier_score(
+        [
+            Forecast(e.market_prob_at, e.outcome)
+            for e in paired
+            if e.market_prob_at is not None
+        ]
+    )
     w = sum(e.weight for e in ex)
     n = len(ex)
     return MemoryStats(

@@ -59,7 +59,11 @@ def handle_config(a: ParsedArgs) -> CommandResult:
         )
         problem = config_problem()
         if problem:
-            human = c.red(f"⚠ {problem}. New BUYs are refused until it is fixed.") + "\n" + human
+            human = (
+                c.red(f"⚠ {problem}. New BUYs are refused until it is fixed.")
+                + "\n"
+                + human
+            )
         return CommandResult({s["key"]: s["value"] for s in settings}, human)
     if not is_setting_key(key):
         raise ArgError(f'Unknown setting "{key}". Run `config` to list settings.')

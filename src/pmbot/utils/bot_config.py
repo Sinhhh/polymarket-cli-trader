@@ -115,7 +115,11 @@ def _load() -> dict[str, Any]:
 def _type_problem(key: str, v: Any) -> str | None:
     d = DEFAULT_SETTINGS[key]
     if isinstance(d, bool):
-        return None if isinstance(v, bool) else f"{key} must be true or false, is {json.dumps(v)}"
+        return (
+            None
+            if isinstance(v, bool)
+            else f"{key} must be true or false, is {json.dumps(v)}"
+        )
     if isinstance(d, int | float):
         ok = isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
         return None if ok else f"{key} must be a number, is {json.dumps(v)}"
@@ -140,7 +144,9 @@ def config_problem() -> str | None:
     if _load_error:
         return _load_error
     problems = [
-        p for k, v in stored.items() if k in DEFAULT_SETTINGS and (p := _type_problem(k, v))
+        p
+        for k, v in stored.items()
+        if k in DEFAULT_SETTINGS and (p := _type_problem(k, v))
     ]
     if problems:
         return f"{_config_file()}: " + "; ".join(problems[:3])

@@ -47,7 +47,9 @@ def check_mandate(
         )
     problem = config_problem()
     if problem:
-        return MandateDecision(False, f"Settings cannot be trusted — new exposure is refused: {problem}")
+        return MandateDecision(
+            False, f"Settings cannot be trusted — new exposure is refused: {problem}"
+        )
     if kill_switch_on():
         return MandateDecision(
             False,
@@ -86,7 +88,9 @@ def kill_switch_on() -> bool:
     if config_unreadable():
         return True
     stored = stored_settings()
-    return "mandate.kill_switch" in stored and stored["mandate.kill_switch"] is not False
+    return (
+        "mandate.kill_switch" in stored and stored["mandate.kill_switch"] is not False
+    )
 
 
 def engage_kill_switch() -> None:

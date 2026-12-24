@@ -126,7 +126,9 @@ class ParsedArgs:
     model: str | None = None
     export: str | None = None
     mode: Literal["signals", "forecast", "kelly", "exits"] | None = None  # backtest
-    as_of: int | None = None  # memory: epoch seconds (flag takes an ISO date/time or epoch)
+    as_of: int | None = (
+        None  # memory: epoch seconds (flag takes an ISO date/time or epoch)
+    )
 
 
 def _to_number(flag: str, v: str) -> float:
@@ -150,7 +152,9 @@ def parse_as_of(v: str) -> int:
     try:
         t = datetime.fromisoformat(v.replace("Z", "+00:00"))
     except ValueError:
-        raise ArgError(f'--as-of expects an ISO date/time or epoch seconds, got "{v}"') from None
+        raise ArgError(
+            f'--as-of expects an ISO date/time or epoch seconds, got "{v}"'
+        ) from None
     if t.tzinfo is None:
         t = t.replace(tzinfo=UTC)
     return int(t.timestamp())
