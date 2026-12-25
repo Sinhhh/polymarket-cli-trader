@@ -22,11 +22,16 @@ Replay: decisions and resolutions in time order, one bankroll per policy. Each
 policy sizes on the cash it has at that moment, walking the recorded asks
 (`kelly_on_books`, with the recorded max position and minimum edge). One
 position per market and policy; a market already held is not added to. Held to
-resolution: exits are a separate study (review observations). Gross of fees:
-recorded decisions carry no fee schedule, so every policy sizes with
-`fee=NO_FEES` — unlike live sizing, which never sizes without a schedule.
+resolution: exits are a separate study (review observations). Net of the taker
+fee schedule recorded with the decision; a decision recorded without one is
+replayed gross (`NO_FEES`) and counted in a warning. The `pmbot` policy also
+keeps the recorded per-order caps and minimum order size, so it repeats the size
+pmbot gave.
 
-Not modelled: the mandate's per-order caps and daily loss limit, the drawdown
+By source: `analyze` (cli, agent) and the runtime (roadmap v0.11.1 §8.2) are also
+replayed apart, each on a bankroll of its own.
+
+Not modelled: the mandate's per-order caps for the other policies, its daily loss limit, the drawdown
 circuit breaker, correlation between markets of one event, queue position and
 latency (pmbot is assumed the only taker on the recorded book), and depth past
 the levels recorded. Small samples prove nothing: see MIN_SAMPLE."""
@@ -43,9 +48,10 @@ from typing import Any
 
 from ..db.schema import resolution_payout
 from ..history.store import DECISION, RESOLUTION, books_dir, events, read_snapshot_file
-from ..polymarket.types import NO_FEES, BookLevel
+from ..polymarket.types import NO_FEES, BookLevel, FeeParams
 from ..risk.kelly import KellyResult, kelly_on_books
 from ..trading.execution import walk_buy
+from ..trading.fees import fee_per_share, fill_fee
 from ..utils.bot_config import num_setting
 
 MIN_SAMPLE = 30  # resolved bets per policy below which nothing is concluded
@@ -63,7 +69,7 @@ class Policy:
 POLICIES = (
     Policy(
         "pmbot",
-        "as pmbot sizes: the recorded multiplier (half, or quarter when uncertain)",
+        "as pmbot sizes: the recorded multiplier (half, or quarter when uncertain) and per-order caps",
     ),
     Policy("full", "full Kelly"),
     Policy("half", "half Kelly, whatever the uncertainty"),
@@ -99,6 +105,12 @@ class Decision:
     hidden_depth: dict[str, bool]
     payout_yes: float | None
     closed_at: int | None
+    source: str = "cli"
+    fee: FeeParams | None = None  # None: not recorded, replayed gross
+    # The size limits pmbot applied, where recorded.
+    max_order_shares: float | None = None
+    max_order_notional: float | None = None
+    min_order_size: float | None = None
 
 
 @dataclass
@@ -110,12 +122,13 @@ class Bet:
     opened_at: int
     side: str
     shares: float
-    cost: float
+    cost: float  # with the taker fee, where the decision recorded a schedule
     vwap: float
     bankroll_at_entry: float
     depth_truncated: bool
     payout_yes: float | None = None
     closed_at: int | None = None
+    source: str = "cli"
 
     @property
     def payout_held(self) -> float | None:
@@ -187,6 +200,16 @@ class PolicyResult:
 
 
 @dataclass
+class SourceBreakdown:
+    """The `pmbot` policy on one source's decisions, with its own bankroll."""
+
+    source: str
+    decisions: int
+    markets: int
+    result: PolicyResult
+
+
+@dataclass
 class KellyBacktest:
     start_bankroll: float
     decisions: int  # replayed
@@ -194,6 +217,7 @@ class KellyBacktest:
     markets: int  # distinct markets among the replayed decisions
     excluded: dict[str, int]
     results: list[PolicyResult]
+    by_source: list[SourceBreakdown] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -249,6 +273,17 @@ def _setting(cfg: dict[str, Any], key: str) -> float:
         if isinstance(v, (int, float)) and not isinstance(v, bool)
         else num_setting(key)
     )
+
+
+def _number(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _fee(raw: Any) -> FeeParams | None:
+    try:
+        return FeeParams.from_json(raw) if isinstance(raw, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _exclusion(p: dict[str, Any], closed_at: int | None, at: int) -> str | None:
@@ -356,6 +391,11 @@ def load_decisions(
                 },
                 payout_yes=outcome,
                 closed_at=closed_at,
+                source=str(p.get("source") or "cli"),
+                fee=_fee(market.get("fee_schedule")),
+                max_order_shares=_number(cfg.get("mandate.max_shares_per_order")),
+                max_order_notional=_number(cfg.get("mandate.max_notional_per_order")),
+                min_order_size=_number((p.get("quote") or {}).get("min_order_size")),
             )
         )
     return out, excluded
@@ -364,9 +404,14 @@ def load_decisions(
 def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | None:
     """The bet a policy places on one decision, or None for no bet."""
     rng = (d.p_low, d.p_high) if d.p_low is not None and d.p_high is not None else None
+    fee = d.fee or NO_FEES
 
     def kelly(
-        q: float, mult: float, yes: list[BookLevel] | None, no: list[BookLevel] | None
+        q: float,
+        mult: float,
+        yes: list[BookLevel] | None,
+        no: list[BookLevel] | None,
+        **limits: Any,
     ) -> KellyResult:
         return kelly_on_books(
             model_prob=q,
@@ -376,18 +421,25 @@ def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | 
             multiplier=mult,
             max_position_pct=d.max_position_pct,
             min_edge=d.min_edge,
-            # Recorded decisions carry no fee schedule: the replay is gross of
-            # fees by design (see the module docstring), never a hidden default.
-            fee=NO_FEES,
+            fee=fee,
             liquidity_haircut=d.haircut,
             prob_range=rng,
+            **limits,
         )
 
     fixed = {"full": 1.0, "half": 0.5, "quarter": 0.25}
     if policy in fixed:
         k = kelly(d.q, fixed[policy], d.yes_asks, d.no_asks)
     elif policy == "pmbot":
-        k = kelly(d.q, d.multiplier, d.yes_asks, d.no_asks)
+        k = kelly(
+            d.q,
+            d.multiplier,
+            d.yes_asks,
+            d.no_asks,
+            max_order_shares=d.max_order_shares,
+            max_order_notional=d.max_order_notional,
+            min_order_size=d.min_order_size,
+        )
     elif policy == "range-low":
         if rng is None:
             return None
@@ -407,17 +459,26 @@ def _size(policy: str, d: Decision, cash: float, start: float) -> KellyResult | 
         k = kelly(d.q, d.multiplier, d.yes_asks, d.no_asks)
         asks = (d.yes_asks if k.side == "yes" else d.no_asks) or []
         win = d.q if k.side == "yes" else 1 - d.q
-        if not asks or win - min(lv.price for lv in asks) < d.min_edge - 1e-9:
+        asks = [
+            lv
+            for lv in asks
+            if win - lv.price - fee_per_share(fee, lv.price) >= d.min_edge - 1e-9
+        ]
+        if not asks:
             return None
         stake = min(FLAT_STAKE_PCT * start, cash)
-        est = walk_buy(asks, math.inf, max_price=win - d.min_edge, max_cost=stake)
+        est = walk_buy(asks, math.inf, max_cost=stake)
         shares = math.floor(est.fillable_shares * 100 + 1e-6) / 100
         if shares <= 0 or est.gross_vwap is None:
             return None
         k = replace(
             k,
             shares=shares,
-            dollars=round(shares * est.gross_vwap, 2),
+            dollars=round(
+                shares * est.gross_vwap
+                + (fill_fee(fee, [(s, p, "taker") for s, p in est.matches]).fee or 0.0),
+                2,
+            ),
             entry_price=est.gross_vwap,
             # Short of the stake: the recorded levels (or the price bound) ran out.
             depth_limited=est.gross_cost < stake - 0.01,
@@ -461,6 +522,7 @@ def simulate(
                     cost=cost,
                     vwap=k.entry_price or 0.0,
                     bankroll_at_entry=cost + r.cash,
+                    source=d.source,
                     depth_truncated=bool(
                         k.depth_limited and d.hidden_depth.get(k.side)
                     ),
@@ -522,7 +584,22 @@ def run_kelly_backtest(
         markets=len({d.market_id for d in decisions}),
         excluded=excluded,
         results=results,
+        by_source=[
+            SourceBreakdown(
+                source,
+                len(own),
+                len({d.market_id for d in own}),
+                simulate(own, start=bankroll, policies=POLICIES[:1])[0],
+            )
+            for source in sorted({d.source for d in decisions})
+            for own in [[d for d in decisions if d.source == source]]
+        ],
     )
+    gross = sum(1 for d in decisions if d.fee is None)
+    if gross:
+        bt.warnings.append(
+            f"{gross} decision(s) recorded no fee schedule: replayed gross of fees."
+        )
     n = max((len(r.resolved) for r in results), default=0)
     if n < MIN_SAMPLE:
         bt.warnings.append(

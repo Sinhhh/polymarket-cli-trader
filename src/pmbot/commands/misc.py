@@ -945,7 +945,7 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
         ),
         c.dim(
             f"{bt.decisions} decision(s) replayed on {bt.markets} market(s) ({bt.resolved_markets} resolved); "
-            "held to resolution, gross of fees, on the recorded books."
+            "held to resolution, net of recorded fees, on the recorded books."
         ),
     ]
     if bt.excluded:
@@ -1002,9 +1002,44 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
     lines += [
         c.dim(f"  {r.policy.name:<10} {r.policy.description}") for r in bt.results
     ]
+    if len(bt.by_source) > 1:
+        lines += [
+            "",
+            c.bold("By source")
+            + c.dim("  the pmbot policy, each source on a bankroll of its own"),
+            format_table(
+                [
+                    Column("Source"),
+                    Column("Decisions", "right"),
+                    Column("Mkts", "right"),
+                    Column("Bets", "right"),
+                    Column("Resolved", "right"),
+                    Column("Staked", "right"),
+                    Column("P&L", "right"),
+                    Column("ROI", "right"),
+                ],
+                [
+                    [
+                        s.source,
+                        str(s.decisions),
+                        str(s.markets),
+                        str(len(s.result.bets)),
+                        f"{len(s.result.resolved)} ({s.result.wins} won)",
+                        f"${s.result.staked:,.2f}",
+                        fmt_signed_usd(s.result.pnl),
+                        (
+                            "—"
+                            if s.result.roi is None
+                            else f"{s.result.roi * 100:+.1f}%"
+                        ),
+                    ]
+                    for s in bt.by_source
+                ],
+            ),
+        ]
     lines.append(
         c.dim(
-            "Equity counts open positions at cost. Not modelled: fees, mandate caps, "
+            "Equity counts open positions at cost. Not modelled: mandate caps (but for pmbot), "
             "the drawdown circuit breaker, exits, other takers, depth past the recorded levels."
         )
     )

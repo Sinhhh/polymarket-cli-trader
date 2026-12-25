@@ -10,6 +10,7 @@ from ..db import now_sec
 from ..history.events import record_decision
 from ..history.shadow import open_shadow, shadow_enabled
 from ..history.snapshots import (
+    BookFetch,
     BookFetcher,
     book_levels,
     book_records,
@@ -39,11 +40,10 @@ from ..research.types import ResearchReport, method_status
 from ..risk.gate import RiskGateResult, risk_gate
 from ..risk.kelly import (
     KellyResult,
-    kelly_multiplier_for,
     liquidity_grade,
     multiplier_label,
 )
-from ..trading.ai_policy import size_on_fetched_books
+from ..trading.ai_policy import adaptive_kelly
 from ..trading.bankroll import Bankroll, get_bankroll
 from ..utils.bot_config import num_setting
 from ..utils.fmt import box_header, c, fmt_edge, fmt_pct, fmt_price, format_age, kv
@@ -114,36 +114,57 @@ def analyze_market(
         if is_tradable(market) and reread_problem is None
         else {}
     )
-    books = book_records(fetched) if record else {}
-    edge = (
-        compute_edge(market, report.probability_yes, report.evidence_grade)
-        if reread_problem is None
-        else None
+    data = build_decision(
+        db,
+        market,
+        report,
+        fetched,
+        paper=paper,
+        bankroll=get_bankroll(db, paper),
+        timing=timing.to_dict(),
+        priced=reread_problem is None,
     )
     # Record every evaluation — a cached report re-marked to today's price is a new data point.
-    if edge:
-        record_edge(db, market, edge, report.id)
-    bankroll = get_bankroll(db, paper)
-    mentions = market_odds_mentions(report)
-    multiplier, reasons = kelly_multiplier_for(report, mentions)
-    prob_range = (
-        (report.probability_low, report.probability_high)
-        if report.probability_low is not None and report.probability_high is not None
-        else None
-    )
-    kelly = (
-        size_on_fetched_books(
-            market,
-            report.probability_yes,
-            bankroll.available,
-            fetched,
-            multiplier=multiplier,
-            multiplier_reasons=reasons,
-            prob_range=prob_range,
+    if data.edge:
+        record_edge(db, market, data.edge, report.id)
+    if reread_problem:
+        data.warnings.append(
+            f"No edge and no size after the research: {reread_problem}."
         )
-        if edge
+    elif moved:
+        data.warnings.append(
+            f"The price changed while the research ran: {moved}. An AI order on this report is refused."
+        )
+    if record:
+        data.warnings += _record(
+            db, data, fetched, source, paper=paper, observed_by=quote_observed_by
+        )
+    return data
+
+
+def build_decision(
+    db: sqlite3.Connection,
+    market: PmMarket,
+    report: ResearchReport,
+    fetched: dict[str, BookFetch],
+    *,
+    paper: bool,
+    bankroll: Bankroll,
+    timing: dict[str, Any],
+    priced: bool = True,
+    kelly: KellyResult | None = None,
+) -> AnalyzeData:
+    """The decision on one market: edge, size, gates and warnings on these books.
+    The only builder: `analyze` and the runtime's entries both go through it, so
+    their DECISION events cannot drift apart. The runtime passes the `kelly` it
+    acts on. Not `priced`: no trustworthy quote, so no edge and no size."""
+    edge = (
+        compute_edge(market, report.probability_yes, report.evidence_grade)
+        if priced
         else None
     )
+    if edge and kelly is None:
+        kelly = adaptive_kelly(market, report, bankroll.available, fetched)
     gate = (
         risk_gate(
             market=market,
@@ -164,59 +185,46 @@ def analyze_market(
         gate,
         bankroll,
         liquidity_grade(market),
-        market_odds_mentions=mentions,
-        timing=timing.to_dict(),
+        market_odds_mentions=market_odds_mentions(report),
+        timing=timing,
         net_edge=net_edge_at_fill(kelly),
     )
     data.warnings = _warnings(data)
-    if reread_problem:
-        data.warnings.append(
-            f"No edge and no size after the research: {reread_problem}."
-        )
-    elif moved:
-        data.warnings.append(
-            f"The price changed while the research ran: {moved}. An AI order on this report is refused."
-        )
-    if timing.status == "TIMING_UNKNOWN":
+    if timing["status"] == "TIMING_UNKNOWN":
         data.warnings.append(
             "Timing unknown: no event start or scheduled end, so pmbot cannot tell "
             "whether the result is already public."
         )
-    if record:
-        data.warnings += _record_decision(
-            db,
-            data,
-            source=source,
-            paper=paper,
-            books=books,
-            observed_by=quote_observed_by,
-        )
     return data
 
 
-def _record_decision(
+def record_decision_event(
     db: sqlite3.Connection,
     d: AnalyzeData,
+    fetched: dict[str, BookFetch],
     *,
     source: str,
     paper: bool,
-    books: dict[str, dict[str, Any]],
     observed_by: int,
-) -> list[str]:
-    """Record the snapshot and the decision exactly as produced above. Returns
-    warnings for anything that could not be recorded; never raises."""
+    decision_at: int,
+) -> tuple[int | None, str | None, list[str]]:
+    """Write the book snapshot and the DECISION event exactly as decided. Returns
+    (event id, snapshot id, what could not be recorded); never raises."""
     problems: list[str] = []
     quote = market_quote(d.market, observed_by)
+    books = book_records(fetched)
     snapshot_id = None
     # Book summaries always go into the decision (status, fetch time); the
     # snapshot file with the levels only when history.book_levels > 0.
     if books and book_levels() > 0:
         snapshot_id, err = write_market_snapshot(
-            d.market, context="analyze", books=books, quote=quote
+            d.market,
+            context="runtime" if source == "runtime" else "analyze",
+            books=books,
+            quote=quote,
         )
         if err:
             problems.append(f"History: {err}")
-    decision_at = now_sec()
     decision_id, err = record_decision(
         db,
         d,
@@ -229,6 +237,29 @@ def _record_decision(
     )
     if err:
         problems.append(f"History: {err}")
+    return decision_id, snapshot_id, problems
+
+
+def _record(
+    db: sqlite3.Connection,
+    d: AnalyzeData,
+    fetched: dict[str, BookFetch],
+    source: str,
+    *,
+    paper: bool,
+    observed_by: int,
+) -> list[str]:
+    """Record an analysis and open its shadow position, if it earns one."""
+    decision_at = now_sec()
+    decision_id, snapshot_id, problems = record_decision_event(
+        db,
+        d,
+        fetched,
+        source=source,
+        paper=paper,
+        observed_by=observed_by,
+        decision_at=decision_at,
+    )
     if shadow_enabled():
         d.shadow_position_id, err = open_shadow(
             db,

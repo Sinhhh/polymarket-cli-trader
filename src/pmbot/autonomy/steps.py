@@ -123,8 +123,12 @@ def decision_status(out: OrderOutcome) -> str:
     return "filled"
 
 
+# Writes a final entry's DECISION event and returns its id.
+Recorder = Callable[[sqlite3.Connection], int | None]
+
+
 def _decision_hook(
-    base: dict[str, Any], p: Any
+    base: dict[str, Any], p: Any, record: Recorder | None = None
 ) -> Callable[[sqlite3.Connection, OrderOutcome], None]:
     def hook(db: sqlite3.Connection, out: OrderOutcome) -> None:
         insert_decision(
@@ -136,6 +140,7 @@ def _decision_hook(
             committed_at=time.time(),
             status=decision_status(out),
             order_ref=out.order_ref,
+            decision_event_id=record(db) if record else None,
             epoch_id=current_epoch_id(db),
         )
 
@@ -161,6 +166,7 @@ def _attempt(
     recheck: Callable[[sqlite3.Connection], str | None] | None = None,
     *,
     whole: bool = False,
+    record: Recorder | None = None,
 ) -> tuple[str, Refusal | None]:
     """Prepare and commit one runtime order, with its decision in the commit TX.
     With `whole`, a book that no longer fills all of it is a refusal.
@@ -175,7 +181,9 @@ def _attempt(
                 "retryable",
                 again=True,
             )
-        out = commit_prepared(db, p, recheck=recheck, on_commit=_decision_hook(base, p))
+        out = commit_prepared(
+            db, p, recheck=recheck, on_commit=_decision_hook(base, p, record)
+        )
         return decision_status(out), None
     except CommitRefusedError as e:
         if e.code == "kill_switch":
@@ -199,7 +207,11 @@ def _attempt(
 
 
 def _record_refusal(
-    db: sqlite3.Connection, base: dict[str, Any], shares: float | None, r: Refusal
+    db: sqlite3.Connection,
+    base: dict[str, Any],
+    shares: float | None,
+    r: Refusal,
+    record: Recorder | None = None,
 ) -> None:
     """The refusal's decision, in its own TX. The last try of a report is final."""
     retryable = r.kind == "retryable"
@@ -209,6 +221,7 @@ def _record_refusal(
             (base["market_id"], base["report_id"]),
         ).fetchone()[0]
         retryable = tries + 1 < MAX_TRIES
+    final = not retryable and r.kind != "blocked"
     with atomic(db):
         insert_decision(
             db,
@@ -218,6 +231,7 @@ def _record_refusal(
             reason=r.reason[:300],
             blocked=int(r.kind == "blocked"),
             retryable=int(retryable),
+            decision_event_id=record(db) if record and final else None,
             epoch_id=current_epoch_id(db),
         )
 
@@ -585,6 +599,7 @@ class Candidate:
     fetched: dict[str, Any]
     kelly: Any
     read_error: str | None = None
+    observed_by: int = 0  # the market's quote was in hand by then
 
 
 def _decide(
@@ -594,6 +609,7 @@ def _decide(
     from ..history.snapshots import fetch_books
     from ..trading.ai_policy import adaptive_kelly
 
+    observed_by = now_sec()
     fetched = fetch_books(market, fetch_order_book)
     errors = [f"{side}: {f.error}" for side, f in fetched.items() if f.book is None]
     return Candidate(
@@ -602,6 +618,7 @@ def _decide(
         fetched,
         adaptive_kelly(market, report, bankroll, fetched),
         f"order book unavailable ({'; '.join(errors)})" if errors else None,
+        observed_by,
     )
 
 
@@ -669,6 +686,47 @@ def _entry_base(ctx: Cycle, c: Candidate) -> dict[str, Any]:
     }
 
 
+def _decision_recorder(
+    db: sqlite3.Connection, c: Candidate
+) -> Callable[[sqlite3.Connection], int | None]:
+    """Build this candidate's decision now, on the state it was made in, and return
+    what writes it: the DECISION event and book snapshot of `analyze`, with
+    source `runtime` and no shadow position. Called only once the decision is
+    final. Best effort: a decision that cannot be recorded stops nothing."""
+    from ..commands.analyze import build_decision, record_decision_event
+    from ..history.store import history_enabled
+    from ..research.eligibility import market_timing
+    from ..trading.bankroll import get_bankroll
+
+    if not history_enabled():
+        return lambda _db: None
+    data = build_decision(
+        db,
+        c.market,
+        c.report,
+        c.fetched,
+        paper=True,
+        bankroll=get_bankroll(db, True),
+        timing=market_timing(c.market, c.observed_by).to_dict(),
+        kelly=c.kelly,
+    )
+    decision_at = now_sec()
+
+    def write(conn: sqlite3.Connection) -> int | None:
+        event_id, _, _ = record_decision_event(
+            conn,
+            data,
+            c.fetched,
+            source="runtime",
+            paper=True,
+            observed_by=c.observed_by,
+            decision_at=decision_at,
+        )
+        return event_id
+
+    return write
+
+
 def _not_worth_it(k: Any) -> str | None:
     """Why this sizing opens nothing: Kelly gives nothing, or the edge is thin."""
     if k.shares <= 0:
@@ -712,6 +770,8 @@ def _enter(db: sqlite3.Connection, ctx: Cycle, c: Candidate) -> tuple[str, str |
     """One runtime entry, sent with the last price Kelly sized as its limit: it
     never fills above it. Returns (status, reason)."""
 
+    record = _decision_recorder(db, c)
+
     def buy(c: Candidate, *, whole: bool) -> tuple[str, Refusal | None]:
         req = OrderRequest(
             market=c.market,
@@ -729,17 +789,20 @@ def _enter(db: sqlite3.Connection, ctx: Cycle, c: Candidate) -> tuple[str, str |
             _entry_base(ctx, c),
             recheck=lambda d: quota_problem(d, ctx.run_id),
             whole=whole,
+            record=record,
         )
 
     status, refusal = buy(c, whole=True)
     if refusal is not None and refusal.again:
         c, refusal = _decide_again(db, c)
+        record = _decision_recorder(db, c)
         status = "rejected"
         if refusal is None:
             status, refusal = buy(c, whole=True)
     if refusal is None or status == "duplicate":
         return status, None
-    _record_refusal(db, _entry_base(ctx, c), c.kelly.shares, refusal)
+    sized = None if c.read_error else record
+    _record_refusal(db, _entry_base(ctx, c), c.kelly.shares, refusal, sized)
     return status, refusal.reason
 
 
@@ -798,6 +861,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
             counts["rejected"] += 1
             continue
         if reason := _not_worth_it(c.kelly):
+            record = _decision_recorder(db, c)
             with atomic(db):
                 insert_decision(
                     db,
@@ -805,6 +869,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
                     shares=c.kelly.shares,
                     status="skipped",
                     reason=reason[:300],
+                    decision_event_id=record(db),
                     epoch_id=current_epoch_id(db),
                 )
             counts["skipped"] += 1
