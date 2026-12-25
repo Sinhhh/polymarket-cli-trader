@@ -559,14 +559,14 @@ def _migrate_v13(db: sqlite3.Connection) -> None:
 
 def _link_legacy(db: sqlite3.Connection) -> None:
     """Give older fills their position and settled positions their settlement,
-    where the database leaves one possible answer. Nothing is guessed (§6.4, §9.2)."""
+    where the database leaves one possible answer. Nothing is guessed (§6.4, §9.2).
+    No HAVING without GROUP BY: SQLite before 3.39 refuses it."""
     db.execute(
         """UPDATE fills SET position_id = (
-             SELECT MIN(p.id) FROM positions p JOIN orders o ON o.id = fills.order_ref
+             SELECT CASE WHEN COUNT(*) = 1 THEN MIN(p.id) END FROM positions p JOIN orders o ON o.id = fills.order_ref
              WHERE p.market_id = o.market_id AND p.side = o.side AND p.paper = (o.mode = 'paper')
                AND p.opened_at - :slack <= fills.timestamp
-               AND (p.closed_at IS NULL OR fills.timestamp <= p.closed_at)
-             HAVING COUNT(*) = 1)
+               AND (p.closed_at IS NULL OR fills.timestamp <= p.closed_at))
            WHERE position_id IS NULL""",
         {"slack": _LINK_SLACK_SECONDS},
     )
