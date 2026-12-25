@@ -217,7 +217,7 @@ class TestResearchParse:
 
 
 def test_provider_routing() -> None:
-    assert resolve_provider("claude-opus-5-5").id == "anthropic"
+    assert resolve_provider("claude-sonnet-5-6").id == "anthropic"
     assert resolve_provider("gpt-5.4").id == "openai"
     assert resolve_provider("gemini-2.5-pro").id == "google"
     assert resolve_provider("grok-4").id == "xai"

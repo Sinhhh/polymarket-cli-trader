@@ -113,7 +113,7 @@ def record_usage(
     mode: Mode,
     usage: Usage,
     report_id: int | None,
-    charged: Literal["measured", "partial", "worst_case"],
+    charged: Literal["measured", "partial", "worst_case", "rejected"],
     error: str | None = None,
 ) -> None:
     db.execute(
@@ -148,16 +148,25 @@ def record_failure(
     err: BaseException | str,
     *,
     shadow: bool = False,
-) -> None:
+) -> str | None:
     """A research run that produced no report: charged its worst case (what it
     used is unknown) with the reason, and a RESEARCH_FAILED audit, so a failure
-    under cron is visible afterwards (`pmbot run --status`, the audit log)."""
-    from ..db.repo import audit
+    under cron is visible afterwards (`pmbot run --status`, the audit log).
 
+    An account error (research.account) was refused before any work: it is
+    charged nothing ('rejected') and its short reason is returned, so the
+    caller can stop research; otherwise None."""
+    from ..db.repo import audit
+    from .account import account_problem
+
+    blocked = account_problem(err) if isinstance(err, BaseException) else None
     why = failure_text(err)
-    record_usage(
-        db, market_id, mode, worst_case(provider, mode), None, "worst_case", why
-    )
+    if blocked:
+        record_usage(db, market_id, mode, Usage(), None, "rejected", why)
+    else:
+        record_usage(
+            db, market_id, mode, worst_case(provider, mode), None, "worst_case", why
+        )
     audit(
         db,
         "RESEARCH_FAILED",
@@ -168,7 +177,25 @@ def record_failure(
             "provider": provider.name,
             "model": provider.model,
             "error": why,
+            "blocked": blocked,
         },
+    )
+    return blocked
+
+
+def record_blocked(
+    db: sqlite3.Connection, provider: ResearchProvider, reason: str
+) -> None:
+    """Research stopped for the rest of this scan by an account error: one
+    RESEARCH_BLOCKED audit, which `pmbot run --status` shows until a research
+    run succeeds again."""
+    from ..db.repo import audit
+
+    audit(
+        db,
+        "RESEARCH_BLOCKED",
+        None,
+        {"provider": provider.name, "model": provider.model, "reason": reason},
     )
 
 

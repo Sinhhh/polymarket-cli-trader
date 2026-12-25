@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..cli.parse_args import ParsedArgs
 from ..db import now_sec
@@ -23,10 +25,11 @@ from ..research import (
     subject_from_market,
 )
 from ..research.ab import draw_sample, run_pair, shadow_room, store_pair
+from ..research.account import account_problem
 from ..research.anchoring import market_odds_mentions
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.roles import record_failure, research_mode
+from ..research.roles import record_blocked, record_failure, research_mode
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
@@ -71,6 +74,8 @@ class ScanResult:
     skipped: list[dict[str, str]] = field(default_factory=list)
     rows: list[ScanRow] = field(default_factory=list)
     budget_exhausted: bool = False
+    # Why research stopped for this scan (an account error), or None.
+    research_blocked: str | None = None
 
 
 def _matches_category(m: PmMarket, category: str | None) -> bool:
@@ -162,10 +167,22 @@ def run_scan(
     provider = create_research_provider() if budget else None
     if provider:
         budget, budget_why = research_budget_problem(db, provider, budget)
+    # A free check before any research call: an account error blocks every run
+    # alike, so none is started (other errors are left to the runs themselves).
+    preflight = getattr(provider, "preflight", None)
+    if provider and budget and preflight:
+        try:
+            preflight()
+        except Exception as err:  # noqa: BLE001
+            reason = account_problem(err)
+            if reason:
+                record_blocked(db, provider, reason)
+                result.research_blocked = reason
+                budget, budget_why = 0, f"research blocked: {reason}"
         if budget < len(to_research) and budget_why is None:
             budget_why = daily_room(db, len(to_research))[1]
     if len(to_research) > budget:
-        result.budget_exhausted = True
+        result.budget_exhausted = result.research_blocked is None
         for m in to_research[budget:]:
             old = latest_report(db, m.id)
             if old:
@@ -191,13 +208,21 @@ def run_scan(
         drawn = [m.id for m in to_research if draw_sample()]
         room = shadow_room(db, provider, mode, len(drawn), planned=len(to_research))
         sampled = set(drawn[:room])
+        stop = threading.Event()  # set by the first account error
+
+        def research_one(m: PmMarket) -> Any:
+            if stop.is_set():
+                return None  # not started: research is blocked
+            try:
+                return run_pair(provider, subject_from_market(m), mode, m.id in sampled)
+            except Exception as err:
+                if account_problem(err):
+                    stop.set()
+                raise
+
+        not_started: list[PmMarket] = []
         with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-            futures = {
-                pool.submit(
-                    run_pair, provider, subject_from_market(m), mode, m.id in sampled
-                ): m
-                for m in to_research
-            }
+            futures = {pool.submit(research_one, m): m for m in to_research}
             for fut in as_completed(futures):
                 m = futures[fut]
                 try:
@@ -205,15 +230,29 @@ def run_scan(
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
-                    record_failure(db, m.id, mode, provider, err)
+                    why_blocked = record_failure(db, m.id, mode, provider, err)
                     result.skipped.append(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
                     )
+                    # An account error fails every run alike: start no more.
+                    if why_blocked and result.research_blocked is None:
+                        result.research_blocked = why_blocked
+                        record_blocked(db, provider, why_blocked)
+                    continue
+                if pr is None:
+                    not_started.append(m)
                     continue
                 reports[m.id] = store_pair(
                     db, m, provider, pr, market_probability(m), mode
                 )
                 result.researched += 1
+        for m in not_started:
+            result.skipped.append(
+                {
+                    "market": m.slug or m.id,
+                    "reason": f"research blocked: {result.research_blocked}",
+                }
+            )
 
     for m in candidates:
         r = reports.get(m.id)
@@ -296,6 +335,13 @@ def render_scan(r: ScanResult) -> str:
     lines = [
         f"{c.bold('Edge scan')} — {r.scanned} markets, {r.researched} freshly researched, {len(r.rows)} above threshold"
     ]
+    if r.research_blocked:
+        lines.append(
+            c.red(
+                f"Research blocked: {r.research_blocked}. No more research this scan; "
+                "markets used cached reports only."
+            )
+        )
     if r.budget_exhausted:
         lines.append(
             c.yellow(

@@ -41,7 +41,7 @@ def run_setup_wizard() -> None:
     print(c.bold("\nPolymarket Trading Bot — setup\n"))
     print(f"Settings are saved to {path} (readable only by you).\n")
 
-    default_model = env.get("DEFAULT_MODEL") or "claude-opus-5-5"
+    default_model = env.get("DEFAULT_MODEL") or "claude-sonnet-5-6"
     model = ask(f"Default model [{default_model}]: ") or default_model
     env["DEFAULT_MODEL"] = model
 

@@ -58,7 +58,7 @@ For development:
 | `XAI_API_KEY` | One of these | xAI (Grok) API key |
 | `OPENROUTER_API_KEY` | One of these | OpenRouter API key |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default `http://127.0.0.1:11434`) |
-| `DEFAULT_MODEL` | No | Model id; its prefix picks the provider (default `claude-opus-5-5`) |
+| `DEFAULT_MODEL` | No | Model id; its prefix picks the provider (default `claude-sonnet-5-6`) |
 | `POLYMARKET_PRIVATE_KEY` | For live trading | Signer private key, `0x` + 64 hex characters |
 | `POLYMARKET_WALLET` | No | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `_SECRET` / `_PASSPHRASE` | No | Reuse existing CLOB API credentials instead of deriving them |
