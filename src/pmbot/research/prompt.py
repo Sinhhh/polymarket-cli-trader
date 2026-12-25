@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from ..llm.untrusted import RULE, block
 from .types import ResearchSubject
+from .web_search import WebResult
 
-RESEARCH_SYSTEM_PROMPT = """You are a forecasting analyst producing calibrated probabilities for prediction-market questions.
+RESEARCH_SYSTEM_PROMPT = (
+    """You are a forecasting analyst producing calibrated probabilities for prediction-market questions.
 
 Method:
 1. Read the resolution criteria closely. The question resolves on the exact wording, not on the spirit of it.
@@ -23,16 +26,16 @@ Method:
 You are not told the current market price, on purpose: produce an independent estimate.
 Grade your evidence honestly. If you found little that is specific to this question, use evidence grade C or D and say the estimate is mostly a prior.
 Before answering, restate to yourself what a YES resolution means in the exact wording of the question, and check that probability_yes is the probability of THAT outcome (not its opposite). A driver's direction is "yes" when it makes a YES resolution more likely.
-Return only the requested JSON object."""
+
+"""
+    + RULE
+    + "\nReturn only the requested JSON object."
+)
 
 
 def research_user_prompt(s: ResearchSubject, today: datetime | None = None) -> str:
     today = today or datetime.now(UTC)
-    lines = [
-        f"Today is {today.date().isoformat()}.",
-        "",
-        f"Market question: {s.question}",
-    ]
+    lines = [f"Market question: {s.question}"]
     if s.event_title and s.event_title != s.question:
         lines.append(f"Event: {s.event_title}")
     if s.outcome_label:
@@ -50,9 +53,25 @@ def research_user_prompt(s: ResearchSubject, today: datetime | None = None) -> s
         "Resolution criteria (from the market description):",
         (s.description or "").strip() or "(none provided — infer from the question)",
     ]
-    lines += [
-        "",
-        "Estimate the probability this market resolves YES. List the main price drivers (with direction), "
-        "upcoming catalysts with dates, and the sources you relied on.",
-    ]
-    return "\n".join(lines)
+    return "\n\n".join(
+        [
+            f"Today is {today.date().isoformat()}.",
+            "The market, as its creator wrote it:",
+            block("market", "\n".join(lines)),
+            "Estimate the probability this market resolves YES. List the main price drivers (with direction), "
+            "upcoming catalysts with dates, and the sources you relied on.",
+        ]
+    )
+
+
+def evidence_block(results: list[WebResult]) -> str:
+    """The search results a provider without a search tool of its own is given."""
+    if not results:
+        return "No web search results are available; rely on your own knowledge and grade evidence accordingly."
+    parts = []
+    for i, r in enumerate(results, 1):
+        date = f" ({r.published_date})" if r.published_date else ""
+        parts.append(f"[{i}] {r.title} — {r.url}{date}\n{r.content[:1200]}")
+    return "Web search results gathered for you (cite by URL):\n\n" + block(
+        "web_search", "\n\n".join(parts)
+    )

@@ -18,6 +18,8 @@ class WebResult:
     url: str
     content: str
     published_date: str | None = None
+    query: str | None = None
+    retrieved_at: int | None = None
 
 
 def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:

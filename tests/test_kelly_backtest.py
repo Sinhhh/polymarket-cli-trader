@@ -379,7 +379,7 @@ class TestCommand:
             "Kelly backtest — last 180 days" in res.human and "range-low" in res.human
         )
         assert (
-            "gross of fees" in res.human
+            "recorded no fee schedule: replayed gross" in res.human
             and "Could not refresh resolutions" in res.human
         )
         assert "1 decision(s) replayed on 1 market(s) (1 resolved)" in res.human

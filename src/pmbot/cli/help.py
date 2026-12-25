@@ -184,7 +184,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "backtest [--mode signals|forecast|kelly|exits|ab] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--record] [--export file.csv]",
         "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books. exits: exit rules vs. holding, on recorded review observations. ab: research.mode roles vs. single on paired forecasts (research.ab_fraction).",
         "--mode ab scores the pairs research.ab_fraction sampled (both modes, same market, same time):\n"
-        "paired Brier and log-loss differences roles − single with market-clustered CIs, first and\n"
+        "paired Brier and log-loss differences roles − single with event-clustered CIs, first and\n"
         "second half, coverage and cost per forecast per mode, calibration per arm, breakdowns by\n"
         "category and resolution complexity. Only pairs under the current prompt and policy hashes\n"
         "are scored. It reports; it does not decide (roadmap v0.9 §9). Default lookback 180 days.\n"
@@ -194,11 +194,11 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "at forecast time, calibration, breakdowns, range diagnostics), skipping forecasts made after\n"
         "the market closed or its scheduled end. Default lookback 180 days (signals: 15).\n"
         "Forecast skill is not trading performance: no spreads, fees, sizing, fills or exits.\n"
-        "--mode kelly replays every recorded analyze decision (pre-event, market gates passed,\n"
+        "--mode kelly replays every recorded analyze or runtime decision (pre-event, market gates passed,\n"
         "not grade D, with a recorded book) in time order, one paper.bankroll per policy:\n"
         "pmbot (recorded multiplier), full, half, quarter, range-low (unfavourable end of the\n"
-        "range) and flat-2%. Each buys on the recorded asks and holds to resolution, gross of\n"
-        "fees. Mandate caps, circuit breakers and exits are not modelled. Default lookback 180 days.\n"
+        "range) and flat-2%. Each buys on the recorded asks and holds to resolution, net\n"
+        "of the recorded taker fee (gross for decisions from before 0.11.3). Mandate loss limits, circuit breakers and exits are not modelled. Default lookback 180 days.\n"
         "--mode exits replays the observations `review --record` and `review --shadow --record`\n"
         "kept for each position, per source (shadow, paper, live, never pooled), and compares\n"
         "rules with holding to resolution: hold, pmbot (first EXIT), pmbot+reassess, edge<0,\n"

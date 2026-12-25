@@ -19,7 +19,7 @@ from pmbot.eval.brier import Forecast, brier_score, log_loss
 from pmbot.eval.forecast import (
     ForecastRecord,
     calibration_table,
-    cluster_bootstrap,
+    cluster_interval,
     evaluate_forecasts,
     load_forecasts,
 )
@@ -195,14 +195,15 @@ class TestMetrics:
         assert mid.low_n and mid.observed_ci is not None
         assert calibration_table([]) == []
 
-    def test_bootstrap_is_reproducible_and_needs_two_markets(self) -> None:
-        recs = [rec(0.7, 1, "a"), rec(0.6, 0, "b"), rec(0.8, 1, "c"), rec(0.4, 0, "c")]
+    def test_the_interval_is_reproducible_and_needs_thirty_events(self) -> None:
+        recs = [rec(0.7, i % 2, f"m{i}") for i in range(30)]
 
-        def stat(s: list[ForecastRecord]) -> float | None:
-            return brier_score([Forecast(r.p, r.outcome or 0) for r in s])
+        def value(r: ForecastRecord) -> float:
+            return (r.p - (r.outcome or 0)) ** 2
 
-        assert cluster_bootstrap(recs, stat) == cluster_bootstrap(recs, stat)
-        assert cluster_bootstrap([rec(0.7, 1, "a"), rec(0.6, 0, "a")], stat) is None
+        ci = cluster_interval(recs, value)
+        assert ci is not None and ci == cluster_interval(recs, value)
+        assert cluster_interval(recs[:29], value) is None
 
 
 class TestDataset:
@@ -364,7 +365,7 @@ class TestDataset:
 
 def test_warns_when_skill_is_indistinguishable_from_zero() -> None:
     db = create_db(":memory:")
-    for i, yes in enumerate([True, False, True]):
+    for i, yes in enumerate([True, False, True] * 10):
         add_report(db, f"m{i}", 0.6, created=NOW - 5 * DAY, market_prob_at=0.6)
         resolve(db, f"m{i}", yes, closed=NOW - DAY)
     ev = evaluate_forecasts(db, days=30)

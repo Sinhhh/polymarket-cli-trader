@@ -206,6 +206,11 @@ def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
     )
     summary = SettleSummary(checked=len(ids))
     for m in _fetch_closed(ids):
+        if m.event_id:
+            db.execute(
+                "UPDATE research_reports SET event_id = ? WHERE market_id = ? AND event_id IS NULL",
+                (m.event_id, m.id),
+            )
         reading = payout_reading(m)
         if reading == "wait":
             db.execute(

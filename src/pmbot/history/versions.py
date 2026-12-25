@@ -15,8 +15,9 @@ from typing import Any
 from ..utils.bot_config import DEFAULT_SETTINGS, get_bot_setting
 
 # Bump when decision logic changes (sizing, gates, review rules) in a way that
-# makes old decisions incomparable with new ones.
-STRATEGY_VERSION = "v3.1"
+# makes old decisions incomparable with new ones. v4.0 is the frozen version of
+# roadmap v0.11.1 §10.3: tests/test_replay.py holds its decisions.
+STRATEGY_VERSION = "v4.0"
 EVENT_SCHEMA_VERSION = 1
 
 # Settings that shape a sizing/gate decision, or a review action.
@@ -34,10 +35,18 @@ def _h(text: str) -> str:
 
 @lru_cache(maxsize=1)
 def prompt_hash() -> str:
-    from ..research.prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
+    from ..llm import untrusted
+    from ..research.prompt import (
+        RESEARCH_SYSTEM_PROMPT,
+        evidence_block,
+        research_user_prompt,
+    )
 
     try:
-        template = inspect.getsource(research_user_prompt)
+        template = "\n".join(
+            [inspect.getsource(f) for f in (research_user_prompt, evidence_block)]
+            + [untrusted.source()]
+        )
     except (OSError, TypeError):
         template = ""
     return _h(RESEARCH_SYSTEM_PROMPT + "\n" + template)
@@ -48,8 +57,9 @@ def role_prompt_hash(role: str) -> str:
     """Hash of one extra research role: system prompt, user template and output
     schema together (roadmap v0.9 §6). Both role prompts are built on the
     researcher's user template, so its source is part of each hash."""
+    from ..llm import untrusted
     from ..research import role_prompts as rp
-    from ..research.prompt import research_user_prompt
+    from ..research.prompt import evidence_block, research_user_prompt
 
     parts: tuple[str, Any, dict[str, Any]]
     if role == "resolution":
@@ -69,6 +79,7 @@ def role_prompt_hash(role: str) -> str:
     system, template, schema = parts
     try:
         src = inspect.getsource(template) + inspect.getsource(research_user_prompt)
+        src += inspect.getsource(evidence_block) + untrusted.source()
         if role == "adversarial":
             src += inspect.getsource(rp._forecast_view) + inspect.getsource(
                 rp.adversarial_queries

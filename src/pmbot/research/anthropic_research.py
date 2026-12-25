@@ -16,12 +16,13 @@ from typing import Any
 
 import anthropic
 
+from ..db import now_sec
 from ..utils.bot_config import str_setting
-from .evidence import check_evidence
-from .parse import parse_research_json
+from .evidence import research_output
 from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
+    EvidenceItem,
     JsonCall,
     ResearchOutput,
     ResearchSubject,
@@ -33,18 +34,52 @@ MAX_CONTINUATIONS = 4
 RESEARCH_MAX_SEARCHES = 8
 
 
-def web_result_urls(content: Any) -> list[str]:
-    """URLs in the server-side web_search results of one response (blocks of
-    type web_search_tool_result whose content is a list of results; an error
-    result has none)."""
-    urls: list[str] = []
+def web_evidence(content: Any) -> list[EvidenceItem]:
+    """The server-side web_search results of one response (blocks of type
+    web_search_tool_result whose content is a list of results; an error result
+    has none), each with the query that found it."""
+    queries: dict[Any, Any] = {}
+    out: list[EvidenceItem] = []
     for b in content or ():
-        if getattr(b, "type", None) != "web_search_tool_result":
+        kind = getattr(b, "type", None)
+        if kind == "server_tool_use":
+            given = getattr(b, "input", None)
+            queries[getattr(b, "id", None)] = (
+                given.get("query") if isinstance(given, dict) else None
+            )
+        if kind != "web_search_tool_result":
             continue
         items = getattr(b, "content", None)
-        if isinstance(items, list):
-            urls += [str(u) for i in items if (u := getattr(i, "url", None))]
-    return urls
+        query = queries.get(getattr(b, "tool_use_id", None))
+        for i in items if isinstance(items, list) else ():
+            if url := getattr(i, "url", None):
+                out.append(
+                    EvidenceItem(
+                        url=str(url),
+                        title=_text(getattr(i, "title", None)),
+                        query=_text(query),
+                        published_at=_text(getattr(i, "page_age", None)),
+                        retrieved_at=now_sec(),
+                    )
+                )
+    return out
+
+
+def add_quotes(evidence: list[EvidenceItem], content: Any) -> None:
+    """The passages the answer cites, the only readable page text there is."""
+    quotes: dict[str, list[str]] = {}
+    for b in content or ():
+        for q in getattr(b, "citations", None) or ():
+            url, said = getattr(q, "url", None), _text(getattr(q, "cited_text", None))
+            if url and said and said not in quotes.setdefault(str(url), []):
+                quotes[str(url)].append(said)
+    for e in evidence:
+        if e.url in quotes:
+            e.text = "\n".join(quotes[e.url])
+
+
+def _text(v: Any) -> str | None:
+    return v if isinstance(v, str) and v else None
 
 
 def _int(v: Any) -> int | None:
@@ -101,7 +136,7 @@ class AnthropicResearchProvider:
         """One structured answer. With max_searches > 0 the server-side web search
         tool is available (search_queries are only a hint for other providers)."""
         messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
-        results: list[str] = []  # URLs the server-side search returned
+        results: list[EvidenceItem] = []  # what the server-side search returned
         usage = Usage()
         schema_retried = False
         # No tools at all without search (rather than an empty list).
@@ -142,7 +177,7 @@ class AnthropicResearchProvider:
                 )
             # Server tool loop hit its iteration cap: append the turn unchanged and resume.
             if response.stop_reason == "pause_turn":
-                results.extend(web_result_urls(response.content))
+                results.extend(web_evidence(response.content))
                 messages.append({"role": "assistant", "content": response.content})
                 continue
             # The output never matched the schema: discard it (its search results
@@ -160,8 +195,11 @@ class AnthropicResearchProvider:
                     "Research response was cut off (max_tokens). Try a lower research.effort."
                 )
             text = "".join(b.text for b in response.content if b.type == "text")
-            results.extend(web_result_urls(response.content))
-            return JsonCall(text, results, usage)
+            results.extend(web_evidence(response.content))
+            add_quotes(results, response.content)
+            return JsonCall(
+                text, results, usage, _text(getattr(response, "model", None))
+            )
         raise RuntimeError("Research did not finish after several continuations.")
 
     def research_worst_case(self) -> Usage:
@@ -174,5 +212,4 @@ class AnthropicResearchProvider:
             RESEARCH_JSON_SCHEMA,
             max_searches=RESEARCH_MAX_SEARCHES,
         )
-        out = check_evidence(parse_research_json(call.text), call.result_urls)
-        return out.model_copy(update={"usage": call.usage.to_dict()})
+        return research_output(call)

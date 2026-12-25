@@ -30,7 +30,6 @@ to one review interval. Small samples prove nothing: see MIN_SAMPLE."""
 
 from __future__ import annotations
 
-import random
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,10 +37,9 @@ from typing import Any
 
 from ..db.schema import resolution_payout
 from ..history.store import RESOLUTION, REVIEW_OBSERVATION, events
+from .clusters import MIN_EVENTS, bootstrap_interval, cluster_key, market_events
 
-MIN_SAMPLE = 30  # resolved positions per source below which nothing is concluded
-BOOTSTRAP_ITERATIONS = 1000
-BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
+MIN_SAMPLE = MIN_EVENTS  # resolved events per source below which nothing is concluded
 SOURCES = ("shadow", "paper", "live")
 
 
@@ -103,6 +101,11 @@ class Position:
     observations: list[Observation]
     payout_yes: float | None
     closed_at: int | None
+    event_id: str | None = None
+
+    @property
+    def cluster(self) -> str:
+        return cluster_key(self.market_id, self.event_id)
 
     @property
     def payout_held(self) -> float | None:
@@ -161,7 +164,8 @@ def replay(rule: Rule, p: Position) -> Outcome:
 class RuleResult:
     rule: Rule
     outcomes: list[Outcome]
-    ci: tuple[float, float] | None = None  # 95% bootstrap CI of the total vs hold
+    # 95% interval of the total vs hold, resampling events.
+    ci: tuple[float, float] | None = None
 
     @property
     def exits(self) -> int:
@@ -193,6 +197,7 @@ class RuleResult:
 class SourceResult:
     source: str
     positions: int  # resolved and evaluated
+    events: int  # the independent observations among them
     open_positions: int
     observations: int
     results: list[RuleResult]
@@ -224,6 +229,7 @@ def load_positions(
                 (payout, int(closed) if closed is not None else e["timestamp"]),
             )
     excluded: dict[str, int] = {}
+    event_of = market_events(db)
 
     def skip(reason: str) -> None:
         excluded[reason] = excluded.get(reason, 0) + 1
@@ -267,6 +273,7 @@ def load_positions(
                 observations=[],
                 payout_yes=outcome,
                 closed_at=closed_at,
+                event_id=event_of.get(market),
             )
         pos.observations.append(
             Observation(
@@ -286,21 +293,6 @@ def load_positions(
     return list(by_key.values()), excluded
 
 
-def _bootstrap(diffs: list[float]) -> tuple[float, float] | None:
-    if len(diffs) < 2:
-        return None
-    rng = random.Random(BOOTSTRAP_SEED)
-    n = len(diffs)
-    totals = sorted(
-        sum(diffs[rng.randrange(n)] for _ in range(n))
-        for _ in range(BOOTSTRAP_ITERATIONS)
-    )
-    return (
-        totals[int(0.025 * BOOTSTRAP_ITERATIONS)],
-        totals[int(0.975 * BOOTSTRAP_ITERATIONS) - 1],
-    )
-
-
 def run_exit_backtest(
     db: sqlite3.Connection, *, since: int | None = None, rules: tuple[Rule, ...] = RULES
 ) -> ExitBacktest:
@@ -311,17 +303,21 @@ def run_exit_backtest(
         if not mine:
             continue
         done = [p for p in mine if p.won is not None]
+        n_events = len({p.cluster for p in done})
         results = []
         for rule in rules:
             outs = [replay(rule, p) for p in done]
             rr = RuleResult(rule, outs)
             if rule.name != "hold":
-                rr.ci = _bootstrap([o.vs_hold for o in outs])
+                rr.ci = bootstrap_interval(
+                    ((o.position.cluster, o.vs_hold, 1.0) for o in outs), total=True
+                )
             results.append(rr)
         bt.sources.append(
             SourceResult(
                 source=source,
                 positions=len(done),
+                events=n_events,
                 open_positions=len(mine) - len(done),
                 observations=sum(len(p.observations) for p in done),
                 results=results,
@@ -332,9 +328,9 @@ def run_exit_backtest(
             bt.warnings.append(
                 f"{source}: {gross} observation(s) from before 0.11.2 are replayed gross of fees."
             )
-        if len(done) < MIN_SAMPLE:
+        if n_events < MIN_SAMPLE:
             bt.warnings.append(
-                f"{source}: only {len(done)} resolved position(s) (fewer than {MIN_SAMPLE}): "
+                f"{source}: only {n_events} resolved event(s) in {len(done)} position(s) (fewer than {MIN_SAMPLE} events): "
                 "the differences between rules are noise, not evidence."
             )
         if len(mine) > len(done):

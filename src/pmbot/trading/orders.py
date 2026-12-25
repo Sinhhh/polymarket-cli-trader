@@ -178,6 +178,7 @@ class PreparedOrder:
     pretrade: dict[str, Any]
     model_prob: float | None
     mode: str
+    report_id: int | None = None  # the report the AI policy checked an entry on
     held_shares: float | None = None  # paper sell: ledger shares held at prepare
     prepared_at: float = 0.0
     # The guarded settings when prepare started: commit refuses a BUY if any of
@@ -415,7 +416,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 f"in open sells); cannot sell {req.shares:g}"
             )
 
-    model_prob = req.model_prob
+    model_prob, report_id = req.model_prob, None
     if req.source in AI_SOURCES:
         # The AI decision policy runs HERE, not in the caller: no entry point can
         # place an AI-originated order that skipped it.
@@ -459,6 +460,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 else SizeChangedError if decision.over_cap else OrderRejectedError
             )
             raise refused("AI order policy: " + "; ".join(decision.reasons))
+        report_id = decision.report_id
         if model_prob is None:
             model_prob = decision.model_prob
 
@@ -525,6 +527,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         pretrade=pretrade,
         model_prob=model_prob,
         mode=mode,
+        report_id=report_id,
         held_shares=paper_held,
         prepared_at=time.time(),
         guarded=guarded,
@@ -618,6 +621,7 @@ def _order_row(p: PreparedOrder, **extra: Any) -> dict[str, Any]:
         "mode": p.mode,
         "source": req.source,
         "model_prob": p.model_prob,
+        "report_id": p.report_id,
         "market_prob": req.market_prob,
         # The fee schedule in force now: fills booked later use it too.
         "fee_schedule": params_to_json(m.fee),

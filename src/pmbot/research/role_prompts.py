@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from ..llm.untrusted import RULE, block
 from .prompt import research_user_prompt
 from .types import (
     COUNTER_KINDS,
@@ -23,7 +24,8 @@ from .types import (
 
 ADVERSARIAL_MAX_SEARCHES = 4
 
-RESOLUTION_SYSTEM_PROMPT = """You are a resolution analyst for prediction markets. You do not forecast and you never give a probability.
+RESOLUTION_SYSTEM_PROMPT = (
+    """You are a resolution analyst for prediction markets. You do not forecast and you never give a probability.
 
 Your only job: read the market's question, its resolution criteria, its resolution source and its dates, and flag what could make the market resolve differently from what a reader of the question would expect. Use these kinds:
 - ambiguous_wording: the resolution conditions can reasonably be read more than one way.
@@ -32,7 +34,11 @@ Your only job: read the market's question, its resolution criteria, its resoluti
 - question_mismatch: what the market actually resolves on differs from the question as worded (for example it resolves on an official announcement, not the event itself, or on a narrower or wider condition).
 
 For each flag give a severity (low, medium, high), a short detail, and quote the passage of the rules it refers to (an empty string if the issue is something the rules omit). Flag only real issues; return an empty list when the rules are clear. Do not discuss how likely YES is.
-Return only the requested JSON object."""
+
+"""
+    + RULE
+    + "\nReturn only the requested JSON object."
+)
 
 
 def resolution_user_prompt(s: ResearchSubject, today: datetime | None = None) -> str:
@@ -43,7 +49,8 @@ def resolution_user_prompt(s: ResearchSubject, today: datetime | None = None) ->
     )
 
 
-ADVERSARIAL_SYSTEM_PROMPT = """You are an adversarial reviewer of a prediction-market forecast. You do not produce your own probability and you never give one.
+ADVERSARIAL_SYSTEM_PROMPT = (
+    """You are an adversarial reviewer of a prediction-market forecast. You do not produce your own probability and you never give one.
 
 You are shown the forecaster's answer. Your only job is to find what argues against it, using these kinds:
 - counter_evidence: specific evidence pointing the other way. Search for it; cite the URL you found it at.
@@ -52,7 +59,11 @@ You are shown the forecaster's answer. Your only job is to find what argues agai
 - unresolved_counterargument: an argument against the forecast that the forecaster did not answer.
 
 For each item give a strength (weak, moderate, strong) and a short detail. Give source_url only for evidence you actually found in your search, otherwise null; never invent a URL. Do not repeat points the forecaster already weighed unless you have something new on them. Return an empty list if you find nothing of substance.
-Return only the requested JSON object."""
+
+"""
+    + RULE
+    + "\nReturn only the requested JSON object."
+)
 
 
 def _forecast_view(out: ResearchOutput) -> str:
@@ -86,7 +97,7 @@ def adversarial_user_prompt(
     return (
         base
         + "\n\nThe forecaster's answer:\n"
-        + _forecast_view(out)
+        + block("forecaster", _forecast_view(out))
         + "\n\nList the strongest counter-evidence, weak assumptions, failure conditions and unresolved counterarguments (possibly none), and a one-paragraph summary."
     )
 

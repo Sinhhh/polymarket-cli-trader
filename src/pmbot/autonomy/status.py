@@ -172,10 +172,15 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
         epoch = (
             f"epoch {s.epoch_id}{since}" if s.epoch_id else "no epoch yet (next cycle)"
         )
+        current = next((e for e in s.epochs if e.epoch_id == s.epoch_id), None)
+        if current is not None:
+            epoch = f"epoch {s.epoch_id} ({current.kind}){since}"
         lines.append(
             f"  Autonomy       on (paper) · {epoch} · entries today {s.entries_today}/{s.max_per_day}"
             f" · open {s.open_positions}/{s.max_open} · degraded: {s.degraded or 'no'}"
         )
+        if current is not None and current.evidence_plan:
+            lines.append(f"  Evidence plan  {current.evidence_plan[:12]}…")
     lines += _account_lines(s)
     for u in s.unreviewed:
         lines.append(
@@ -183,13 +188,17 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
                 f"  ⚠ Unreviewed   {u.name} for {(now_sec() - u.since) / 3600:.1f} h: {u.reason}"
             )
         )
-    for i, e in enumerate(s.epochs):
-        label = "  Runtime P&L    " if i == 0 else "                 "
+    if s.epochs:
+        # A person watching for faults needs these figures; they decide nothing.
+        lines.append("  Runtime P&L    " + c.dim("(monitoring, not a read)"))
+    for e in s.epochs:
+        label = "                 "
+        tag = f"epoch {e.epoch_id} ({e.kind}{', final' if e.final else ''})"
         if e.ended_at is not None and e.open_positions:
-            body = f"epoch {e.epoch_id}: ended, {e.open_positions} position(s) still open · realized {_money(e.realized)}"
+            body = f"{tag}: ended, {e.open_positions} position(s) still open · realized {_money(e.realized)}"
         else:
             body = (
-                f"epoch {e.epoch_id}{' (final)' if e.final else ''}: realized {_money(e.realized)}"
+                f"{tag}: realized {_money(e.realized)}"
                 f" · unrealized {_money(e.unrealized)} · fees ${e.fees:,.2f}"
             )
             if e.slippage_pp:
@@ -202,6 +211,9 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
             excluded.append(f"{e.excluded_anomaly} anomaly")
         if excluded:
             body += " · excluded: " + ", ".join(excluded)
+        if e.budget_changes:
+            n = e.budget_changes
+            body += f" · research budget changed {n} time{'s' if n > 1 else ''}"
         lines.append(label + body)
     if s.last_decisions:
         lines.append(

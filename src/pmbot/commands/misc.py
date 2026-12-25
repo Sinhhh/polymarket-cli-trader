@@ -305,6 +305,7 @@ def _ab_diff_lines(ev: Any, diff_row: Any) -> list[str]:
             [
                 Column("Metric"),
                 Column("n", "right"),
+                Column("Events", "right"),
                 Column("Mean", "right"),
                 Column("95% CI*", "right"),
             ],
@@ -315,7 +316,9 @@ def _ab_diff_lines(ev: Any, diff_row: Any) -> list[str]:
                 diff_row("Brier, second half", ev.second_half),
             ],
         ),
-        c.dim(f"  * market-clustered bootstrap. Outcomes: {ev.yes} YES, {ev.no} NO."),
+        c.dim(
+            f"  * bootstrap over events, none below 30. Outcomes: {ev.yes} YES, {ev.no} NO."
+        ),
     ]
 
 
@@ -325,7 +328,7 @@ def render_ab_evaluation(ev: Any) -> str:
     assert isinstance(ev, AbEvaluation)
 
     def diff_row(name: str, d: Any) -> list[str]:
-        return [name, str(d.n), _num(d.mean, 4), _ci(d.ci, 4)]
+        return [name, str(d.n), str(d.events), _num(d.mean, 4), _ci(d.ci, 4)]
 
     lines: list[str] = [
         c.bold(
@@ -704,7 +707,7 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
         c.bold(
             f"Forecast evaluation — {o.window_days:g}-day lookback (each research report is one forecast)"
         ),
-        f"  Forecasts      {o.total_forecasts} over {o.unique_markets} market(s) · {o.resolved} scored · {o.unresolved} unresolved",
+        f"  Forecasts      {o.total_forecasts} over {o.unique_markets} market(s) in {o.unique_events} event(s) · {o.resolved} scored · {o.unresolved} unresolved",
         f"  Not scored     {o.excluded_after_resolution} made after the close · "
         f"{o.excluded_in_play} made in play · "
         f"{o.excluded_post_scheduled_end} made after the scheduled end"
@@ -719,6 +722,7 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
                 Column("Cohort"),
                 Column("n", "right"),
                 Column("Mkts", "right"),
+                Column("Events", "right"),
                 Column("Brier", "right"),
                 Column("95% CI*", "right"),
                 Column("Log loss", "right"),
@@ -733,6 +737,7 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
                     m.cohort,
                     str(m.n),
                     str(m.markets),
+                    str(m.events),
                     _f3(m.brier_model),
                     _ci(m.brier_model_ci),
                     _f3(m.log_loss_model),
@@ -746,7 +751,7 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
             ],
         ),
         c.dim(
-            "  * market-clustered bootstrap. first/latest: one forecast per market; all: every distinct report."
+            "  * bootstrap over events, none below 30. first/latest: one forecast per market; all: every distinct report."
         ),
     ]
     if ev.calibration:
@@ -940,7 +945,7 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
         ),
         c.dim(
             f"{bt.decisions} decision(s) replayed on {bt.markets} market(s) ({bt.resolved_markets} resolved); "
-            "held to resolution, gross of fees, on the recorded books."
+            "held to resolution, net of recorded fees, on the recorded books."
         ),
     ]
     if bt.excluded:
@@ -997,9 +1002,44 @@ def render_kelly_backtest(bt: KellyBacktest, days: int) -> str:
     lines += [
         c.dim(f"  {r.policy.name:<10} {r.policy.description}") for r in bt.results
     ]
+    if len(bt.by_source) > 1:
+        lines += [
+            "",
+            c.bold("By source")
+            + c.dim("  the pmbot policy, each source on a bankroll of its own"),
+            format_table(
+                [
+                    Column("Source"),
+                    Column("Decisions", "right"),
+                    Column("Mkts", "right"),
+                    Column("Bets", "right"),
+                    Column("Resolved", "right"),
+                    Column("Staked", "right"),
+                    Column("P&L", "right"),
+                    Column("ROI", "right"),
+                ],
+                [
+                    [
+                        s.source,
+                        str(s.decisions),
+                        str(s.markets),
+                        str(len(s.result.bets)),
+                        f"{len(s.result.resolved)} ({s.result.wins} won)",
+                        f"${s.result.staked:,.2f}",
+                        fmt_signed_usd(s.result.pnl),
+                        (
+                            "—"
+                            if s.result.roi is None
+                            else f"{s.result.roi * 100:+.1f}%"
+                        ),
+                    ]
+                    for s in bt.by_source
+                ],
+            ),
+        ]
     lines.append(
         c.dim(
-            "Equity counts open positions at cost. Not modelled: fees, mandate caps, "
+            "Equity counts open positions at cost. Not modelled: mandate caps (but for pmbot), "
             "the drawdown circuit breaker, exits, other takers, depth past the recorded levels."
         )
     )
@@ -1098,7 +1138,7 @@ def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
         lines += [
             "",
             c.bold(
-                f"{s.source}: {s.positions} resolved position(s), {s.observations} observation(s)"
+                f"{s.source}: {s.positions} resolved position(s) in {s.events} event(s), {s.observations} observation(s)"
             )
             + (
                 c.dim(f" · {s.open_positions} still open, left out")
@@ -1148,7 +1188,7 @@ def render_exit_backtest(bt: ExitBacktest, days: int) -> str:
     ]
     lines.append(
         c.dim(
-            "* bootstrap over positions, of the total difference vs. holding. Not modelled: fees, "
+            "* bootstrap over events (none below 30), of the total difference vs. holding. Net of the taker fee where it was recorded. Not modelled: "
             "the 2¢ slippage cap of the suggested sell, the delay between reviews."
         )
     )

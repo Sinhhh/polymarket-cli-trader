@@ -10,7 +10,8 @@ together (research/ab.py). A pair is scored only when:
   hashes are counted apart, never pooled.
 
 The metrics are paired differences, roles − single (negative = roles better),
-with a 95% interval from a bootstrap that resamples whole markets.
+with a 95% interval from a bootstrap that resamples whole events, and none below
+30 events (eval/clusters.py).
 
 This report does not decide anything. Changing the default follows the rule
 written in roadmap §9: uncertainty, coverage, category coverage, outcome
@@ -19,16 +20,14 @@ balance, stability, cost and no peeking."""
 from __future__ import annotations
 
 import math
-import random
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..db import now_sec
+from .clusters import bootstrap_interval, cluster_key
 from .forecast import (
-    BOOTSTRAP_ITERATIONS,
-    BOOTSTRAP_SEED,
     LOG_LOSS_EPS,
     MIN_BUCKET,
     MIN_SAMPLE,
@@ -84,6 +83,7 @@ def _ll(p: float, y: int) -> float:
 @dataclass
 class DiffStat:
     n: int
+    events: int
     mean: float | None
     ci: tuple[float, float] | None
 
@@ -181,6 +181,14 @@ def pair_key(p: Pair) -> tuple[str | None, ...]:
     return tuple(s[:1]) + tuple(r[:4])
 
 
+def made_under(p: Pair, current: tuple[str | None, ...]) -> bool:
+    """Whether both arms (those that exist) come from the current prompts."""
+    key = pair_key(p)
+    return (p.single is None or key[:1] == current[:1]) and (
+        p.roles is None or key[1:] == current[1:]
+    )
+
+
 def build_pairs(recs: list[ForecastRecord]) -> list[Pair]:
     by_pair: dict[int, list[ForecastRecord]] = {}
     for r in recs:
@@ -224,34 +232,17 @@ def classify_pair(p: Pair, current: tuple[str | None, ...]) -> str:
     return "scored"
 
 
-def paired_bootstrap(
-    pairs: list[Pair],
-    stat: Callable[[list[Pair]], float | None],
-    *,
-    iterations: int = BOOTSTRAP_ITERATIONS,
-    seed: int = BOOTSTRAP_SEED,
+def _cluster(p: Pair) -> str:
+    r = p.single or p.roles
+    return cluster_key(p.market_id, r.event_id if r else None)
+
+
+def paired_interval(
+    pairs: list[Pair], value: Callable[[Pair], float]
 ) -> tuple[float, float] | None:
-    """95% percentile interval resampling whole markets (a market sampled twice
-    is one cluster)."""
-    groups: dict[str, list[Pair]] = {}
-    for p in pairs:
-        groups.setdefault(p.market_id, []).append(p)
-    keys = sorted(groups)
-    if len(keys) < 2:
-        return None
-    rng = random.Random(seed)
-    vals = []
-    for _ in range(iterations):
-        v = stat([p for k in rng.choices(keys, k=len(keys)) for p in groups[k]])
-        if v is not None:
-            vals.append(v)
-    if len(vals) < iterations // 2:
-        return None
-    vals.sort()
-    return (
-        vals[int(0.025 * len(vals))],
-        vals[min(len(vals) - 1, int(0.975 * len(vals)))],
-    )
+    """95% interval of the mean of `value`, resampling whole events
+    (eval/clusters.py)."""
+    return bootstrap_interval((_cluster(p), value(p), 1.0) for p in pairs)
 
 
 def _mean(xs: list[float]) -> float | None:
@@ -261,8 +252,9 @@ def _mean(xs: list[float]) -> float | None:
 def _diff(pairs: list[Pair], f: Callable[[Pair], float]) -> DiffStat:
     return DiffStat(
         len(pairs),
+        len({_cluster(p) for p in pairs}),
         _mean([f(p) for p in pairs]),
-        paired_bootstrap(pairs, lambda s: _mean([f(p) for p in s])),
+        paired_interval(pairs, f),
     )
 
 
@@ -422,6 +414,7 @@ def record_read(db: sqlite3.Connection, ev: AbEvaluation) -> AbRead:
     b, ll = ev.brier, ev.log_loss
     summary = {
         "sampled_pairs": ev.sampled_pairs,
+        "events": b.events,
         "yes": ev.yes,
         "no": ev.no,
         "first_half": ev.first_half.mean,
@@ -475,10 +468,10 @@ def ab_warnings(ev: AbEvaluation) -> list[str]:
             "No A/B pairs yet: set research.ab_fraction above 0 to sample research runs."
         )
         return w
-    if ev.scored_pairs < MIN_SAMPLE:
+    if ev.brier.events < MIN_SAMPLE:
         w.append(
-            f"Only {ev.scored_pairs} scored pair(s): too few to conclude anything (need {MIN_SAMPLE}+, "
-            "and the roadmap §9 criteria). Treat every number below as anecdotal."
+            f"Only {ev.scored_pairs} scored pair(s) from {ev.brier.events} event(s): too few to conclude "
+            f"anything (need {MIN_SAMPLE}+ events, and the roadmap §9 criteria). Treat every number below as anecdotal."
         )
     if ev.noise_floor:
         w.append(

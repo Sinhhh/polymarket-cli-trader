@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..db import now_sec
 from ..polymarket.types import PmMarket
 from ..research.eligibility import market_timing
+from ..research.evidence import url_match
 from ..research.roles import roles_summary
 from ..research.types import ResearchOutput, ResearchReport
 from .snapshots import latest_data_time, market_quote
@@ -69,7 +70,9 @@ def forecast_payload(
         "grade": out.evidence_grade,
         # Added for evaluation.
         "report_id": report_id,
+        "served_model": out.served_model,
         "created_at": created_at,
+        "event_id": market.event_id,
         "category": market.category,
         "end_date": market.end_date,
         "horizon_hours": (end_ts - created_at) / 3600 if end_ts is not None else None,
@@ -88,6 +91,7 @@ def forecast_payload(
             "mode": out.evidence_mode,
             "web_results": out.web_results,
             "unverified_sources": len(out.unverified_sources),
+            **url_match(out),
         },
         # Multi-role research (v0.9): the mode, what the extra roles returned and
         # every hash the report depends on; usage of the run.
@@ -311,6 +315,7 @@ def record_resolution(
             "uma_resolution_status": m.uma_resolution_status,
             "yes_price": m.yes.price,
             "no_price": m.no.price,
+            "event_id": m.event_id,
             "category": m.category,
             "end_date": m.end_date,
         },

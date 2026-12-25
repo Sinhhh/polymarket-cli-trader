@@ -863,9 +863,9 @@ def test_a_shadow_report_is_never_a_candidate(db: Any, monkeypatch: Any) -> None
 def test_status_shows_autonomy_lines(db: Any, monkeypatch: Any) -> None:
     _runtime_position(db, monkeypatch)
     text = run_mod.render_status(run_mod.runtime_status(db))
-    assert "Autonomy       on (paper) · epoch 1" in text
+    assert "Autonomy       on (paper) · epoch 1 (rehearsal)" in text
     assert "entries today 1/5" in text and "open 1/10" in text
-    assert "Runtime P&L    epoch 1" in text and "Last decisions entry" in text
+    assert "epoch 1 (rehearsal): realized" in text and "Last decisions entry" in text
 
 
 def test_status_has_no_autonomy_lines_before_it_ever_ran(db: Any) -> None:

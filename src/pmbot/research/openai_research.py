@@ -10,12 +10,13 @@ from typing import Any
 
 from openai import OpenAI
 
+from ..db import now_sec
 from ..llm.providers import ResolvedProvider
-from .evidence import check_evidence
-from .parse import parse_research_json
-from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
+from .evidence import research_output
+from .prompt import RESEARCH_SYSTEM_PROMPT, evidence_block, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
+    EvidenceItem,
     JsonCall,
     ResearchOutput,
     ResearchSubject,
@@ -34,16 +35,6 @@ def openai_client(p: ResolvedProvider) -> OpenAI:
         if p.base_url
         else OpenAI(api_key=api_key)
     )
-
-
-def _evidence_block(results: list[WebResult]) -> str:
-    if not results:
-        return "No web search results are available; rely on your own knowledge and grade evidence accordingly."
-    parts = ["Web search results gathered for you (cite by URL):"]
-    for i, r in enumerate(results, 1):
-        date = f" ({r.published_date})" if r.published_date else ""
-        parts.append(f"[{i}] {r.title} — {r.url}{date}\n{r.content[:1200]}")
-    return "\n\n".join(parts)
 
 
 def research_queries(subject: ResearchSubject) -> list[str]:
@@ -79,6 +70,7 @@ class OpenAiCompatibleResearchProvider:
             for r in batch:
                 if r.url not in seen:
                     seen.add(r.url)
+                    r.query, r.retrieved_at = q, now_sec()
                     evidence.append(r)
         return evidence[:MAX_RESULTS], ran
 
@@ -115,7 +107,7 @@ class OpenAiCompatibleResearchProvider:
         )
         content = user
         if max_searches:
-            content += f"\n\n{_evidence_block(evidence)}"
+            content += f"\n\n{evidence_block(evidence)}"
         completion = self.client.chat.completions.create(
             model=self.model,
             messages=[
@@ -135,7 +127,23 @@ class OpenAiCompatibleResearchProvider:
             input_tokens=pt if isinstance(pt, int) else None,
             output_tokens=ct if isinstance(ct, int) else None,
         )
-        return JsonCall(text or "", [r.url for r in evidence], usage)
+        served = getattr(completion, "model", None)
+        return JsonCall(
+            text or "",
+            [
+                EvidenceItem(
+                    url=r.url,
+                    title=r.title,
+                    query=r.query,
+                    published_at=r.published_date,
+                    retrieved_at=r.retrieved_at,
+                    text=r.content or None,
+                )
+                for r in evidence
+            ],
+            usage,
+            served if isinstance(served, str) else None,
+        )
 
     def research_worst_case(self) -> Usage:
         return self.worst_case(2)
@@ -148,5 +156,4 @@ class OpenAiCompatibleResearchProvider:
             search_queries=research_queries(subject),
             max_searches=2,
         )
-        out = check_evidence(parse_research_json(call.text), call.result_urls)
-        return out.model_copy(update={"usage": call.usage.to_dict()})
+        return research_output(call)

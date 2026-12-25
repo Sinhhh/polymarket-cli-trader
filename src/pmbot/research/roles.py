@@ -211,6 +211,7 @@ def _parse_role(
             if isinstance(it, dict):
                 # pmbot sets these, never the model
                 it.pop("source_verified", None)
+                it.pop("url_in_results", None)
                 it.pop("source_origin", None)
     return model.model_validate(raw)
 
@@ -268,7 +269,7 @@ def _run_role(
             for it in review.items:
                 if it.source_url:
                     u = normalize_url(it.source_url)
-                    it.source_verified = u in found
+                    it.url_in_results = u in found
                     it.source_origin = (
                         "reviewer_search"
                         if u in found
@@ -290,7 +291,15 @@ def _run_role(
             None,
         )
     return (
-        RoleRun(role=role, ok=True, prompt_hash=h, usage=call.usage.to_dict()),
+        RoleRun(
+            role=role,
+            ok=True,
+            prompt_hash=h,
+            usage=call.usage.to_dict(),
+            raw_answer=call.text,
+            served_model=call.served_model,
+            evidence=call.evidence,
+        ),
         parsed,
     )
 
