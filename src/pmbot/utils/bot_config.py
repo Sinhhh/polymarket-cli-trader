@@ -38,6 +38,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.liquidity_haircut": 0.5,
     "risk.max_book_age_seconds": 30,  # an order book older than this is not used to size
     "risk.max_quote_gap": 0.02,  # warn when the Gamma quote and the CLOB best ask differ by more
+    "risk.max_mark_age_seconds": 300,  # an open paper position is priced again on its book after this
     "risk.max_snapshot_age_seconds": 300,  # a risk snapshot older than this never approves a BUY
     "risk.wallet_index_lag_seconds": 300,  # live buys this recent count even if the wallet does not show them yet
     "orders.unknown_grace_seconds": 120,  # sync marks an unknown order rejected when the exchange has no trace of it after this
@@ -138,6 +139,7 @@ SETTING_RANGES: dict[str, Range] = {
     "risk.liquidity_haircut": _FRACTION,
     "risk.max_book_age_seconds": _POSITIVE,
     "risk.max_quote_gap": _FRACTION,
+    "risk.max_mark_age_seconds": _POSITIVE,
     "risk.max_snapshot_age_seconds": _POSITIVE,
     "risk.wallet_index_lag_seconds": _NON_NEGATIVE,
     "orders.unknown_grace_seconds": _NON_NEGATIVE,

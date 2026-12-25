@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..db import start_of_utc_day
+from ..db.repo import baseline_snapshot, get_latest_snapshot
+from ..risk.circuit_breaker import paper_epoch_start
 from ..utils.bot_config import bool_setting, num_setting
 from ..utils.fmt import c
 from .epochs import EpochPnl, epoch_pnl, open_epoch
@@ -30,6 +32,10 @@ class AutonomyStatus:
     epochs: list[EpochPnl] = field(default_factory=list)
     last_decisions: list[dict[str, Any]] = field(default_factory=list)
     anomalies: list[Anomaly] = field(default_factory=list)
+    # The paper account at its last valid snapshot, and the snapshot its daily
+    # P&L is measured from.
+    account: dict[str, Any] | None = None
+    baseline_at: int | None = None
 
 
 def _marks(db: sqlite3.Connection) -> dict[int, float]:
@@ -45,6 +51,38 @@ def _marks(db: sqlite3.Connection) -> dict[int, float]:
             and p.get("gross_vwap") is not None
         ):
             out[int(p["position_id"])] = float(p["gross_vwap"])
+    return out
+
+
+def _baseline_at(db: sqlite3.Connection, account: dict[str, Any] | None) -> int | None:
+    if account is None:
+        return None
+    try:
+        b = baseline_snapshot(
+            db, int(account["timestamp"]), "paper", paper_epoch_start(db)
+        )
+    except RuntimeError:
+        return None
+    return int(b["timestamp"]) if b else None
+
+
+def _account_lines(s: AutonomyStatus) -> list[str]:
+    a = s.account
+    if a is None or a["portfolio_value"] is None:
+        return []
+    line = (
+        f"  Account        equity ${a['portfolio_value']:,.2f} (cash ${a['cash_balance'] or 0:,.2f})"
+        f" · drawdown {(a['drawdown_current'] or 0) * 100:.1f}% · 24 h {_money(a['daily_pnl'] or 0)}"
+        f" · {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(a['timestamp']))}"
+    )
+    out = [line + (" · an exit fee is unknown" if a["fee_incomplete"] else "")]
+    age = (int(a["timestamp"]) - s.baseline_at) / 3600 if s.baseline_at else 0
+    if age > 48:
+        out.append(
+            c.yellow(
+                f"  ⚠ The 24 h figure's baseline is {age:.0f} h old: no valid snapshot between"
+            )
+        )
     return out
 
 
@@ -68,6 +106,7 @@ def autonomy_status(
     open_ = db.execute(
         "SELECT COUNT(*) FROM positions WHERE paper = 1 AND status = 'open' AND source = 'runtime'"
     ).fetchone()[0]
+    account = get_latest_snapshot(db, "paper")
     blocked = {a.position_id for a in anomalies if a.position_id is not None}
     return AutonomyStatus(
         on=on,
@@ -89,6 +128,8 @@ def autonomy_status(
             )
         ],
         anomalies=anomalies,
+        account=account,
+        baseline_at=_baseline_at(db, account),
     )
 
 
@@ -131,6 +172,7 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
             f"  Autonomy       on (paper) · {epoch} · entries today {s.entries_today}/{s.max_per_day}"
             f" · open {s.open_positions}/{s.max_open} · degraded: {s.degraded or 'no'}"
         )
+    lines += _account_lines(s)
     for i, e in enumerate(s.epochs):
         label = "  Runtime P&L    " if i == 0 else "                 "
         if e.ended_at is not None and e.open_positions:

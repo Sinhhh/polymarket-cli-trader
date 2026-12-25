@@ -356,7 +356,12 @@ _SNAP_COLS = (
     "positions_count",
     "circuit_breaker_on",
     "mode",
+    "valuation",
+    "fee_incomplete",
 )
+# A paper snapshot counts only when its positions were valued on their bids.
+# Those from before 0.11.2 valued them at cost: another scale (v0.11.1 §7.3).
+_COUNTS = "(mode = 'live' OR valuation IS NOT NULL)"
 
 SnapshotMode = Literal["paper", "live"]
 
@@ -379,7 +384,7 @@ def insert_risk_snapshot(db: sqlite3.Connection, s: Row) -> int:
 def get_latest_snapshot(db: sqlite3.Connection, mode: SnapshotMode) -> Row | None:
     return _one(
         db,
-        "SELECT * FROM risk_snapshots WHERE mode = ? ORDER BY timestamp DESC, id DESC LIMIT 1",
+        f"SELECT * FROM risk_snapshots WHERE mode = ? AND {_COUNTS} ORDER BY timestamp DESC, id DESC LIMIT 1",
         (mode,),
     )
 
@@ -395,11 +400,41 @@ def snapshots_since(
     )
 
 
+def baseline_snapshot(
+    db: sqlite3.Connection, now: int, mode: SnapshotMode, after_id: int = 0
+) -> Row | None:
+    """What the day's P&L is measured from: the latest snapshot at least 24 h old,
+    however old, or the account's first one while it is younger than that. So a gap
+    in the snapshots never hides a loss (v0.11.1 §7.1). None: no snapshot yet."""
+    where = f"mode = ? AND id > ? AND {_COUNTS}"
+    if (
+        _one(
+            db, f"SELECT 1 FROM risk_snapshots WHERE {where} LIMIT 1", (mode, after_id)
+        )
+        is None
+    ):
+        return None
+    r = _one(
+        db,
+        f"SELECT * FROM risk_snapshots WHERE {where} AND portfolio_value IS NOT NULL AND timestamp <= ?"
+        " ORDER BY timestamp DESC, id DESC LIMIT 1",
+        (mode, after_id, now - 86_400),
+    ) or _one(
+        db,
+        f"SELECT * FROM risk_snapshots WHERE {where} AND portfolio_value IS NOT NULL"
+        " ORDER BY timestamp ASC, id ASC LIMIT 1",
+        (mode, after_id),
+    )
+    if r is None:
+        raise RuntimeError(f"the {mode} account's snapshots cannot be read")
+    return r
+
+
 def max_portfolio_value(
     db: sqlite3.Connection, mode: SnapshotMode, after_id: int = 0
 ) -> float | None:
     v = db.execute(
-        "SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ?",
+        f"SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ? AND {_COUNTS}",
         (mode, after_id),
     ).fetchone()[0]
     return None if v is None else float(v)

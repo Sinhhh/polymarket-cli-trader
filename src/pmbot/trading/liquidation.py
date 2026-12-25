@@ -1,15 +1,17 @@
 """What selling a position into the current order book would raise.
 
 A snapshot estimate, not a fill: the book can move the moment after it is read,
-and execute_order() reads it again when an order is actually placed. Gross only —
-pmbot has no fee model yet, so net figures stay None rather than guessed."""
+and execute_order() reads it again when an order is actually placed. The net
+figures subtract the taker fee of the sale, level by level; with an unknown fee
+schedule they stay None rather than guessed."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..polymarket.types import PmOrderBook
+from ..polymarket.types import FeeParams, PmOrderBook
 from .execution import walk_sell
+from .fees import fill_fee
 
 
 @dataclass
@@ -21,18 +23,25 @@ class LiquidationEstimate:
     gross_vwap: float | None  # average price over the liquidatable shares only
     best_bid: float | None
     levels_used: int
-    net_proceeds: float | None = None  # needs a fee model
+    exit_fee: float | None = None  # None: the fee schedule is unknown
+    net_proceeds: float | None = None
     net_vwap: float | None = None
     book_at: float | None = None  # book timestamp (epoch seconds), when known
 
 
 def estimate_liquidation(
-    book: PmOrderBook, shares: float, book_at: float | None = None
+    book: PmOrderBook,
+    shares: float,
+    book_at: float | None = None,
+    *,
+    fee: FeeParams | None = None,
 ) -> LiquidationEstimate:
     """Walk the bids best-first (the same walk paper sells use). The VWAP covers
     only shares that can actually be sold; it is never stretched over shares the
     book cannot take."""
     est = walk_sell(book.bids, shares)
+    exit_fee = fill_fee(fee, [(s, p, "taker") for s, p in est.matches]).fee
+    net = None if exit_fee is None else est.gross_cost - exit_fee
     return LiquidationEstimate(
         requested_shares=shares,
         liquidatable_shares=est.fillable_shares,
@@ -41,5 +50,12 @@ def estimate_liquidation(
         gross_vwap=est.gross_vwap,
         best_bid=book.best_bid,
         levels_used=est.levels_used,
+        exit_fee=exit_fee,
+        net_proceeds=net,
+        net_vwap=(
+            net / est.fillable_shares
+            if net is not None and est.fillable_shares > 0
+            else None
+        ),
         book_at=book_at if book_at is not None else book.timestamp,
     )

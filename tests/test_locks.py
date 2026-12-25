@@ -75,6 +75,14 @@ if paper:
         hold()
         return out
     orders.paper_buy_limits_problem = limits
+    # The time a commit ended, read before the lock is released: read after it,
+    # a busy machine can put a confirmed kill in between.
+    ended, commit = [0.0], orders._commit_paper
+    def timed(*a, **k):
+        out = commit(*a, **k)
+        ended[0] = time.monotonic()
+        return out
+    orders._commit_paper = timed
 else:
     def refresh(d, paper):
         fresh_live_snapshot(d)
@@ -105,7 +113,7 @@ if mode == "loop":
             (home / "last-refusal").write_text(str(e))
             time.sleep(0.0005)
             continue
-        log.write(json.dumps([time.monotonic(), p.guarded["mandate.max_notional_per_order"]]) + "\n")
+        log.write(json.dumps([ended[0], p.guarded["mandate.max_notional_per_order"]]) + "\n")
 else:
     for n in (1, 2):
         try:
