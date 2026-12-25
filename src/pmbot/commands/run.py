@@ -196,11 +196,14 @@ def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
     from ..eval.settle import sync_settlements
 
     s = sync_settlements(db)
-    return {
+    out: dict[str, Any] = {
         "checked": s.checked,
         "resolutions_recorded": s.resolutions_recorded,
         "positions_settled": s.positions_settled,
     }
+    if s.conflicts:
+        out["warning"] = f"{s.conflicts} market(s) pay something else than was booked"
+    return out
 
 
 def step_review(db: sqlite3.Connection) -> dict[str, int]:

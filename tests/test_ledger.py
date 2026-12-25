@@ -17,7 +17,6 @@ from pmbot.db.repo import (
     mark_edges_resolved,
     realized_pnl_today,
     recent_trades,
-    settle_position,
 )
 from pmbot.eval.backtest import run_backtest
 from pmbot.eval.brier import Forecast, brier_score, wilson
@@ -28,6 +27,7 @@ from pmbot.polymarket.types import PmOutcome
 from pmbot.research import ttl_seconds_for_end_date
 from pmbot.risk.mandate import check_mandate
 from pmbot.trading.bankroll import paper_balance
+from pmbot.trading.ledger import settle_position
 from pmbot.trading.orders import OrderRejectedError, OrderRequest, execute_order
 from pmbot.utils.bot_config import set_bot_setting
 
@@ -60,7 +60,7 @@ class TestPositions:
         assert p["shares"] == 200
         assert p["avg_price"] == pytest.approx(0.5)
         assert apply_sell_fill(db, "m1", "yes", 50, 0.7, True) == pytest.approx(10)
-        assert settle_position(db, p["id"], True) == pytest.approx(150 * 0.5 + 10)
+        assert settle_position(db, p["id"], True).pnl == pytest.approx(150 * 0.5 + 10)
         assert get_open_positions(db, True) == []
 
     def test_paper_balance_tracks_exposure(self) -> None:

@@ -18,6 +18,7 @@ from ..eval.forecast import (
 )
 from ..eval.kelly import KellyBacktest
 from ..eval.settle import sync_settlements
+from ..history.events import outcome_label
 from ..history.store import RESOLUTION, events
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_markets_by_ids
@@ -157,13 +158,32 @@ def handle_settle(db: sqlite3.Connection) -> CommandResult:
             )
             if s.resolutions_recorded or s.resolutions_unverified
             else ""
+        )
+        + (
+            f"\n  {s.splits_waiting} resolved 50/50: settled at $0.50 once a second reading, a day after the first, agrees"
+            if s.splits_waiting
+            else ""
+        )
+        + (
+            c.yellow(
+                f"\n  ⚠ {s.unclear} verified but not at a payout price yet: not settled"
+            )
+            if s.unclear
+            else ""
+        )
+        + (
+            c.red(
+                f"\n  ✗ {s.conflicts} now pay something else than was booked: nothing was changed, see `run --status`"
+            )
+            if s.conflicts
+            else ""
         ),
     )
 
 
 def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     cal = compute_calibration(db, a.paper)
-    if cal.n == 0:
+    if cal.n == 0 and not cal.splits:
         return CommandResult(
             cal,
             "No settled positions with a model view at entry yet. Trade (or paper-trade) analyzed markets, then run `settle` after they resolve.",
@@ -180,6 +200,15 @@ def handle_calibration(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
             f" ({cal.fees_unknown} positions with unknown fees)"
             if cal.fees_unknown
             else ""
+        ),
+        *(
+            [
+                c.dim(
+                    f"  {cal.splits} split at $0.50 a share: in the P&L, not in the scores"
+                )
+            ]
+            if cal.splits
+            else []
         ),
         "",
         format_table(
@@ -274,7 +303,8 @@ def render_ab_evaluation(ev: Any) -> str:
         ),
         f"  Pairs          {ev.sampled_pairs} sampled · {ev.scored_pairs} scored · {ev.unresolved} unresolved",
         f"  Not scored     {ev.missing_arm} missing or incomplete arm · {ev.not_point_in_time} not point-in-time · "
-        f"{sum(ev.other_hashes.values())} under other hashes",
+        f"{sum(ev.other_hashes.values())} under other hashes"
+        + (f" · {ev.split} split 50/50" if ev.split else ""),
         *(c.yellow(f"  ⚠ {w}") for w in ev.warnings),
     ]
     if ev.sampled_pairs == 0:
@@ -647,7 +677,8 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
         f"  Forecasts      {o.total_forecasts} over {o.unique_markets} market(s) · {o.resolved} scored · {o.unresolved} unresolved",
         f"  Not scored     {o.excluded_after_resolution} made after the close · "
         f"{o.excluded_in_play} made in play · "
-        f"{o.excluded_post_scheduled_end} made after the scheduled end",
+        f"{o.excluded_post_scheduled_end} made after the scheduled end"
+        + (f" · {o.excluded_split} split 50/50" if o.excluded_split else ""),
         *(c.yellow(f"  ⚠ {w}") for w in ev.warnings),
         "",
         c.bold("Scores (lower Brier / log loss is better; skill > 0 beats the market)"),
@@ -859,8 +890,8 @@ def handle_kelly_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResul
                             round(b.bankroll_at_entry, 2),
                             (
                                 ""
-                                if b.outcome_yes is None
-                                else ("YES" if b.outcome_yes else "NO")
+                                if b.payout_yes is None
+                                else outcome_label(b.payout_yes)
                             ),
                             "" if b.pnl is None else round(b.pnl, 2),
                             b.depth_truncated,
@@ -993,7 +1024,7 @@ def handle_exit_backtest(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult
                                 p.side,
                                 p.shares,
                                 p.entry,
-                                "YES" if p.outcome_yes else "NO",
+                                outcome_label(p.payout_yes),
                                 o.exit_at or "",
                                 o.exit_event_id or "",
                                 "" if o.exit_price is None else round(o.exit_price, 6),

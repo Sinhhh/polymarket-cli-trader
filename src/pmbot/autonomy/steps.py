@@ -30,7 +30,7 @@ from ..trading.orders import (
 )
 from ..utils.bot_config import bool_setting, num_setting
 from .epochs import sync_epoch
-from .reconcile import ReconcileResult, reconcile
+from .reconcile import ReconcileResult, find_anomalies, reconcile
 
 # Counted toward the entry quotas (§6.1); the rest never use quota.
 QUOTA_STATUSES = ("filled", "partial", "pending")
@@ -330,8 +330,11 @@ def degraded_reason(db: sqlite3.Connection, ctx: Cycle) -> str | None:
     ).fetchone()
     if prev is not None and prev["status"] in ("partial", "blocked"):
         return f"previous cycle #{prev['id']} was {prev['status']}"
-    if ctx.reconcile is not None and ctx.reconcile.anomalies:
-        return f"{len(ctx.reconcile.anomalies)} reconcile anomaly(ies)"
+    if ctx.reconcile is not None:
+        # Read again: this cycle's settlements may have found one.
+        blocking = [a for a in find_anomalies(db) if a.blocks_entries]
+        if blocking or any(a.blocks_entries for a in ctx.reconcile.anomalies):
+            return f"{len(blocking) or 1} reconcile anomaly(ies)"
     if ctx.research_blocked:
         return f"research blocked: {ctx.research_blocked}"
     tried = ctx.researched + ctx.research_failed

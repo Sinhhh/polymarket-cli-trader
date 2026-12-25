@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..db.schema import resolution_payout
 from ..history.store import RESOLUTION, REVIEW_OBSERVATION, events
 
 MIN_SAMPLE = 30  # resolved positions per source below which nothing is concluded
@@ -96,14 +97,21 @@ class Position:
     shares: float
     entry: float
     observations: list[Observation]
-    outcome_yes: bool | None
+    payout_yes: float | None
     closed_at: int | None
 
     @property
-    def won(self) -> bool | None:
-        if self.outcome_yes is None:
+    def payout_held(self) -> float | None:
+        """What one share of the side held paid (0.5: a split, not a win)."""
+        if self.payout_yes is None:
             return None
-        return self.outcome_yes == (self.side == "yes")
+        return self.payout_yes if self.side == "yes" else 1 - self.payout_yes
+
+    @property
+    def won(self) -> bool | None:
+        if self.payout_yes is None:
+            return None
+        return (self.payout_held or 0.0) > 0.5
 
     @property
     def cost(self) -> float:
@@ -111,9 +119,9 @@ class Position:
 
     @property
     def hold_pnl(self) -> float | None:
-        if self.won is None:
+        if self.payout_held is None:
             return None
-        return self.shares * ((1.0 if self.won else 0.0) - self.entry)
+        return self.shares * (self.payout_held - self.entry)
 
 
 @dataclass
@@ -133,8 +141,8 @@ class Outcome:
 
 def replay(rule: Rule, p: Position) -> Outcome:
     """Sell at the first observation that triggers the rule, if any."""
-    assert p.won is not None
-    payout = 1.0 if p.won else 0.0
+    payout = p.payout_held
+    assert payout is not None
     for o in p.observations:
         if o.gross_vwap is None or o.liquidatable_shares <= 0 or not rule.triggers(o):
             continue
@@ -201,14 +209,15 @@ def load_positions(
     db: sqlite3.Connection, *, since: int | None = None
 ) -> tuple[list[Position], dict[str, int]]:
     """Positions with their usable observations, and observations left out, by reason."""
-    resolved: dict[str, tuple[bool, int]] = {}
+    resolved: dict[str, tuple[float, int]] = {}
     for e in events(db, RESOLUTION):
         p = e["payload"]
-        if e["market_id"] is not None and isinstance(p.get("yes_won"), bool):
+        payout = resolution_payout(p)
+        if e["market_id"] is not None and payout is not None:
             closed = _num(p.get("closed_ts"))
             resolved.setdefault(
                 e["market_id"],
-                (p["yes_won"], int(closed) if closed is not None else e["timestamp"]),
+                (payout, int(closed) if closed is not None else e["timestamp"]),
             )
     excluded: dict[str, int] = {}
 
@@ -252,7 +261,7 @@ def load_positions(
                 shares=shares,
                 entry=entry,
                 observations=[],
-                outcome_yes=outcome,
+                payout_yes=outcome,
                 closed_at=closed_at,
             )
         pos.observations.append(

@@ -108,7 +108,10 @@ def _decision(d: dict[str, Any]) -> str:
 
 def render_autonomy(s: AutonomyStatus) -> list[str]:
     lines = [
-        c.red(f"  ✗ Anomaly: {a.detail} (entries blocked until it is resolved)")
+        c.red(
+            f"  ✗ Anomaly: {a.detail}"
+            + (" (entries blocked until it is resolved)" if a.blocks_entries else "")
+        )
         for a in s.anomalies[:5]
     ]
     if len(s.anomalies) > 5:

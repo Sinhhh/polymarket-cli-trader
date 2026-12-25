@@ -289,6 +289,24 @@ def test_paired_differences_roles_minus_single(always: None) -> None:
     assert any("does not decide" in w for w in ev.warnings)
 
 
+def test_a_split_market_is_counted_apart(always: None) -> None:
+    db = create_db(":memory:")
+    pair(db, "1", 0.6, 0.8, None)
+    store.record_event(
+        db,
+        store.RESOLUTION,
+        "1",
+        {"outcome": "SPLIT", "yes_won": None, "payout_yes": 0.5},
+    )
+    ev = ab_eval.evaluate_ab(db, days=30)
+    assert (ev.split, ev.scored_pairs, ev.unresolved, ev.not_point_in_time) == (
+        1,
+        0,
+        0,
+        0,
+    )
+
+
 def test_an_incomplete_arm_counts_against_coverage(always: None) -> None:
     db = create_db(":memory:")
     pair(db, "1", 0.6, 0.8, True, fail=("adversarial",))

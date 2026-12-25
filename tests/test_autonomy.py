@@ -17,7 +17,7 @@ import pytest
 from conftest import make_market
 from pmbot.autonomy import steps as auto
 from pmbot.autonomy.epochs import epoch_pnl, sync_epoch
-from pmbot.autonomy.reconcile import position_fill_shares, reconcile
+from pmbot.autonomy.reconcile import Anomaly, position_fill_shares, reconcile
 from pmbot.commands import run as run_mod
 from pmbot.commands import scan
 from pmbot.db import create_db, now_sec
@@ -994,7 +994,7 @@ def test_degraded_mode_on_each_condition(db: Any) -> None:
     ctx.research_blocked = "no credit"
     assert "research blocked" in (auto.degraded_reason(db, ctx) or "")
     ctx.research_blocked = None
-    ctx.reconcile = NS(anomalies=[1])
+    ctx.reconcile = NS(anomalies=[Anomaly("x", "x")])
     assert "anomaly" in (auto.degraded_reason(db, ctx) or "")
     ctx.reconcile = None
     db.execute(

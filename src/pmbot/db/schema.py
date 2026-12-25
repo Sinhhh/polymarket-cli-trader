@@ -604,9 +604,18 @@ def _link_legacy(db: sqlite3.Connection) -> None:
 
 def _event_payout(payload: str) -> float | None:
     try:
-        won = json.loads(payload).get("yes_won")
+        return resolution_payout(json.loads(payload))
     except (ValueError, AttributeError):
         return None
+
+
+def resolution_payout(payload: dict[str, Any]) -> float | None:
+    """What one YES share paid, from a RESOLUTION event: 1, 0 or 0.5 (a split).
+    Events from before 0.11.1 only have yes_won."""
+    paid = payload.get("payout_yes")
+    if isinstance(paid, int | float) and not isinstance(paid, bool):
+        return float(paid)
+    won = payload.get("yes_won")
     return float(won) if isinstance(won, bool) else None
 
 

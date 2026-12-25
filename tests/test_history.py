@@ -414,7 +414,7 @@ class TestResolution:
         assert asked[1] == []
         assert len(all_events(db, store.RESOLUTION)) == 1
 
-    def test_unverified_close_settles_positions_as_before_but_is_not_recorded(
+    def test_unverified_close_labels_edges_but_is_not_recorded(
         self, home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from pmbot.eval import settle
