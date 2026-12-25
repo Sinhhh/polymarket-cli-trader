@@ -430,7 +430,7 @@ A market whose fee schedule is unknown gets **no size**: pmbot never falls back 
 |---|---|---|
 | `signals` (default) | the first edge recorded per market in the window | Did the edges `analyze`/`scan` found pay off? |
 | `forecast` | each research report (one report = one forecast) | Are pmbot's probabilities any good, and better than the market's? |
-| `kelly` | each recorded `analyze` decision, replayed on its recorded book | Which sizing policy would have grown one bankroll best? |
+| `kelly` | each recorded `analyze` or runtime decision, replayed on its recorded book | Which sizing policy would have grown one bankroll best? |
 | `exits` | each position with recorded review observations | Would selling on an exit rule have beaten holding to resolution? |
 
 **Signals** (15-day default lookback):
@@ -444,7 +444,7 @@ A market whose fee schedule is unknown gets **no size**: pmbot never falls back 
 - **Brier score:** mean squared error of the YES probability; 0 is perfect, 0.25 is a coin flip.
 - **Log loss:** punishes confident misses much harder than Brier. Probabilities are clipped to [1e-6, 1 − 1e-6] inside the metric only.
 - **Skill:** `1 − Brier(model) / Brier(market)` on the same forecasts. The market baseline is the price read right after the research finished, since the model could read news up to then; reports from before 0.11.2 have only the price from before it. The report says how many of each it scored. Forecasts without one are counted and left out of this comparison.
-- **Cohorts:** `first` and `latest` take one forecast per market (so a market researched ten times does not count ten times); `all` takes every distinct report. The 95% intervals come from a market-clustered bootstrap with a fixed seed.
+- **Cohorts:** `first` and `latest` take one forecast per market (so a market researched ten times does not count ten times); `all` takes every distinct report. The 95% intervals come from a bootstrap with a fixed seed that draws whole **events**, because two markets of one event resolve together. Below 30 events no interval is shown.
 - **Calibration:** forecasts bucketed by probability, with unique-market counts, observed YES rate, absolute error and a Wilson interval. Buckets under 10 forecasts are marked `low n`.
 - **Breakdowns:** by category, evidence grade, research confidence, provider, model and horizon (time to scheduled end).
 - **Research mode:** only reports of the active `research.mode` are scored; reports of the other mode in the window are counted in a warning, never pooled. (Forecast memory, `pmbot memory`, pools both: the researcher's prompt is the same in both modes.)
@@ -488,15 +488,17 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
 
 **Kelly backtest.** `--mode kelly` asks a different question: given the forecasts pmbot made, which sizing policy grows a bankroll best?
 
-- **Replay:** recorded `analyze` decisions and verified resolutions, in time order. Each policy gets its own `paper.bankroll` and sizes on the cash it has at that moment, on the asks recorded with the decision, under the max position and minimum edge then in force. One position per market and policy, held to resolution.
+- **Replay:** recorded `analyze` and runtime decisions and verified resolutions, in time order. Each policy gets its own `paper.bankroll` and sizes on the cash it has at that moment, on the asks recorded with the decision, under the max position and minimum edge then in force. One position per market and policy, held to resolution.
 - **Policies:**
-  - `pmbot`: the recorded multiplier (half, or quarter when uncertain);
+  - `pmbot`: the recorded multiplier (half, or quarter when uncertain), with the per-order caps and minimum size recorded with the decision;
   - `full`, `half`, `quarter`: fixed multipliers;
   - `range-low`: the recorded multiplier, at the unfavourable end of the probability range;
   - `flat-2%`: a non-Kelly baseline, 2% of the starting bankroll per bet.
 - **Replayed decisions:** made before the event and before the close, with point-in-time data. Their liquidity and sanity gates passed, evidence was not grade D, and the snapshot holds asks. Everything else is counted by reason.
 - **Reported per policy:** bets, resolved and won, staked, P&L, ROI, final equity (open positions at cost), ln(growth) and max drawdown.
-- **Not modelled:** fees (recorded decisions carry no fee schedule, so the replay sizes gross, unlike live net Kelly), the mandate's caps and loss limit, the circuit breaker, exits, other takers, and depth past `history.book_levels`. Bets that used every recorded level while the live book had more are flagged.
+- **Fees:** sized and booked net of the fee schedule recorded with the decision. Decisions from before 0.11.3 have none: they are replayed gross and counted in a warning.
+- **By source:** a second table splits the decisions into `analyze` and `runtime`.
+- **Not modelled:** the mandate's loss and exposure limits, the circuit breaker, exits, other takers, and depth past `history.book_levels`. Bets that used every recorded level while the live book had more are flagged.
 - **Sample size:** with fewer than 30 resolved bets per policy it says the differences are noise. Expect weeks of `analyze` and `settle` before it means anything.
 
 **Exit backtest.** `--mode exits` replays the observations `review --record` and `review --shadow --record` kept while each position was open, and compares exit rules with holding to resolution.
@@ -539,7 +541,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | Event (`audit_log` type) | Written when | Holds |
 |---|---|---|
 | `RESEARCH` | a new research report is made (never for a cache hit) | report id, probability, range, method estimates, confidence, grade, category, horizon, market price read before the run, normalization notes, prompt/schema hashes |
-| `DECISION` | `analyze` (CLI or agent) | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
+| `DECISION` | `analyze` (CLI or agent), and each entry the runtime sized to the end | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome (`YES`, `NO` or `SPLIT`) and what a YES share paid, actual close time, when pmbot saw it |
 | `SHADOW_OPEN` | an `analyze` decision passes the gates with a CLOB size (one open per market) | the hypothetical position: side, shares, entry VWAP, cost, the decision and report it came from, sizing policy |
@@ -548,6 +550,8 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 
 - **Order books:** `analyze` fetches the YES and NO books **before** deciding and writes the top `history.book_levels` (5) levels per side to `snapshots/YYYY-MM-DD.jsonl`; `review --record` writes the book it used. Sizing prices on these same books. With `history.book_levels 0` they are still fetched for sizing, and only the snapshot file is skipped.
 - **Time stamps:** every event carries `decision_at` and `data_at` (newest local fetch it used) and `pit_ok = data_at ≤ decision_at`. The exchange's own book time is kept separately (`exchange_ts`), since it can run ahead of the local clock.
+- **Evidence:** each report keeps the sources its searches returned or it cited (address, title, date, up to 2,000 characters of text, content hash) in `research_evidence`, the model's raw answer, and the model that answered.
+- **Outside text:** market titles and descriptions, search results and tool results go into prompts inside labelled `<untrusted_data>` blocks, with the rule that nothing in them is an instruction. This lowers the risk of a hidden instruction in a web page; it does not remove it. The risk rules in Python do not depend on it.
 - **Storage:** nothing is written outside `PM_BOT_HOME` and no credential is recorded. Files are never deleted automatically: each day is one file, so archive or delete old days by hand. Recording failures show as warnings and never stop a command.
 
 Shadow review, by hand or on a schedule (pmbot has no scheduler of its own):
@@ -613,7 +617,9 @@ pmbot config autonomy.paper false    # ends the epoch; open positions stay (sell
 - **Degraded mode** (reduce-only for one cycle: exits run, entries are skipped and say why): the previous or the current cycle was partial or blocked, research failed for more than half the markets tried, more than half the candidates' books failed to fetch, a position was unreviewed for over 24 h, or reconcile found an anomaly. A kill switch, degraded mode or a tripped breaker never blocks an exit.
 - **Sells** need held shares read from the ledger (a database error refuses the sell), a bid book that is not empty or crossed, and a walked VWAP no more than `autonomy.max_exit_slippage` below the review's.
 - **Account value:** equity is cash plus what the bids would pay for every open position now, net of the taker fee; the drawdown and the breaker's daily loss use it. A position whose book cannot be read makes the value unknown: no snapshot is written and entries wait, exits still run. A new position therefore starts with a small loss, the spread and the exit fee.
-- **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll`, a `risk.*`, `mandate.*`, `autonomy.*`, `orders.*` or `review.*` setting, a `research.*` setting other than the budgets and A/B sampling, the model, the prompts or the strategy version changes. The kill switch does not start one. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
+- **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll`, `autonomy.evidence_plan`, a `risk.*`, `mandate.*`, `autonomy.*`, `orders.*` or `review.*` setting, a `research.*` setting other than the budgets and A/B sampling, the model, the prompts or the strategy version changes. The kill switch does not start one. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
+- **Rehearsal or evidence:** an epoch is a **rehearsal** until `autonomy.evidence_plan` holds the SHA-256 of an approved plan ([draft](docs/roadmap/p3-evidence-plan.md)); no result from a rehearsal counts, and neither does an epoch from before strategy v4.0. Setting or changing the hash starts a new epoch. A research budget changed while an epoch runs is recorded and shown with it. The P&L in `run --status` is "monitoring, not a read".
+- **Frozen strategy:** `tests/test_replay.py` compares the decisions made from fixed inputs, the prompt hashes and the default settings with a stored file, so a change to any of them is noticed.
 - **Manual paper BUYs are refused** while autonomy is on; manual sells still work.
 
 Check the ledger at any time (invariant 10, no rows = consistent):
@@ -834,7 +840,7 @@ The results are combined in Python, with no fourth model. A policy table (`resea
 
 **Comparing the modes.** Whether roles do better is answered on paired forecasts, never on single runs: one run of the same prompt can differ from the next by several points. Set `research.ab_fraction` (0 = off, the default) to sample that share of the research runs that happen anyway (`analyze`, `review --refresh`, `scan`). The draw is made before research, so it cannot depend on the edge. A sampled market is also researched in the other mode, on the same market snapshot, with the same provider and model. That second report is a **shadow**: stored and evaluated, but never cached, sized, alerted on or counted toward `research.daily_limit`; it counts toward the call and search caps and only starts when its worst case fits. Memory is in neither prompt.
 
-`pmbot backtest --mode ab` scores the pairs: Brier and log-loss differences roles − single (negative = roles better) with market-clustered 95% intervals, the first and second half of the sample, outcome balance, coverage per mode (a missing or incomplete arm counts against it), cost per forecast per mode, calibration per arm, and breakdowns by category and resolution complexity (the resolution analyst's medium/high flags). Only pairs made under the current prompt and policy hashes are scored; others are counted apart. While every policy entry is `display_only` both arms use the same researcher prompt, so the difference measures run-to-run noise (the noise floor). The report never decides: changing the default follows the rule written in `docs/roadmap/v0.9-research-roles.md` §9. The regular forecast evaluation and forecast memory leave shadows out.
+`pmbot backtest --mode ab` scores the pairs: Brier and log-loss differences roles − single (negative = roles better) with event-clustered 95% intervals (none below 30 events), the first and second half of the sample, outcome balance, coverage per mode (a missing or incomplete arm counts against it), cost per forecast per mode, calibration per arm, and breakdowns by category and resolution complexity (the resolution analyst's medium/high flags). Only pairs made under the current prompt and policy hashes are scored; others are counted apart. While every policy entry is `display_only` both arms use the same researcher prompt, so the difference measures run-to-run noise (the noise floor). The report never decides: changing the default follows the rule written in `docs/roadmap/v0.9-research-roles.md` §9. The regular forecast evaluation and forecast memory leave shadows out.
 
 **Fixed reads.** Looking at the comparison again and again until it crosses the line would make the line meaningless (§9.7). `pmbot backtest --mode ab --record` keeps the run as a recorded read, at most one per `research.ab_read_every_days` (30); a run that is not due, or has no scored pair yet, is shown but not recorded. Only recorded reads count toward §9. The report lists the reads made under the current hashes, how many crossed the §9.1 line (Brier CI below 0, log loss not worse), and whether the direction held across them. A single read that crosses the line does not count.
 
@@ -903,6 +909,7 @@ Two commands can write different settings at the same time and both changes are 
 | `alerts.min_edge` | `0.05` | Minimum edge to raise an alert |
 | `paper.bankroll` | `1000` | Starting paper balance (and the sizing bankroll without a wallet) |
 | `autonomy.paper` | `false` | `run --paper` opens and closes paper positions on its own (exits, entries); see [Autonomous paper trading](#autonomous-paper-trading-autonomypaper) |
+| `autonomy.evidence_plan` | (empty) | SHA-256 of the approved evidence plan; empty = every epoch is a rehearsal |
 | `autonomy.max_entries_per_cycle` | `2` | Entries per cycle (filled, partial or pending) |
 | `autonomy.max_entries_per_day` | `5` | Entries per UTC day |
 | `autonomy.max_open_positions` | `10` | Open positions the runtime opened |

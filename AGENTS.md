@@ -78,8 +78,8 @@ backtesting, and a conversational agent. Python 3.11+.
   hand (`pmbot search`, `pmbot market <slug>`, `pmbot book <slug>`). Read
   commands need no keys.
 - Run `pytest`, `ruff check` and `mypy` before pushing. CI
-  (`.github/workflows/ci.yml`) runs the same checks on Python 3.11 and 3.12
-  for every push to `master` and every pull request.
+  (`.github/workflows/ci.yml`) runs the same checks on Python 3.11 and 3.12,
+  and the tests again on SQLite 3.37 (keep SQL valid there), for every push to `master` and every pull request.
 
 ## Coding Style & Conventions
 
@@ -445,6 +445,18 @@ around silently:
 - Changing a guarded setting, the model, a prompt or `STRATEGY_VERSION` starts a
   new epoch at the next cycle (`autonomy/epochs.py`); the kill switch does not;
   P&L belongs to the epoch on `positions.epoch_id`.
+- An epoch is evidence only with `autonomy.evidence_plan` set and a strategy version
+  of v4 or later; otherwise it is a rehearsal. The plan file is hashed: never edit an
+  approved `docs/roadmap/p3-evidence-plan.md`.
+- `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
+  A failure means the change alters decisions. Do not regenerate
+  `tests/data/replay_v4.json` to get green: that needs the user's approval, a
+  `STRATEGY_VERSION` bump and a new epoch.
+- Text pmbot did not write (market fields, search results, another model's answer,
+  tool results) enters a prompt only through `llm/untrusted.block`.
+- Intervals resample whole events (`eval/clusters.py`), and none is shown below 30.
+- A runtime entry's `DECISION` event is written in the same transaction as its
+  decision row, with `commands/analyze.build_decision`, the only builder.
 - `commit_prepared` refusals `kill_switch`, `settings_changed` and `lock_busy` are
   `blocked = 1`: the report is decided again. A failed read or a moved book is
   `retryable = 1`, at most 3 tries per report; every other refusal is final.
