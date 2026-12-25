@@ -4,7 +4,7 @@ AI-powered Polymarket trading CLI that finds edge and executes trades — a Pyth
 
 Runs deep fundamental research on every market — independent probability estimates, ranked price drivers, catalyst calendars — then computes edge as the spread between model probability and the live order book. Signals are sized using half-Kelly (quarter-Kelly when the estimate is uncertain) and filtered through a 6-gate risk engine, a circuit breaker and a hard mandate / kill switch before a dollar is risked.
 
-Research runs on the LLM you choose: Claude (default `claude-sonnet-5-6`) with Anthropic's server-side web search, or any OpenAI-compatible model plus Tavily. The model is never shown the market price, so its estimate stays independent.
+Research runs on the LLM you choose: Claude (default `claude-sonnet-5-6`) with Anthropic's server-side web search or Tavily, or any OpenAI-compatible model plus Tavily. The model is never shown the market price, so its estimate stays independent.
 
 > ⚠️ Prediction-market trading can lose money. Polymarket is not available in every jurisdiction — check that you are allowed to use it. Start in paper mode with a dedicated, small wallet. Nothing here is financial advice.
 
@@ -810,7 +810,7 @@ chmod 600 ~/.polymarket-bot/.env
 | `XAI_API_KEY` | xAI (Grok) |
 | `OPENROUTER_API_KEY` | OpenRouter (multi-model) |
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
-| `TAVILY_API_KEY` | Tavily web search for non-Claude research and the agent |
+| `TAVILY_API_KEY` | Tavily web search for non-Claude research, for Claude with `research.search tavily`, and for the agent |
 
 > **Note:** Live trading is opt-in. A private key alone does not make orders live: pass `--live`, or set `PM_BOT_LIVE=true`. Every order still asks for confirmation unless `--yes`.
 >
@@ -820,7 +820,7 @@ chmod 600 ~/.polymarket-bot/.env
 
 Each research run is one LLM call with web search, billed by your provider. Reports are cached with tiered TTLs based on time to the market's end date (≤ 24h → 1h, ≤ 7d → 6h, else `research.max_age_hours`). A cached report also goes stale when the market has moved more than `research.max_price_move` (5pp) since it was made: the bot researches it again, and `analyze` shows why. Past the daily cap the stale report is still shown, with a warning. Use `--refresh` to force a fresh report. Cap the runs per UTC day with `config research.daily_limit <n>`; past the cap, `scan` falls back to cached reports. Claude requests opt into server-side refusal fallbacks (`fallbacks: "default"`).
 
-The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
+The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. When every Tavily search of a run fails, the run fails and no forecast is made; a rejected Tavily key or a spent credit limit stops research for the scan and is charged nothing. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
 
 Two more caps count what research actually costs: `research.max_llm_calls_per_day` (250) and `research.max_web_searches_per_day` (400). Before a run starts, pmbot checks that its worst case fits what is left today (a Claude research call can continue up to 4 times and search up to 8 times); a run that might not fit is refused, never cut off midway. What each run used is recorded. A failed run is charged its worst case, because what it used is unknown, and its reason is kept: `research_usage.error` and a `RESEARCH_FAILED` audit. `pmbot run --status` lists today's failures, so a cron run that fails leaves more than a spent budget. `research.daily_limit` keeps counting markets.
 
@@ -874,6 +874,8 @@ Two commands can write different settings at the same time and both changes are 
 | `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange, resolved/redeemable positions excluded; unreadable → buys refused) |
 | `mandate.kill_switch` | `false` | Kept for older installs: `true` also turns the switch on. Setting it runs `kill` or `resume` |
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
+| `research.search` | `provider` | Where Claude's web results come from. `provider`: Anthropic's web search tool, paid per search. `tavily`: two Tavily searches put in the prompt (needs `TAVILY_API_KEY`), much cheaper with a small model. Other models always use Tavily |
+| `research.tavily_depth` | `advanced` | Tavily search depth: `advanced` (2 credits a search) or `basic` (1). A market takes two searches |
 | `research.daily_limit` | `50` | Markets researched per UTC day, whatever `research.mode` |
 | `research.mode` | `single` | `single` (one research call) or `roles` (researcher + resolution analyst + adversarial reviewer; see [Research roles](#research-roles)) |
 | `research.max_llm_calls_per_day` | `250` | Provider calls per UTC day, continuations included; a run is refused before it starts if its worst case would not fit |
