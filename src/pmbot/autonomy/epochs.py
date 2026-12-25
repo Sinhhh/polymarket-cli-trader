@@ -27,7 +27,7 @@ from ..utils.bot_config import (
 
 
 def epoch_values() -> dict[str, Any]:
-    from ..history.versions import STRATEGY_VERSION, role_hashes
+    from ..history.versions import STRATEGY_VERSION, role_hashes, search_hash
     from ..llm.providers import current_model
 
     return {
@@ -35,6 +35,7 @@ def epoch_values() -> dict[str, Any]:
         "model": current_model(),  # the setting may be empty and .env decide
         "strategy_version": STRATEGY_VERSION,
         "prompt_hashes": role_hashes(),
+        "search_hash": search_hash(),
     }
 
 

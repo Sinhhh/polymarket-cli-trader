@@ -464,6 +464,9 @@ class ResearchSubject:
     end_date: str | None
     resolution_source: str | None
     category: str | None
+    # Market and event slug: not for prompts, only to recognise copies of the
+    # market's own page among search results.
+    slugs: tuple[str, ...] = ()
 
 
 class ResearchProvider(Protocol):
