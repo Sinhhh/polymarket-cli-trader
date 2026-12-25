@@ -148,8 +148,17 @@ backtesting, and a conversational agent. Python 3.11+.
   (`config_problem()`), `check_mandate` refuses every BUY. Every numeric
   setting needs an entry in `SETTING_RANGES` (a test enforces it); a stored value
   outside it, or a contradicting pair (`_pair_problems`), is a config problem too. Writes are refused
-  then too. The kill switch is read with `mandate.kill_switch_on()`: only a
-  stored `false` releases it, never a fallback to the default.
+  then too. Every write goes through `set_bot_setting`/`change_setting`, which
+  re-read the file under `config.lock`. A new setting is guarded unless it is
+  added to `UNGUARDED`; guarded ones are written under `order.lock`.
+- The kill switch is the `KILL` file (`risk/mandate.py`), read with
+  `kill_switch_on()`; anything that cannot be read counts as on. The older
+  `mandate.kill_switch` setting still turns it on.
+- **Lock order: `order.lock`, `config.lock`, database** (`utils/locks.py`). A lock
+  may be skipped, never taken out of order. `commit_prepared` holds `order.lock`
+  for every BUY and uses one copy of the settings, read from disk inside it. No
+  other network call belongs under it than the live POST and its read-back.
+  Sells and cancels never take it.
 - A stale research report (`cache_stale_reason`) is never a fresh signal:
   `scan` (with `--dry-run`, or past the research budget) shows it marked
   stale, and raises no alert, records no edge row and no scan signal from it.
@@ -433,9 +442,15 @@ around silently:
   blocks entries.
 - Exits touch only open paper positions with `source = 'runtime'`, for their
   ledger shares at the time of the sell.
-- Changing `paper.bankroll` or a `risk.*`, `mandate.*`, `autonomy.*` setting
-  starts a new epoch at the next cycle (`autonomy/epochs.py`, `GUARDED_PREFIXES`);
+- Changing a guarded setting, the model, a prompt or `STRATEGY_VERSION` starts a
+  new epoch at the next cycle (`autonomy/epochs.py`); the kill switch does not;
   P&L belongs to the epoch on `positions.epoch_id`.
+- `commit_prepared` refusals `kill_switch`, `settings_changed` and `lock_busy` are
+  `blocked = 1`: the report is decided again. `OrderUnknownError` fails the step.
+- Money is booked only through `ledger.settle_position`, at `settle.payout_reading`
+  (never `resolved_yes`, which only labels edges). A `settlements` row exists if
+  and only if its position is settled. A split (0.5) is money, never a won or lost
+  forecast: read outcomes with `schema.resolution_payout`.
 - Invariant 10 (positions, orders and decisions agree with the fills) is
   asserted after every test in `tests/test_autonomy.py`, including `kill -9` runs.
 

@@ -73,7 +73,7 @@ Each research run counts against `research.daily_limit` (markets) and the daily 
 `watch` runs until interrupted; only start it with a timeout or in the background, and stop it yourself.
 
 ### Learning Loop (local-state-changing, free)
-- `pmbot settle` — settle resolved positions, label edge history, record verified outcomes
+- `pmbot settle` — settle positions at the payout the exchange verified (a 50/50 split only after a second reading a day later), label edge history, record verified outcomes
 - `pmbot calibration --paper`, `pmbot backtest --days 30 --min-edge 5`
 - `pmbot backtest --mode forecast --json` — forecast quality of every research report (Brier, log loss, skill vs. the market, calibration). Lead with its `warnings`. Forecast skill is not profit; with fewer than ~30 resolved markets, say the result is anecdotal.
 - `pmbot backtest --mode kelly --json` — sizing policies (pmbot's, full/half/quarter Kelly, range-low, flat 2%) replayed on recorded decisions and books, held to resolution, gross of fees. Lead with its `warnings`. Its P&L is hypothetical; with fewer than 30 resolved bets per policy the ranking is noise.
@@ -88,7 +88,7 @@ Each research run counts against `research.daily_limit` (markets) and the daily 
 - Buy: `pmbot buy <ref> <shares> <price> <yes|no> --paper --yes --json`
 - Sell: `pmbot sell <ref> <shares> <price> <yes|no> --paper --yes --json`
 - Cancel (live only): `pmbot cancel <order_id> --json`, or every open order: `pmbot cancel --all --json`
-- Halt new exposure: `pmbot kill "<reason>"` (refuses buys; sells and cancels still work), then `pmbot cancel --all --json` so resting buys cannot fill; resume: `pmbot resume`
+- Halt new exposure: `pmbot kill "<reason>"` (refuses buys; sells and cancels still work; with `--json`, `confirmed: false` means one BUY may still complete, so run it again), then `pmbot cancel --all --json` so resting buys cannot fill; resume: `pmbot resume`
 
 Prices accept decimals or cents: `0.42` and `42` both mean $0.42 = 42% implied probability. Without a price the order is marketable, capped at the touch ± `--slippage` (default 2¢).
 
