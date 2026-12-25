@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "polymarket-trading-bot-cli"
-version = "0.11.2"
+version = "0.11.2.1"
 description = "AI-powered Polymarket trading CLI: research, edge, half-Kelly sizing, 5-gate risk engine"
 readme = "README.md"
 requires-python = ">=3.11"
