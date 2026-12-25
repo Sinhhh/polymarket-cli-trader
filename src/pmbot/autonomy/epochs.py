@@ -3,7 +3,9 @@
 An epoch starts when autonomy.paper is turned on, and whenever a guarded setting
 (utils/bot_config), the model, the prompts or STRATEGY_VERSION changes while it is
 on. The kill switch does not: it stops buying, not how decisions are made. The
-runtime checks at the start of every cycle. A position's P&L belongs to the
+runtime checks at the start of every cycle. An epoch is `evidence` only when
+autonomy.evidence_plan holds the hash of the approved plan; without one it is a
+`rehearsal`, and no result from it counts (roadmap v0.11.1 §10.2). A position's P&L belongs to the
 epoch whose BUY fill opened it (positions.epoch_id), wherever it closes."""
 
 from __future__ import annotations
@@ -16,7 +18,12 @@ from typing import Any
 
 from ..db import now_sec
 from ..db.repo import audit, get_open_positions
-from ..utils.bot_config import bool_setting, guarded_settings
+from ..utils.bot_config import (
+    RESEARCH_BUDGET,
+    bool_setting,
+    get_bot_setting,
+    guarded_settings,
+)
 
 
 def epoch_values() -> dict[str, Any]:
@@ -35,6 +42,56 @@ def epoch_is_current(db: sqlite3.Connection) -> bool:
     """Whether the epoch in progress, if any, was started under what is set now."""
     e = open_epoch(db)
     return e is None or e["settings_hash"] == settings_hash(epoch_values())
+
+
+EVIDENCE_FROM = 4  # epochs of an older strategy version are never evidence
+
+
+def evidence_plan(settings_json: str) -> str | None:
+    """The approved plan an epoch was started under, or None: a rehearsal."""
+    try:
+        values = json.loads(settings_json)
+        major = int(str(values["strategy_version"]).lstrip("v").split(".")[0])
+        plan = values.get("autonomy.evidence_plan")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return str(plan) if plan and major >= EVIDENCE_FROM else None
+
+
+_BUDGET = "autonomy_research_budget"  # meta key: the values this epoch last ran with
+
+
+def _note_budget(db: sqlite3.Connection, epoch_id: int) -> None:
+    """Record a research budget that changed within an epoch. It starts no epoch,
+    but it changes which markets are looked at, so a result must report it."""
+    now = {k: get_bot_setting(k) for k in RESEARCH_BUDGET}
+    r = db.execute("SELECT value FROM meta WHERE key = ?", (_BUDGET,)).fetchone()
+    last = json.loads(r[0]) if r else {}
+    old = last.get("values") or {}
+    if last.get("epoch_id") == epoch_id:
+        changed = {k: [old.get(k), v] for k, v in now.items() if old.get(k) != v}
+        if not changed:
+            return
+        audit(
+            db,
+            "RESEARCH_BUDGET_CHANGED",
+            None,
+            {"epoch_id": epoch_id, "changed": changed},
+        )
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        (_BUDGET, json.dumps({"epoch_id": epoch_id, "values": now})),
+    )
+
+
+def _budget_changes(db: sqlite3.Connection) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for (payload,) in db.execute(
+        "SELECT payload FROM audit_log WHERE type = 'RESEARCH_BUDGET_CHANGED'"
+    ):
+        e = json.loads(payload)["epoch_id"]
+        out[e] = out.get(e, 0) + 1
+    return out
 
 
 def settings_hash(values: dict[str, Any]) -> str:
@@ -85,7 +142,16 @@ def _start(db: sqlite3.Connection, values: dict[str, Any]) -> int:
         ),
     )
     epoch_id = int(cur.lastrowid or 0)
-    audit(db, "AUTONOMY_EPOCH_STARTED", None, {"epoch_id": epoch_id})
+    audit(
+        db,
+        "AUTONOMY_EPOCH_STARTED",
+        None,
+        {
+            "epoch_id": epoch_id,
+            "evidence_plan": values.get("autonomy.evidence_plan") or None,
+            "research_budget": {k: get_bot_setting(k) for k in RESEARCH_BUDGET},
+        },
+    )
     return epoch_id
 
 
@@ -102,10 +168,13 @@ def sync_epoch(db: sqlite3.Connection) -> int | None:
             return None
         values = epoch_values()
         if current is not None and current["settings_hash"] == settings_hash(values):
-            return int(current["id"])
-        if current is not None:
-            _end(db, int(current["id"]), "settings changed")
-        return _start(db, values)
+            epoch_id = int(current["id"])
+        else:
+            if current is not None:
+                _end(db, int(current["id"]), "settings changed")
+            epoch_id = _start(db, values)
+        _note_budget(db, epoch_id)
+        return epoch_id
 
 
 # --- P&L by epoch ------------------------------------------------------------------
@@ -117,6 +186,9 @@ class EpochPnl:
     started_at: int
     ended_at: int | None
     end_reason: str | None
+    kind: str = "rehearsal"  # or "evidence"
+    evidence_plan: str | None = None
+    budget_changes: int = 0  # research budgets changed while it ran
     positions: int = 0
     open_positions: int = 0
     realized: float = 0.0
@@ -145,8 +217,18 @@ def epoch_pnl(
     anomaly are counted and left out."""
     marks, anomalous = marks or {}, anomalous or set()
     out = []
+    budget = _budget_changes(db)
     for e in db.execute("SELECT * FROM autonomy_epochs ORDER BY id DESC"):
-        r = EpochPnl(e["id"], e["started_at"], e["ended_at"], e["end_reason"])
+        plan = evidence_plan(e["settings_json"])
+        r = EpochPnl(
+            e["id"],
+            e["started_at"],
+            e["ended_at"],
+            e["end_reason"],
+            kind="evidence" if plan else "rehearsal",
+            evidence_plan=plan,
+            budget_changes=budget.get(e["id"], 0),
+        )
         for p in db.execute(
             "SELECT * FROM positions WHERE paper = 1 AND source = 'runtime' AND epoch_id = ?",
             (e["id"],),

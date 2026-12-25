@@ -85,6 +85,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
     "autonomy.max_entry_slippage": 0.02,  # an entry decided again because the book moved may raise its limit by at most this
     "autonomy.max_exit_slippage": 0.02,  # an exit walked VWAP this far below the review's value is refused (book moved)
+    "autonomy.evidence_plan": "",  # SHA-256 of the approved evidence plan; empty = the epoch is a rehearsal and nothing in it counts
 }
 
 
@@ -244,6 +245,17 @@ UNGUARDED: frozenset[str] = frozenset(
         "alerts.min_edge",
     }
 )
+# Unguarded, yet they change which markets are looked at: the runtime records a
+# change to one of them, to be reported with the result (roadmap v0.11.1 §10.3).
+RESEARCH_BUDGET: tuple[str, ...] = (
+    "research.daily_limit",
+    "research.max_llm_calls_per_day",
+    "research.max_web_searches_per_day",
+    "research.ab_fraction",
+    "runtime.scan_limit",
+    "runtime.closing_within_days",
+    "scan.min_liquidity",
+)
 SETTING_LOCK_WAIT = 15.0  # seconds
 
 
@@ -340,8 +352,20 @@ def parse_active_hours(v: str) -> tuple[int, int] | None:
     return start, end
 
 
+def parse_plan_hash(v: str) -> str:
+    """autonomy.evidence_plan: "" or a SHA-256 in lower-case hex."""
+    if v and not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise ValueError(
+            f'expected the SHA-256 of the plan file (`sha256sum <file>`), got "{v}"'
+        )
+    return v
+
+
 # Text settings with a format: key -> parser that raises ValueError.
-SETTING_FORMATS: dict[str, Any] = {"runtime.active_hours": parse_active_hours}
+SETTING_FORMATS: dict[str, Any] = {
+    "runtime.active_hours": parse_active_hours,
+    "autonomy.evidence_plan": parse_plan_hash,
+}
 
 
 def _format_problem(key: str, v: Any) -> str | None:
