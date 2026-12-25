@@ -4,7 +4,12 @@ import sqlite3
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from ..db.repo import fees_paid_since, get_open_positions, settled_positions
+from ..db.repo import (
+    AccountUnknownError,
+    fees_paid_since,
+    get_open_positions,
+    settled_positions,
+)
 from ..polymarket.types import PmBalance
 from ..risk.circuit_breaker import take_snapshot
 from ..utils.bot_config import num_setting
@@ -53,7 +58,10 @@ def get_bankroll(db: sqlite3.Connection, paper: bool) -> Bankroll:
             return Bankroll(max(0.0, b.cash), "paper", b, v.problem)
         b = replace(b, positions_value=v.value, portfolio_value=b.cash + v.value)
         # The paper account has its own drawdown / daily P&L history: never the live one.
-        snap = take_snapshot(db, b, "paper", fee_incomplete=v.fee_incomplete)
+        try:
+            snap = take_snapshot(db, b, "paper", fee_incomplete=v.fee_incomplete)
+        except AccountUnknownError as e:
+            return Bankroll(max(0.0, b.cash), "paper", b, str(e))
         db.executemany(
             "UPDATE position_marks SET snapshot_id = ? WHERE id = ? AND snapshot_id IS NULL",
             [(snap["id"], i) for i in v.mark_ids],
@@ -77,5 +85,5 @@ def refresh_risk_snapshot(db: sqlite3.Connection, paper: bool) -> Bankroll:
         raise RuntimeError("no live wallet is configured")
     b = get_bankroll(db, paper)
     if b.problem:
-        raise RuntimeError(b.problem)
+        raise AccountUnknownError(b.problem)
     return b

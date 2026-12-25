@@ -6,7 +6,6 @@ from __future__ import annotations
 import ast
 import json
 import sqlite3
-import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -456,20 +455,6 @@ def test_an_untrustworthy_bid_book_refuses_a_runtime_sell(
         prepare_order(db, req(source="runtime", action="sell", shares=p["shares"]))
 
 
-def test_a_stale_book_refuses_a_runtime_sell(db: Any, monkeypatch: Any) -> None:
-    import pmbot.trading.orders as orders
-
-    p = _runtime_position(db, monkeypatch)
-    real = orders.fetch_order_book
-    monkeypatch.setattr(
-        orders,
-        "fetch_order_book",
-        lambda a: replace(real(a), timestamp=(time.time() - 120) * 1000),
-    )
-    with pytest.raises(OrderRejectedError, match="old"):
-        prepare_order(db, req(source="runtime", action="sell", shares=p["shares"]))
-
-
 # --- prepare and commit ------------------------------------------------------------
 
 
@@ -545,7 +530,10 @@ def test_a_refusal_that_is_not_about_the_report_is_decided_again(
     monkeypatch.setattr(auto, "prepare_order", prepare)
     cycle(db)
     assert runtime_positions(db) == []  # the second market is stopped as well
-    assert {(d["status"], d["blocked"]) for d in decisions(db)} == {("skipped", 1)}
+    want = ("skipped", 1, 0) if what == "kill" else ("rejected", 0, 1)
+    assert {(d["status"], d["blocked"], d["retryable"]) for d in decisions(db)} == {
+        want
+    }
     if what == "kill":
         release_kill_switch()
     elif what == "lock":
@@ -865,7 +853,7 @@ def test_a_shadow_report_is_never_a_candidate(db: Any, monkeypatch: Any) -> None
         rows=[NS(market_id="501", stale=None, report_id=1)],
         markets={"501": make_market()},
     )
-    assert auto._candidates(db, ctx)[0] == []
+    assert auto._candidates(db, ctx, 1000)[0] == []
 
 
 # --- status --------------------------------------------------------------------------
@@ -891,9 +879,9 @@ sys.path.insert(0, {tests!r})
 os.environ["PM_BOT_HOME"] = {home!r}
 os.environ["PM_BOT_PAPER"] = "true"
 from types import SimpleNamespace as NS
-from conftest import make_market
+from conftest import fees_agree, make_market
 from test_history import Prov
-import pmbot.polymarket.clob_fees as clob_fees
+import pmbot.trading.ai_policy as ai_policy
 import pmbot.research as research
 from pmbot.autonomy import steps as auto
 from pmbot.commands import run as run_mod, scan
@@ -907,7 +895,7 @@ m = make_market()
 book = NS(asset_id="yes-asset", timestamp=None,
           bids=[NS(price="0.48", size="1000")], asks=[NS(price="0.52", size="100000")])
 set_public_client_for_tests(NS(get_order_book=lambda **_: book))
-clob_fees.fee_schedule_mismatch = lambda mk: None
+ai_policy.check_fee_schedule = fees_agree
 p = Prov()
 research.create_research_provider = scan.create_research_provider = lambda model=None: p
 def fetch(ids, *, closed=None):

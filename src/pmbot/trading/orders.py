@@ -22,7 +22,13 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 from ..db import now_sec
-from ..db.repo import audit, find_open_position, get_open_positions, snapshot_mode
+from ..db.repo import (
+    AccountUnknownError,
+    audit,
+    find_open_position,
+    get_open_positions,
+    snapshot_mode,
+)
 from ..polymarket.fresh import fresh_market
 from ..polymarket.normalize import is_tradable, market_probability, num, round_to
 from ..polymarket.public import fetch_order_book
@@ -51,6 +57,7 @@ from .bankroll import paper_balance, refresh_risk_snapshot
 from .execution import ExecutionEstimate, pretrade_estimate
 from .fees import fee_total, fill_fee, params_to_json
 from .ledger import (
+    DatabaseBusyError,
     atomic,
     create_order,
     fills_for,
@@ -117,6 +124,15 @@ class OrderRejectedError(Exception):
     pass
 
 
+class ReadFailedError(OrderRejectedError):
+    """Something the order needs could not be read while it was prepared. No
+    order row exists and nothing was sent."""
+
+
+class SizeChangedError(OrderRejectedError):
+    """The book moved: Kelly now gives fewer shares than the order asks for."""
+
+
 class OrderUnknownError(OrderRejectedError):
     """The order may or may not be on the exchange (timeout after submit).
     Never resubmit: `pmbot sync` finds it."""
@@ -171,8 +187,8 @@ class PreparedOrder:
 
 class CommitRefusedError(OrderRejectedError):
     """commit_prepared re-checked local state and refused: nothing was written.
-    `code` is stale_prepare, held_changed, limits_changed, kill_switch,
-    settings_changed or lock_busy."""
+    `code` is stale_prepare, held_changed, limits_changed, timing, kill_switch,
+    settings_changed, lock_busy or db_busy."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -202,7 +218,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         # booked on the market as it is now (roadmap v0.11.1 §3.2).
         now_market, why = fresh_market(req.market.id)
         if now_market is None:
-            raise OrderRejectedError(f"Cannot read the market now ({why}): not buying")
+            raise ReadFailedError(f"Cannot read the market now ({why}): not buying")
         req = replace(
             req, market=now_market, market_prob=market_probability(now_market)
         )
@@ -237,23 +253,27 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
             )
 
     # Worst-case price for caps: the limit, or the current touch ± slippage.
-    book = fetch_order_book(asset_id)
+    try:
+        book = fetch_order_book(asset_id)
+    except Exception as e:
+        if req.source != "runtime":
+            raise
+        raise ReadFailedError(
+            f"{side.upper()} order book unavailable ({type(e).__name__}: {e})"
+        ) from e
     fetched_at = time.time()
-    if req.source == "runtime" and action == "sell":
-        # A runtime sell is never priced on a book that cannot be trusted (§6.3).
-        if (
-            book.best_bid is not None
-            and book.best_ask is not None
-            and book.best_bid >= book.best_ask
-        ):
-            raise OrderRejectedError(
-                f"The {side.upper()} book is crossed (bid {book.best_bid:g} ≥ ask {book.best_ask:g}): not selling into it"
-            )
-        max_age = num_setting("risk.max_book_age_seconds")
-        if book.timestamp and fetched_at - _seconds(book.timestamp) > max_age:
-            raise OrderRejectedError(
-                f"The {side.upper()} book is {fetched_at - _seconds(book.timestamp):.0f}s old (max {max_age:g}s): not selling into it"
-            )
+    # A runtime sell is never priced on a crossed book. How long ago the book last
+    # changed says nothing: a quiet market's book is old and right (v0.11.1 §6.3).
+    if (
+        req.source == "runtime"
+        and action == "sell"
+        and book.best_bid is not None
+        and book.best_ask is not None
+        and book.best_bid >= book.best_ask
+    ):
+        raise OrderRejectedError(
+            f"The {side.upper()} book is crossed (bid {book.best_bid:g} ≥ ask {book.best_ask:g}): not selling into it"
+        )
     touch = book.best_ask if action == "buy" else book.best_bid
     if req.limit_price is None and touch is None:
         raise OrderRejectedError(
@@ -279,13 +299,15 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         try:
             bankroll = refresh_risk_snapshot(db, req.paper)
         except Exception as e:  # noqa: BLE001 — any failure means unknown state
+            if req.source == "runtime" and not isinstance(e, AccountUnknownError):
+                raise  # a database or a programming error: the step must fail
             audit(
                 db,
                 "ORDER_BLOCKED",
                 market.id,
                 {"reason": f"account state unavailable: {e}", "mode": mode},
             )
-            raise OrderRejectedError(
+            raise ReadFailedError(
                 f"Cannot refresh the {mode} account state ({e}); new exposure is blocked"
             ) from e
         if not req.paper:
@@ -431,7 +453,12 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 market.id,
                 {"reason": "; ".join(decision.reasons), "source": req.source},
             )
-            raise OrderRejectedError("AI order policy: " + "; ".join(decision.reasons))
+            refused = (
+                ReadFailedError
+                if decision.read_failed
+                else SizeChangedError if decision.over_cap else OrderRejectedError
+            )
+            raise refused("AI order policy: " + "; ".join(decision.reasons))
         if model_prob is None:
             model_prob = decision.model_prob
 
@@ -527,7 +554,10 @@ def commit_prepared(
 
     def commit() -> OrderOutcome:
         if p.req.paper:
-            return _commit_paper(db, p, recheck, on_commit)
+            try:
+                return _commit_paper(db, p, recheck, on_commit)
+            except DatabaseBusyError as e:
+                raise CommitRefusedError("db_busy", str(e)) from e
         return _commit_live(db, p)
 
     if p.req.action == "sell":
@@ -881,11 +911,6 @@ def _finish(
         fee=fee,
         fee_source=fee_source,
     )
-
-
-def _seconds(ts: float) -> float:
-    """A book timestamp in seconds (the CLOB reports milliseconds)."""
-    return ts / 1000 if ts > 1e11 else ts
 
 
 def _trim(

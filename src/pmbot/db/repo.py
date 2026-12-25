@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from . import now_sec, start_of_utc_day
 
@@ -263,6 +263,7 @@ class OpenFill(TypedDict):
     paper: bool
     model_prob: float | None
     market_prob: float | None
+    timestamp: NotRequired[int]  # the fill's own time; now when not given
 
 
 def apply_buy_fill(db: sqlite3.Connection, f: OpenFill) -> Row:
@@ -292,7 +293,7 @@ def apply_buy_fill(db: sqlite3.Connection, f: OpenFill) -> Row:
             f["shares"],
             f["price"],
             1 if f["paper"] else 0,
-            now_sec(),
+            f.get("timestamp") or now_sec(),
             f["model_prob"],
             f["market_prob"],
         ),
@@ -400,6 +401,10 @@ def snapshots_since(
     )
 
 
+class AccountUnknownError(RuntimeError):
+    """What the account is worth now cannot be told: nothing new is opened."""
+
+
 def baseline_snapshot(
     db: sqlite3.Connection, now: int, mode: SnapshotMode, after_id: int = 0
 ) -> Row | None:
@@ -426,7 +431,7 @@ def baseline_snapshot(
         (mode, after_id),
     )
     if r is None:
-        raise RuntimeError(f"the {mode} account's snapshots cannot be read")
+        raise AccountUnknownError(f"the {mode} account's snapshots cannot be read")
     return r
 
 

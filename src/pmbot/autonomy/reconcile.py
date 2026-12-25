@@ -213,13 +213,15 @@ def _pnl_anomalies(db: sqlite3.Connection) -> list[Anomaly]:
 
 
 def position_fill_shares(db: sqlite3.Connection, p: Any) -> float:
-    """Shares the fills of a position add up to: buys minus sells on its market
-    and side, in paper, since it opened."""
+    """Shares the fills of a position add up to, buys minus sells: the fills linked
+    to it, and any from before links existed (v0.11.1 §6.4) that are on its market
+    and side since it opened."""
     r = db.execute(
         """SELECT COALESCE(SUM(CASE o.action WHEN 'buy' THEN f.shares ELSE -f.shares END), 0)
            FROM fills f JOIN orders o ON o.id = f.order_ref
-           WHERE o.mode = 'paper' AND o.market_id = ? AND o.side = ? AND f.timestamp >= ?""",
-        (p["market_id"], p["side"], p["opened_at"]),
+           WHERE o.mode = 'paper' AND (f.position_id = ? OR (
+             f.position_id IS NULL AND o.market_id = ? AND o.side = ? AND f.timestamp >= ?))""",
+        (p["id"], p["market_id"], p["side"], p["opened_at"]),
     ).fetchone()
     return float(r[0])
 

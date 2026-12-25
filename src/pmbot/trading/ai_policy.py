@@ -22,7 +22,7 @@ from typing import Any
 from ..db import now_sec
 from ..db.repo import find_open_position
 from ..history.snapshots import BookFetch, BookFetcher, fetch_books
-from ..polymarket import clob_fees
+from ..polymarket.clob_fees import check_fee_schedule
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket, Side
@@ -110,6 +110,10 @@ class AiDecision:
     model_prob: float | None = None
     kelly: KellyResult | None = None
     gate: RiskGateResult | None = None
+    # Refused because something could not be read, or only because the order is
+    # larger than Kelly gives now: neither says anything about the report.
+    read_failed: bool = False
+    over_cap: bool = False
 
     def summary(self) -> dict[str, Any]:
         k = self.kelly
@@ -177,14 +181,16 @@ def check_ai_order(
         return d
     # Net Kelly subtracts the Gamma fee schedule: it must be the exchange's own
     # (CLOB) schedule, or nothing is sized. No fallback to the gross edge.
-    mismatch = clob_fees.fee_schedule_mismatch(market)
-    if mismatch:
+    fees = check_fee_schedule(market)
+    if not fees.verified:
+        d.read_failed = fees.status == "clob_unavailable"
         d.reasons.append(
-            f"Fee schedule not verified: {mismatch}. Net Kelly cannot size this buy"
+            f"Fee schedule not verified: {fees.detail}. Net Kelly cannot size this buy"
         )
         return d
 
     fetched = fetch_books(market, book_fetcher or fetch_order_book)
+    d.read_failed = any(f.book is None for f in fetched.values())
     # Gamma can lag the book, so either price is enough to outdate the report.
     yes = fetched.get("yes")
     moved = cache_stale_reason(report, yes.book.mid if yes and yes.book else None)
@@ -216,6 +222,7 @@ def check_ai_order(
         held = float(pos["shares"]) if pos else 0.0
         room = max(0.0, kelly.shares - held)
         if shares > room + 1e-9:
+            d.over_cap = kelly.shares > 0 and not d.reasons
             d.reasons.append(
                 f"{shares:g} shares exceed the fresh adaptive-Kelly cap of {kelly.shares:g}"
                 + (f" less the {held:g} already held" if held else "")
@@ -226,6 +233,7 @@ def check_ai_order(
     assert market.fee is not None  # verified above
     worst_edge = side_prob - bound - fee_per_share(market.fee, bound)
     if worst_edge < min_edge - 1e-9:
+        d.over_cap = False
         d.reasons.append(
             f"Worst-case price ${bound:.3f} leaves {worst_edge * 100:.1f}pp edge net of fees "
             f"(min {min_edge * 100:.0f}pp)"

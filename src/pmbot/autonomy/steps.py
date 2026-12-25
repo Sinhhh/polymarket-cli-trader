@@ -16,10 +16,11 @@ from typing import Any
 
 from ..db import now_sec, start_of_utc_day
 from ..db.repo import find_open_position, get_open_positions, realized_pnl_today
-from ..polymarket.fresh import fresh_markets
+from ..polymarket.fresh import fresh_market, fresh_markets
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket
+from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import kill_switch_on
 from ..trading.ledger import atomic, current_epoch_id
 from ..trading.orders import (
@@ -28,6 +29,8 @@ from ..trading.orders import (
     OrderRejectedError,
     OrderRequest,
     OrderUnknownError,
+    ReadFailedError,
+    SizeChangedError,
     commit_prepared,
     prepare_order,
 )
@@ -37,8 +40,10 @@ from .reconcile import ReconcileResult, find_anomalies, reconcile
 
 # Counted toward the entry quotas (§6.1); the rest never use quota.
 QUOTA_STATUSES = ("filled", "partial", "pending")
-# Commit refusals that say nothing about the report: it is decided again next cycle.
-UNDECIDED = ("kill_switch", "settings_changed", "lock_busy")
+# Commit refusals that say nothing about the report: it is tried again next cycle,
+# at most MAX_TRIES times in all (roadmap v0.11.1 §6.2).
+RETRYABLE = ("stale_prepare", "settings_changed", "lock_busy", "db_busy")
+MAX_TRIES = 3
 # Review actions recorded as a skipped exit decision on a runtime position.
 RECORDED_SKIPS = ("REASSESS", "WATCH", "NO EXIT LIQUIDITY", "REFRESH", "UNKNOWN")
 
@@ -121,53 +126,94 @@ def _decision_hook(
     return hook
 
 
-def _place(
+@dataclass(frozen=True)
+class Refusal:
+    """Why an order was not placed. `kind` says what it means for the report
+    (roadmap v0.11.1 §6.2): final uses it up, retryable is tried again next
+    cycle, blocked is about the account and not the report. `again`: a second
+    look at the market now, in this cycle, may settle it."""
+
+    reason: str
+    kind: str = "final"  # final | retryable | blocked
+    again: bool = False
+
+
+def _attempt(
     db: sqlite3.Connection,
     req: OrderRequest,
     base: dict[str, Any],
     recheck: Callable[[sqlite3.Connection], str | None] | None = None,
-) -> tuple[str, str | None]:
-    """Prepare and commit one runtime order, with its decision in the commit
-    TX. A stale prepare is prepared once more. Returns (status, reason); a
-    refusal writes a 'rejected' decision in its own transaction."""
-    reason: str | None = None
-    blocked = 0
-    for attempt in range(2):
-        try:
-            p = prepare_order(db, req)
-            out = commit_prepared(
-                db, p, recheck=recheck, on_commit=_decision_hook(base, p)
+    *,
+    whole: bool = False,
+) -> tuple[str, Refusal | None]:
+    """Prepare and commit one runtime order, with its decision in the commit TX.
+    With `whole`, a book that no longer fills all of it is a refusal.
+
+    Only refusals are caught. A commit that fails after its TX began, an order
+    whose fate is unknown, a database error or a bug fails the step (§6.1)."""
+    try:
+        p = prepare_order(db, req)
+        if whole and p.est.fillable_shares + 0.01 < req.shares:
+            return "rejected", Refusal(
+                f"the book now holds {p.est.fillable_shares:g} of {req.shares:g} shares within ${p.bound:.3f}",
+                "retryable",
+                again=True,
             )
-            return decision_status(out), None
-        except CommitRefusedError as e:
-            reason = str(e)
-            if e.code == "stale_prepare" and attempt == 0:
-                continue
-            if e.code in UNDECIDED:
-                blocked = 1
-            break
-        except OrderUnknownError:
-            raise  # it may have gone through: the step fails, nothing is refused
-        except OrderRejectedError as e:
-            reason = str(e)
-            if req.action == "buy" and kill_switch_on():
-                blocked = 1  # `kill` came in the middle of the step
-            break
-        except sqlite3.IntegrityError as e:
-            # The decision's unique index: another decision for the same report or
-            # verdict committed first. The TX rolled back as a whole.
-            return "duplicate", str(e)
+        out = commit_prepared(db, p, recheck=recheck, on_commit=_decision_hook(base, p))
+        return decision_status(out), None
+    except CommitRefusedError as e:
+        if e.code == "kill_switch":
+            return "blocked", Refusal(str(e), "blocked")
+        kind = "retryable" if e.code in RETRYABLE else "final"
+        return "rejected", Refusal(str(e), kind, again=e.code == "stale_prepare")
+    except OrderUnknownError:
+        raise  # it may have gone through: the step fails, nothing is refused
+    except OrderRejectedError as e:
+        if req.action == "buy" and kill_switch_on():
+            return "blocked", Refusal(str(e), "blocked")  # `kill` came mid-step
+        if isinstance(e, ReadFailedError | SizeChangedError):
+            return "rejected", Refusal(
+                str(e), "retryable", again=isinstance(e, SizeChangedError)
+            )
+        return "rejected", Refusal(str(e))
+    except sqlite3.IntegrityError as e:
+        # The decision's unique index: another decision for the same report or
+        # verdict committed first. The TX rolled back as a whole.
+        return "duplicate", Refusal(str(e))
+
+
+def _record_refusal(
+    db: sqlite3.Connection, base: dict[str, Any], shares: float | None, r: Refusal
+) -> None:
+    """The refusal's decision, in its own TX. The last try of a report is final."""
+    retryable = r.kind == "retryable"
+    if base["kind"] == "entry" and retryable:
+        tries = db.execute(
+            "SELECT COUNT(*) FROM autonomy_decisions WHERE kind = 'entry' AND market_id = ? AND report_id = ? AND retryable = 1",
+            (base["market_id"], base["report_id"]),
+        ).fetchone()[0]
+        retryable = tries + 1 < MAX_TRIES
     with atomic(db):
         insert_decision(
             db,
             **base,
-            shares=req.shares,
-            status="skipped" if blocked else "rejected",
-            reason=(reason or "refused")[:300],
-            blocked=blocked,
+            shares=shares,
+            status="skipped" if r.kind == "blocked" else "rejected",
+            reason=r.reason[:300],
+            blocked=int(r.kind == "blocked"),
+            retryable=int(retryable),
             epoch_id=current_epoch_id(db),
         )
-    return "blocked" if blocked else "rejected", reason
+
+
+def _sell(db: sqlite3.Connection, req: OrderRequest, base: dict[str, Any]) -> str:
+    """One runtime exit; a prepare that got too old is prepared once more."""
+    status, refusal = _attempt(db, req, base)
+    if refusal is not None and refusal.again:
+        status, refusal = _attempt(db, req, base)
+    if refusal is not None and status != "duplicate":
+        _record_refusal(db, base, req.shares, refusal)
+    return status
 
 
 # --- step 0: reconcile -----------------------------------------------------------
@@ -281,7 +327,7 @@ def step_exits(db: sqlite3.Connection) -> dict[str, int]:
             source="runtime",
             exit_reference=base["decision_vwap"],
         )
-        status, _ = _place(db, req, base)
+        status = _sell(db, req, base)
         counts["exits" if status in ("filled", "partial") else "rejected"] += 1
     return counts
 
@@ -354,25 +400,41 @@ class Candidate:
     report: Any
     fetched: dict[str, Any]
     kelly: Any
-    book_error: str | None = None
+    read_error: str | None = None
 
 
-def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], int, int]:
-    """This cycle's scan rows with a valid non-shadow report and no open paper
-    position in the market, sized exactly as analyze would. Returns the
-    candidates, how many were tried and how many had a book that failed."""
+def _decide(
+    db: sqlite3.Connection, market: PmMarket, report: Any, bankroll: float
+) -> Candidate:
+    """Size one market on its books as they are now, exactly as analyze would."""
     from ..history.snapshots import fetch_books
+    from ..trading.ai_policy import adaptive_kelly
+
+    fetched = fetch_books(market, fetch_order_book)
+    errors = [f"{side}: {f.error}" for side, f in fetched.items() if f.book is None]
+    return Candidate(
+        market,
+        report,
+        fetched,
+        adaptive_kelly(market, report, bankroll, fetched),
+        f"order book unavailable ({'; '.join(errors)})" if errors else None,
+    )
+
+
+def _candidates(
+    db: sqlite3.Connection, ctx: Cycle, bankroll: float
+) -> tuple[list[Candidate], int, int]:
+    """This cycle's scan rows with a valid non-shadow report and no open paper
+    position in the market. Returns the candidates, how many were tried and how
+    many could not be read."""
     from ..research import cache_stale_reason, latest_report
     from ..trading.ai_policy import adaptive_kelly
-    from ..trading.bankroll import get_bankroll
 
     s = ctx.scan
     if s is None:
         return [], 0, 0
     held = {p["market_id"] for p in get_open_positions(db, True)}
     out: list[Candidate] = []
-    tried = book_failed = 0
-    bankroll = get_bankroll(db, True).available
     # Read again: other markets' research ran since the scan listed these (§3.1).
     rows = [r for r in s.rows if r.stale is None and r.market_id not in held]
     now = fresh_markets([r.market_id for r in rows if r.market_id in s.markets])
@@ -390,27 +452,128 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
             continue
         if cache_stale_reason(report, market_probability(m)) is not None:
             continue
-        tried += 1
         if row.market_id in now.markets:
-            fetched = fetch_books(m, fetch_order_book)
-            errors = [
-                f"{side}: {f.error}" for side, f in fetched.items() if f.book is None
-            ]
+            out.append(_decide(db, m, report, bankroll))
         else:
-            fetched = {}
-            errors = [f"market not read again: {now.error or 'not returned'}"]
-        book_failed += bool(errors)
-        out.append(
-            Candidate(
-                m,
-                report,
-                fetched,
-                adaptive_kelly(m, report, bankroll, fetched),
-                "; ".join(errors) or None,
+            out.append(
+                Candidate(
+                    m,
+                    report,
+                    {},
+                    adaptive_kelly(m, report, bankroll, {}),
+                    f"market not read again ({now.error or 'not returned'})",
+                )
             )
-        )
     out.sort(key=lambda c: -(c.kelly.executable_edge if c.kelly.shares > 0 else -1))
-    return out, tried, book_failed
+    return out, len(out), sum(1 for c in out if c.read_error)
+
+
+def _entry_base(ctx: Cycle, c: Candidate) -> dict[str, Any]:
+    k = c.kelly
+    books_at = [f.fetched_at for f in c.fetched.values() if f.book is not None]
+    return {
+        "run_id": ctx.run_id,
+        "kind": "entry",
+        "market_id": c.market.id,
+        "report_id": c.report.id,
+        "side": k.side,
+        "net_edge": k.executable_edge if k.shares > 0 else None,
+        "model_prob": c.report.probability_yes,
+        "market_prob": market_probability(c.market),
+        "decision_vwap": k.entry_price if k.pricing_source == "clob" else None,
+        "decision_book_at": min(books_at) if books_at else None,
+    }
+
+
+def _not_worth_it(k: Any) -> str | None:
+    """Why this sizing opens nothing: Kelly gives nothing, or the edge is thin."""
+    if k.shares <= 0:
+        return k.skipped_reason or "Kelly sized 0 shares"
+    min_edge = max(
+        num_setting("autonomy.min_net_edge"), num_setting("risk.min_edge_threshold")
+    )
+    if k.executable_edge < min_edge - 1e-9:
+        return f"net edge {k.executable_edge * 100:.1f}pp < {min_edge * 100:.1f}pp"
+    return None
+
+
+def _decide_again(
+    db: sqlite3.Connection, first: Candidate
+) -> tuple[Candidate, Refusal | None]:
+    """The book moved before the commit: one more look at the market, with a new
+    size and a new limit, which may not run away from the first (§3.3)."""
+    from ..trading.bankroll import get_bankroll
+
+    market, why = fresh_market(first.market.id)
+    if market is None:
+        return first, Refusal(f"Cannot read the market again ({why})", "retryable")
+    c = _decide(db, market, first.report, get_bankroll(db, True).available)
+    if c.read_error:
+        return c, Refusal(c.read_error, "retryable")
+    if reason := _not_worth_it(c.kelly):
+        return c, Refusal(reason)
+    if c.kelly.side != first.kelly.side:
+        return c, Refusal("the book moved to the other side", "retryable")
+    slip = num_setting("autonomy.max_entry_slippage")
+    if c.kelly.limit_price > first.kelly.limit_price + slip + 1e-9:
+        return c, Refusal(
+            f"the price moved from ${first.kelly.limit_price:.3f} to ${c.kelly.limit_price:.3f}, "
+            f"more than autonomy.max_entry_slippage ({slip:g})",
+            "retryable",
+        )
+    return c, None
+
+
+def _enter(db: sqlite3.Connection, ctx: Cycle, c: Candidate) -> tuple[str, str | None]:
+    """One runtime entry, sent with the last price Kelly sized as its limit: it
+    never fills above it. Returns (status, reason)."""
+
+    def buy(c: Candidate, *, whole: bool) -> tuple[str, Refusal | None]:
+        req = OrderRequest(
+            market=c.market,
+            side=c.kelly.side,
+            action="buy",
+            shares=c.kelly.shares,
+            limit_price=c.kelly.limit_price,
+            paper=True,
+            source="runtime",
+            model_prob=c.report.probability_yes,
+        )
+        return _attempt(
+            db,
+            req,
+            _entry_base(ctx, c),
+            recheck=lambda d: quota_problem(d, ctx.run_id),
+            whole=whole,
+        )
+
+    status, refusal = buy(c, whole=True)
+    if refusal is not None and refusal.again:
+        c, refusal = _decide_again(db, c)
+        status = "rejected"
+        if refusal is None:
+            status, refusal = buy(c, whole=True)
+    if refusal is None or status == "duplicate":
+        return status, None
+    _record_refusal(db, _entry_base(ctx, c), c.kelly.shares, refusal)
+    return status, refusal.reason
+
+
+def _account_block(db: sqlite3.Connection, ctx: Cycle) -> str | None:
+    """Why no entry is opened this cycle, whatever the market."""
+    from ..trading.bankroll import get_bankroll
+
+    if kill_switch_on():
+        return "kill switch is on"
+    if (reason := degraded_reason(db, ctx)) is not None:
+        return f"degraded: {reason}"
+    if realized_pnl_today(db, True) <= -num_setting("mandate.max_daily_loss"):
+        return "daily loss limit reached"
+    problem = get_bankroll(db, True).problem
+    if problem:
+        return problem
+    cb = check_circuit_breaker(db, "paper", require_fresh=True)
+    return f"circuit breaker: {cb.reason}" if cb.active else None
 
 
 def step_entries(db: sqlite3.Connection) -> dict[str, int]:
@@ -423,102 +586,46 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
     if ctx.scan is None:
         raise StepSkipped("no scan results this cycle")
     counts: dict[str, Any] = {"entries": 0, "rejected": 0, "skipped": 0, "blocked": 0}
-    cands, tried, book_failed = _candidates(db, ctx)
-    block = None
-    if kill_switch_on():
-        block = "kill switch is on"
-    elif (reason := degraded_reason(db, ctx)) is not None:
-        block = f"degraded: {reason}"
-    elif tried and book_failed * 2 > tried:
-        block = f"degraded: {book_failed} of {tried} candidates' market data failed to fetch"
-    elif realized_pnl_today(db, True) <= -num_setting("mandate.max_daily_loss"):
-        block = "daily loss limit reached"
-    min_edge = max(
-        num_setting("autonomy.min_net_edge"), num_setting("risk.min_edge_threshold")
-    )
+    block = _account_block(db, ctx)
+    cands, tried, unread = _candidates(db, ctx, get_bankroll(db, True).available)
+    if block is None and tried and unread * 2 > tried:
+        block = f"degraded: {unread} of {tried} candidates' market data failed to fetch"
     for c in cands:
-        m = c.market
         # Ranked on the step's opening bankroll; sized on the bankroll now, as
         # the AI policy re-sizes it: an earlier entry this cycle spent cash.
-        k = adaptive_kelly(m, c.report, get_bankroll(db, True).available, c.fetched)
-        exists = db.execute(
-            "SELECT 1 FROM autonomy_decisions WHERE kind = 'entry' AND market_id = ? AND report_id = ? AND blocked = 0",
-            (m.id, c.report.id),
-        ).fetchone()
-        if exists:
-            continue  # a report produces at most one entry decision (§5.1)
-        books_at = [f.fetched_at for f in c.fetched.values() if f.book is not None]
-        base = {
-            "run_id": ctx.run_id,
-            "kind": "entry",
-            "market_id": m.id,
-            "report_id": c.report.id,
-            "side": k.side,
-            "net_edge": k.executable_edge if k.shares > 0 else None,
-            "model_prob": c.report.probability_yes,
-            "market_prob": market_probability(m),
-            "decision_vwap": k.entry_price if k.pricing_source == "clob" else None,
-            "decision_book_at": min(books_at) if books_at else None,
-        }
+        c.kelly = adaptive_kelly(
+            c.market, c.report, get_bankroll(db, True).available, c.fetched
+        )
+        if db.execute(
+            "SELECT 1 FROM autonomy_decisions WHERE kind = 'entry' AND market_id = ? AND report_id = ?"
+            " AND blocked = 0 AND retryable IS NOT 1",
+            (c.market.id, c.report.id),
+        ).fetchone():
+            continue  # a report produces at most one final entry decision (§5.1)
+        base = _entry_base(ctx, c)
         cycle_block = block or quota_problem(db, ctx.run_id)
         if cycle_block:
-            with atomic(db):
-                insert_decision(
-                    db,
-                    **base,
-                    shares=k.shares,
-                    status="skipped",
-                    reason=cycle_block,
-                    blocked=1,
-                    epoch_id=current_epoch_id(db),
-                )
+            _record_refusal(db, base, c.kelly.shares, Refusal(cycle_block, "blocked"))
             counts["blocked"] += 1
             counts.setdefault("block_reason", cycle_block)
             continue
-        if c.book_error:
-            with atomic(db):
-                insert_decision(
-                    db,
-                    **base,
-                    shares=None,
-                    status="rejected",
-                    reason=f"market data unavailable ({c.book_error})"[:300],
-                    epoch_id=current_epoch_id(db),
-                )
+        if c.read_error:
+            _record_refusal(db, base, None, Refusal(c.read_error, "retryable"))
             counts["rejected"] += 1
             continue
-        reason = None
-        if k.shares <= 0:
-            reason = k.skipped_reason or "Kelly sized 0 shares"
-        elif k.executable_edge < min_edge - 1e-9:
-            reason = (
-                f"net edge {k.executable_edge * 100:.1f}pp < {min_edge * 100:.1f}pp"
-            )
-        if reason:
+        if reason := _not_worth_it(c.kelly):
             with atomic(db):
                 insert_decision(
                     db,
                     **base,
-                    shares=k.shares,
+                    shares=c.kelly.shares,
                     status="skipped",
                     reason=reason[:300],
                     epoch_id=current_epoch_id(db),
                 )
             counts["skipped"] += 1
             continue
-        req = OrderRequest(
-            market=m,
-            side=k.side,
-            action="buy",
-            shares=k.shares,
-            paper=True,
-            source="runtime",
-            model_prob=c.report.probability_yes,
-            market_prob=market_probability(m),
-        )
-        status, why = _place(
-            db, req, base, recheck=lambda d: quota_problem(d, ctx.run_id)
-        )
+        status, why = _enter(db, ctx, c)
         if status == "blocked":
             counts["blocked"] += 1
             counts.setdefault("block_reason", why)

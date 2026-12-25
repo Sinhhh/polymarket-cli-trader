@@ -168,7 +168,7 @@ def record_review(
             "liquidatable_shares": row.liquidatable_shares,
             "unliquidated_shares": row.unliquidated_shares,
             "est_pnl_gross": row.est_pnl,
-            "book_at": row.book_at,  # exchange timestamp of the book
+            "book_at": row.last_change_at,  # exchange timestamp of the book
             "book_fetched_at": data_at,
             "snapshot_id": snapshot_id,
             "slippage_assumption": SUGGESTED_SLIPPAGE,

@@ -26,7 +26,8 @@ class LiquidationEstimate:
     exit_fee: float | None = None  # None: the fee schedule is unknown
     net_proceeds: float | None = None
     net_vwap: float | None = None
-    book_at: float | None = None  # book timestamp (epoch seconds), when known
+    book_at: float | None = None  # when pmbot fetched the book (epoch seconds)
+    last_change_at: float | None = None  # the exchange's own time: its last change
 
 
 def estimate_liquidation(
@@ -57,5 +58,6 @@ def estimate_liquidation(
             if net is not None and est.fillable_shares > 0
             else None
         ),
-        book_at=book_at if book_at is not None else book.timestamp,
+        book_at=book_at,
+        last_change_at=book.timestamp,
     )

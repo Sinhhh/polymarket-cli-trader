@@ -82,6 +82,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.max_open_positions": 10,  # open runtime positions (also bounded by risk.max_positions)
     "autonomy.min_net_edge": 0.05,  # net edge at the walked price to open (never below risk.min_edge_threshold)
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
+    "autonomy.max_entry_slippage": 0.02,  # an entry decided again because the book moved may raise its limit by at most this
     "autonomy.max_exit_slippage": 0.02,  # an exit walked VWAP this far below the review's value is refused (book moved)
 }
 
@@ -149,6 +150,7 @@ SETTING_RANGES: dict[str, Range] = {
     "autonomy.max_open_positions": _COUNT0,
     "autonomy.min_net_edge": _PROB,
     "autonomy.max_prepare_age_seconds": _POSITIVE,
+    "autonomy.max_entry_slippage": _PROB,
     "autonomy.max_exit_slippage": _PROB,
     "mandate.max_shares_per_order": _POSITIVE,
     "mandate.max_notional_per_order": _POSITIVE,

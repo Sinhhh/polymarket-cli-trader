@@ -104,6 +104,14 @@ def _no_network_markets(monkeypatch: pytest.MonkeyPatch) -> Any:
     MADE.clear()
 
 
+def fees_agree(m: PmMarket) -> Any:
+    from pmbot.polymarket.clob_fees import FeeCheck
+
+    if m.fee is None:
+        return FeeCheck("gamma_unknown", None, None, "fee schedule unknown on Gamma")
+    return FeeCheck("match", m.fee, m.fee, None)
+
+
 def move_home(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     """Give the test a home folder of its own, with its settings so far."""
     from pmbot.utils.paths import app_path
@@ -154,13 +162,9 @@ def _offline_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
 def _clob_fees_agree(monkeypatch: pytest.MonkeyPatch) -> None:
     """The CLOB fee-schedule check reads the exchange: by default it agrees with
     the market's Gamma schedule. tests/test_net_kelly.py tests the real check."""
-    import pmbot.polymarket.clob_fees as clob_fees
+    import pmbot.trading.ai_policy as ai_policy
 
-    monkeypatch.setattr(
-        clob_fees,
-        "fee_schedule_mismatch",
-        lambda m: None if m.fee is not None else "fee schedule unknown on Gamma",
-    )
+    monkeypatch.setattr(ai_policy, "check_fee_schedule", fees_agree)
 
 
 @pytest.fixture(autouse=True)

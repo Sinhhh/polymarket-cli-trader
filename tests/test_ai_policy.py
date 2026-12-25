@@ -13,8 +13,9 @@ from conftest import make_market, move_home
 from pmbot.db import create_db
 from pmbot.db.repo import get_open_positions
 from pmbot.polymarket import clob_fees
-from pmbot.polymarket.clob_fees import fee_schedule_mismatch as real_mismatch
+from pmbot.polymarket.clob_fees import check_fee_schedule as real_check
 from pmbot.polymarket.types import FeeParams
+from pmbot.trading import ai_policy
 from pmbot.trading.orders import OrderRejectedError, execute_order
 from pmbot.utils.bot_config import set_bot_setting
 from test_history import Prov, analyze, output
@@ -173,7 +174,7 @@ def test_agent_tool_marks_source_and_approval(
 def test_a_buy_is_refused_when_the_clob_disagrees(
     researched: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(clob_fees, "fee_schedule_mismatch", real_mismatch)
+    monkeypatch.setattr(ai_policy, "check_fee_schedule", real_check)
     monkeypatch.setattr(clob_fees, "clob_fee_params", lambda cid: FeeParams(0.02))
     with pytest.raises(OrderRejectedError, match="Fee schedule not verified"):
         execute_order(researched, ai(shares=10))  # Gamma says no fee

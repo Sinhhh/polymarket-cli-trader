@@ -12,13 +12,16 @@ import pytest
 
 from conftest import make_market
 from pmbot.polymarket import clob_fees
-from pmbot.polymarket.clob_fees import fee_schedule_mismatch as real_mismatch
 from pmbot.polymarket.types import NO_FEES, BookLevel, FeeParams
 from pmbot.risk.kelly import UNKNOWN_FEE_REASON, kelly_core, kelly_on_books
 from pmbot.trading.execution import walk_buy
 from pmbot.trading.fees import fee_per_share, fill_fee, match_fee
 
 FEES = FeeParams(rate=0.05)
+
+
+def real_mismatch(m: Any) -> str | None:
+    return clob_fees.check_fee_schedule(m).detail
 
 
 def books(**over: Any) -> dict[str, Any]:
@@ -162,10 +165,6 @@ class TestUnknownFee:
 
 
 class TestClobFeeCheck:
-    @pytest.fixture(autouse=True)
-    def _real(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(clob_fees, "fee_schedule_mismatch", real_mismatch)
-
     def clob(self, monkeypatch: pytest.MonkeyPatch, fee: Any) -> None:
         def read(cid: str) -> FeeParams:
             if isinstance(fee, Exception):

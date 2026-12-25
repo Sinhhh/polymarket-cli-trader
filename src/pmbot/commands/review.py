@@ -88,7 +88,8 @@ class ReviewRow:
     report_stale_reason: str | None = None
     expected_end: str | None = None
     hours_to_end: float | None = None
-    book_at: float | None = None
+    book_at: float | None = None  # when the book was fetched
+    last_change_at: float | None = None  # its last change, by the exchange's clock
     invalidation: list[str] = field(default_factory=list)
     suggested_command: str | None = None
     suggestion_blocked: str | None = None
@@ -197,7 +198,7 @@ def review_position(
             liq.liquidatable_shares,
             liq.unliquidated_shares,
         )
-        row.book_at = liq.book_at
+        row.book_at, row.last_change_at = liq.book_at, liq.last_change_at
         if liq.liquidatable_shares > 0:
             row.est_pnl = liq.gross_proceeds - liq.liquidatable_shares * row.avg_price
 
@@ -407,10 +408,12 @@ def build_review(
     # One book per held token.
     books: dict[str, PmOrderBook | None] = {}
     book_errors: dict[str, str] = {}
+    fetched_at: dict[str, int] = {}
     for p in positions:
         if p["market_id"] in open_markets and p["asset_id"] not in books:
             try:
                 books[p["asset_id"]] = fetch_order_book(p["asset_id"])
+                fetched_at[p["asset_id"]] = now_sec()
             except Exception as err:  # noqa: BLE001
                 books[p["asset_id"]] = None
                 book_errors[p["asset_id"]] = f"{type(err).__name__}: {err}"[:160]
@@ -423,7 +426,11 @@ def build_review(
     for p in positions:
         market = fetch.markets.get(p["market_id"])
         book = books.get(p["asset_id"])
-        liq = estimate_liquidation(book, p["shares"]) if book is not None else None
+        liq = (
+            estimate_liquidation(book, p["shares"], fetched_at.get(p["asset_id"]))
+            if book is not None
+            else None
+        )
         data.rows.append(
             review_position(
                 p,
