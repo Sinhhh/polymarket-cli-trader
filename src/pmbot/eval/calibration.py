@@ -31,6 +31,8 @@ class CalibrationResult:
     reliability: list[ReliabilityBucket] = field(default_factory=list)
     fees: float = 0.0
     fees_unknown: int = 0  # positions with fills of unknown fee
+    # Positions paid $0.50 a share: in the P&L above, in no score (nobody won).
+    splits: int = 0
 
 
 def _forecast(p: Row, prob: float) -> Forecast:
@@ -55,11 +57,12 @@ def _scores(rows: list[Row]) -> tuple[float | None, float | None]:
 def compute_calibration(
     db: sqlite3.Connection, paper: bool | None = None
 ) -> CalibrationResult:
-    rows = [
+    settled = [
         p
         for p in settled_positions(db, paper)
         if p["model_prob_at_entry"] is not None and p["settled_outcome"] is not None
     ]
+    rows = [p for p in settled if p["settled_outcome"] in (0, 1)]
     cats: dict[str, list[Row]] = {}
     for r in rows:
         cats.setdefault(r["category"] or "Uncategorized", []).append(r)
@@ -75,9 +78,10 @@ def compute_calibration(
         brier_model=bm,
         brier_market=bk,
         skill=skill_score(bm, bk),
-        realized_pnl=sum((p["realized_pnl"] or 0) - (p["fees"] or 0) for p in rows),
-        fees=sum(p["fees"] or 0 for p in rows),
-        fees_unknown=sum(1 for p in rows if p["fees_unknown"]),
+        realized_pnl=sum((p["realized_pnl"] or 0) - (p["fees"] or 0) for p in settled),
+        fees=sum(p["fees"] or 0 for p in settled),
+        fees_unknown=sum(1 for p in settled if p["fees_unknown"]),
+        splits=len(settled) - len(rows),
         by_category=sorted(by_category, key=lambda c: -c.n),
         reliability=reliability([_forecast(p, p["model_prob_at_entry"]) for p in rows]),
     )

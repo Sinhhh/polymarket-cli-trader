@@ -18,7 +18,7 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from ..db import now_sec
@@ -34,8 +34,15 @@ from ..risk.exposure import (
     paper_exposure,
     recent_live_buy_shares,
 )
-from ..risk.mandate import check_mandate
-from ..utils.bot_config import bool_setting, num_setting
+from ..risk.mandate import check_mandate, kill_switch_on
+from ..utils.bot_config import (
+    bool_setting,
+    config_problem,
+    guarded_settings,
+    num_setting,
+    pinned_settings,
+)
+from ..utils.locks import LockTimeoutError, order_lock
 from . import reconcile
 from .ai_policy import AI_SOURCES, check_ai_order
 from .bankroll import paper_balance, refresh_risk_snapshot
@@ -52,6 +59,8 @@ from .ledger import (
     update_order,
 )
 from .reconcile import reconcile_order
+
+BUY_LOCK_WAIT = 5.0  # seconds
 
 
 @dataclass
@@ -153,11 +162,15 @@ class PreparedOrder:
     mode: str
     held_shares: float | None = None  # paper sell: ledger shares held at prepare
     prepared_at: float = 0.0
+    # The guarded settings when prepare started: commit refuses a BUY if any of
+    # them has changed since.
+    guarded: dict[str, Any] = field(default_factory=dict)
 
 
 class CommitRefusedError(OrderRejectedError):
     """commit_prepared re-checked local state and refused: nothing was written.
-    `code` is stale_prepare, held_changed or limits_changed."""
+    `code` is stale_prepare, held_changed, limits_changed, kill_switch,
+    settings_changed or lock_busy."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -172,6 +185,7 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
 def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
     """Phase 1: every network call and every check. No ledger write (audit and
     risk-snapshot rows are records, not state). Raises OrderRejectedError."""
+    guarded = guarded_settings()
     market, side, action = req.market, req.side, req.action
     if req.source == "runtime":
         # Before any network call: the runtime source is paper-only, and its
@@ -475,6 +489,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         mode=mode,
         held_shares=paper_held,
         prepared_at=time.time(),
+        guarded=guarded,
     )
 
 
@@ -492,11 +507,56 @@ def commit_prepared(
     """Phase 2. Paper: no network, one transaction (roadmap v0.11 §4.2):
     re-check local state, then the order, its fills, its final status, the
     position change, the audit and (`on_commit`) the decision. A refusal raises
-    CommitRefusedError and writes nothing. Live: unchanged, the order is written
-    `submitting` before it is submitted."""
-    if p.req.paper:
-        return _commit_paper(db, p, recheck, on_commit)
-    return _commit_live(db, p)
+    CommitRefusedError and writes nothing. Live: the order is written
+    `submitting` before it is submitted.
+
+    A BUY, paper or live, commits under order.lock with the settings as they are
+    on disk then, so no `kill` and no guarded setting write can complete between
+    its last check and its commit (roadmap v0.11.1 §4.2). Sells take no lock."""
+
+    def commit() -> OrderOutcome:
+        if p.req.paper:
+            return _commit_paper(db, p, recheck, on_commit)
+        return _commit_live(db, p)
+
+    if p.req.action == "sell":
+        return commit()
+    lock = order_lock(BUY_LOCK_WAIT)
+    try:
+        lock.__enter__()
+    except LockTimeoutError as e:
+        raise CommitRefusedError("lock_busy", str(e)) from e
+    try:
+        with pinned_settings():
+            _check_before_buy(db, p)
+            return commit()
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _check_before_buy(db: sqlite3.Connection, p: PreparedOrder) -> None:
+    if kill_switch_on():
+        raise CommitRefusedError(
+            "kill_switch", "Kill switch is ON — new exposure is refused"
+        )
+    problem = config_problem()
+    if problem:
+        raise CommitRefusedError("settings_changed", problem)
+    now = guarded_settings()
+    changed = sorted(k for k in now if now[k] != p.guarded.get(k))
+    if changed:
+        raise CommitRefusedError(
+            "settings_changed",
+            f"{', '.join(changed[:3])} changed after this order was prepared",
+        )
+    if p.req.source == "runtime":
+        from ..autonomy.epochs import epoch_is_current
+
+        if not epoch_is_current(db):
+            raise CommitRefusedError(
+                "settings_changed",
+                "the settings are not those of the current epoch; the next cycle starts a new one",
+            )
 
 
 def _order_row(p: PreparedOrder, **extra: Any) -> dict[str, Any]:

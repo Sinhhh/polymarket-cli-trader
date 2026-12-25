@@ -51,7 +51,7 @@ class Pair:
     single: ForecastRecord | None
     roles: ForecastRecord | None
     status: str = (
-        "unscored"  # scored | missing_arm | unresolved | not_point_in_time | other_hashes
+        "unscored"  # scored | missing_arm | unresolved | split | not_point_in_time | other_hashes
     )
 
     @property
@@ -141,6 +141,7 @@ class AbEvaluation:
     scored_pairs: int
     missing_arm: int
     unresolved: int
+    split: int  # paid 0.5 a share: nobody won, so no score
     not_point_in_time: int
     other_hashes: dict[str, int]
     brier: DiffStat
@@ -212,8 +213,10 @@ def classify_pair(p: Pair, current: tuple[str | None, ...]) -> str:
         return "missing_arm"
     assert p.single and p.roles
     statuses = {p.single.status, p.roles.status}
-    if statuses - {"resolved", "unresolved"}:
+    if statuses - {"resolved", "unresolved", "split"}:
         return "not_point_in_time"
+    if "split" in statuses:
+        return "split"
     if p.outcome is None or "unresolved" in statuses:
         return "unresolved"
     if pair_key(p) != current:
@@ -340,7 +343,7 @@ def evaluate_ab(db: sqlite3.Connection, *, days: float) -> AbEvaluation:
     half = len(scored) // 2
     count = {
         s: sum(1 for p in pairs if p.status == s)
-        for s in ("missing_arm", "unresolved", "not_point_in_time")
+        for s in ("missing_arm", "unresolved", "split", "not_point_in_time")
     }
     ev = AbEvaluation(
         window_days=days,
@@ -349,6 +352,7 @@ def evaluate_ab(db: sqlite3.Connection, *, days: float) -> AbEvaluation:
         scored_pairs=len(scored),
         missing_arm=count["missing_arm"],
         unresolved=count["unresolved"],
+        split=count["split"],
         not_point_in_time=count["not_point_in_time"],
         other_hashes=other,
         brier=_diff(scored, Pair.brier_diff),

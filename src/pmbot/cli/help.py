@@ -123,7 +123,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     "settle": (
         "settle",
         "Sync resolutions: settle local/paper positions and label edge history with outcomes.",
-        None,
+        "Only results the exchange has verified are booked. A 50/50 split pays $0.50 a share once a\n"
+        "second reading, at least 24 h after the first, agrees. Any other price waits.",
     ),
     "fee-check": (
         "fee-check [--limit N]",
@@ -211,7 +212,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "mandate | kill [reason] | resume",
         "Hard order caps and the kill switch, enforced at the order chokepoint. "
         "The kill switch refuses every BUY; sells and cancels still work.",
-        None,
+        "`kill` is confirmed once no BUY can still commit. If it says not confirmed, the switch is on\n"
+        "but one BUY that had already started may complete: run `kill` again to confirm.",
     ),
     "config": (
         "config [key] [value]",
@@ -220,6 +222,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "numbers, money and times positive) and related pairs must agree (min_market_prob < max_market_prob,\n"
         "kelly_multiplier_uncertain <= kelly_multiplier). An out-of-range value is refused; one found in\n"
         "config.json (a hand edit) refuses every BUY until it is fixed.\n"
+        "A setting that affects trading waits up to 15 s for a BUY in progress, else nothing is written.\n"
         "research.mode is single (default) or roles: researcher + resolution analyst + adversarial reviewer;\n"
         "only the researcher gives the probability and, in this version, the roles change no size.\n"
         "research.ab_fraction (0 = off) samples research runs for a shadow run in the other mode,\n"

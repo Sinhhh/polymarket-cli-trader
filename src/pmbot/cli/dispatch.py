@@ -44,6 +44,7 @@ from ..commands.types import CommandResult
 from ..commands.watch import handle_watch
 from ..db import get_db
 from ..polymarket.normalize import market_probability
+from ..risk.mandate import write_kill_file
 from ..trading.orders import OrderRequest, execute_order
 from ..utils.env import default_paper_mode
 from ..utils.fmt import c
@@ -154,7 +155,7 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
     if cmd in ("mandate", "kill", "resume"):
         return handle_mandate(a, db)
     if cmd == "config":
-        return handle_config(a)
+        return handle_config(a, db)
     return None  # init / chat are handled by the entrypoint
 
 
@@ -198,10 +199,42 @@ def _offer_analyze_trade(
     print(render_order(o))
 
 
+def _fail(a: ParsedArgs, err: Exception, *, killed: bool = True) -> int:
+    message = str(err) or type(err).__name__
+    if a.command == "kill" and not killed:
+        message = (
+            f"The kill switch is NOT on, its file could not be written: {message}. "
+            "Stop pmbot's processes and its cron job yourself"
+        )
+    elif a.command == "kill":
+        # The file was written first, so this is true whatever failed after it.
+        message = (
+            "Kill switch is ON, not confirmed: a BUY that had already started may "
+            f"still complete. Run `kill` again to confirm. {message}"
+        )
+    if a.json:
+        print(to_json(wrap_error(a.command, error_code(err), message)))
+    else:
+        print(c.red(f"Error: {message}"), file=sys.stderr)
+    return 1
+
+
 def dispatch(a: ParsedArgs) -> int:
     """One-shot CLI entry: run, print human or JSON, return the exit code."""
+    if a.command == "kill":
+        # Before the database is opened: a locked or damaged one must not stop it.
+        try:
+            write_kill_file(" ".join(a.positionals) or None)
+        except OSError as err:
+            return _fail(a, err, killed=False)
+    try:
+        db = get_db()
+    except Exception as err:  # noqa: BLE001
+        if a.command != "kill":
+            raise
+        return _fail(a, err)
     ctx = RunContext(
-        db=get_db(),
+        db=db,
         interactive=sys.stdin.isatty() and sys.stdout.isatty() and not a.json,
     )
 
@@ -237,9 +270,4 @@ def dispatch(a: ParsedArgs) -> int:
     except (
         Exception
     ) as err:  # noqa: BLE001 — every failure becomes an envelope / message + exit 1
-        message = str(err) or type(err).__name__
-        if a.json:
-            print(to_json(wrap_error(a.command, error_code(err), message)))
-        else:
-            print(c.red(f"Error: {message}"), file=sys.stderr)
-        return 1
+        return _fail(a, err)

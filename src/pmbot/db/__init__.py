@@ -13,15 +13,19 @@ _db: sqlite3.Connection | None = None
 def create_db(path: str) -> sqlite3.Connection:
     """Create a database at `path` (use ':memory:' in tests) and run migrations.
 
-    Autocommit mode: every helper in repo.py is a single statement, and the CLI
-    is the only writer, so there is no multi-statement transaction to protect.
+    Autocommit mode: every helper in repo.py is a single statement. What needs
+    several uses trading.ledger.atomic().
     """
     d = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     d.row_factory = sqlite3.Row
+    d.execute("PRAGMA busy_timeout = 5000")
     d.execute("PRAGMA journal_mode = WAL")
     d.execute("PRAGMA foreign_keys = ON")
-    d.execute("PRAGMA busy_timeout = 5000")
-    migrate(d)
+    try:
+        migrate(d)
+    except BaseException:
+        d.close()
+        raise
     return d
 
 

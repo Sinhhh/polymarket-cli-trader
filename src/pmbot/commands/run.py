@@ -32,6 +32,7 @@ from typing import IO, Any, Literal
 from ..cli.parse_args import ArgError, ParsedArgs
 from ..db import now_sec, start_of_utc_day
 from ..db.schema import SCHEMA_VERSION
+from ..risk.mandate import kill_switch_on
 from ..utils.bot_config import config_problem, num_setting
 from ..utils.fmt import Column, c, format_table
 from ..utils.paths import ensure_app_home
@@ -196,11 +197,14 @@ def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
     from ..eval.settle import sync_settlements
 
     s = sync_settlements(db)
-    return {
+    out: dict[str, Any] = {
         "checked": s.checked,
         "resolutions_recorded": s.resolutions_recorded,
         "positions_settled": s.positions_settled,
     }
+    if s.conflicts:
+        out["warning"] = f"{s.conflicts} market(s) pay something else than was booked"
+    return out
 
 
 def step_review(db: sqlite3.Connection) -> dict[str, int]:
@@ -532,7 +536,6 @@ def _autonomy_status(db: sqlite3.Connection, last: RunRecord | None) -> Any:
 def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
     from ..research import research_runs_today
     from ..research.roles import usage_today
-    from ..utils.bot_config import get_bot_setting
 
     held = lock_is_held()
     runs = recent_runs(db)
@@ -587,7 +590,7 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
         research_blocked=research_blocked(db),
         autonomy=_autonomy_status(db, runs[0] if runs else None),
         runs=runs,
-        kill_switch=bool(get_bot_setting("mandate.kill_switch")),
+        kill_switch=kill_switch_on(),
         expected_interval_min=expected,
         active_hours=window,
         in_active_hours=in_hours,

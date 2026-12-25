@@ -33,6 +33,7 @@ from datetime import datetime
 from typing import Any
 
 from ..db import now_sec
+from ..db.schema import resolution_payout
 from ..history.store import FORECAST, RESOLUTION, events
 from .brier import Forecast, brier_score, log_loss, skill_score, wilson
 
@@ -45,6 +46,7 @@ LOG_LOSS_EPS = 1e-6
 STATUSES = (
     "resolved",
     "unresolved",
+    "split",
     "after_resolution",
     "in_play",
     "post_scheduled_end",
@@ -73,6 +75,7 @@ class ForecastRecord:
     closed_ts: int | None  # actual close, when known
     resolution_observed_at: int | None
     resolution_source: str | None  # "event" | "legacy_label"
+    split: bool = False  # paid 0.5 a share: nobody won, so nothing to score
     status: str = "unresolved"
     timing: str | None = (
         None  # MarketTiming status at forecast time (None: not recorded)
@@ -120,6 +123,8 @@ def classify(r: ForecastRecord) -> str:
         return "in_play"
     if r.end_ts is not None and r.created_at > r.end_ts:
         return "post_scheduled_end"
+    if r.split:
+        return "split"
     if r.outcome is None:
         return "unresolved"
     return "resolved"
@@ -221,8 +226,9 @@ def load_forecasts(
             raw = {}
         m = meta.get(rid) or edge_meta.get(rid) or {}
         res = resolutions.get(mid)
-        if res is not None and res.get("yes_won") is not None:
-            outcome: int | None = 1 if res["yes_won"] else 0
+        payout = resolution_payout(res) if res is not None else None
+        if res is not None and payout is not None:
+            outcome: int | None = None if payout == 0.5 else int(payout)
             closed_ts, observed, source = (
                 res.get("closed_ts"),
                 res.get("observed_at"),
@@ -252,6 +258,7 @@ def load_forecasts(
             closed_ts=closed_ts if isinstance(closed_ts, int) else None,
             resolution_observed_at=observed if isinstance(observed, int) else None,
             resolution_source=source,
+            split=payout == 0.5,
             timing=(m.get("timing") or {}).get("status"),
             event_start_ts=_ts((m.get("timing") or {}).get("event_start")),
             **_mode_fields(r[11], r[12], r[13], raw),
@@ -569,6 +576,7 @@ class Overview:
     legacy_outcome_labels: int  # outcome from edge history, no recorded close time
     without_market_baseline: int
     excluded_in_play: int = 0  # made after the event started or with a result pending
+    excluded_split: int = 0  # the market paid 0.5 a share
 
 
 @dataclass
@@ -614,6 +622,7 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         ),
         without_market_baseline=sum(1 for r in eligible if r.market_prob_at is None),
         excluded_in_play=count["in_play"],
+        excluded_split=count["split"],
     )
     cal = calibration_table(first)
     warnings: list[str] = []

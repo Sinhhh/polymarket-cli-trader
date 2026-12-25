@@ -7,7 +7,8 @@ visible row is a committed state.
 - Legacy paper orders in 'submitting' (written before v0.11, in four
   transactions) are finalised from their fills, never re-booked.
 - Anything else inconsistent is an anomaly: audited (AUTONOMY_ANOMALY), shown by
-  `run --status`, and it blocks entries until it is resolved.
+  `run --status`, and it blocks entries until it is resolved (live positions
+  are reported too, but only block when the paper account is affected).
 
 Reconcile never creates, resubmits or replaces an order, and never edits a fill
 or a position. Live orders are left to `sync`."""
@@ -19,9 +20,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..db.repo import audit
+from ..db.schema import legacy_unmapped
+from ..eval.settle import conflicted_markets
 from ..trading.ledger import TERMINAL, atomic, status_for, update_order
 
 EPS = 1e-6
+PNL_EPS = 1e-3  # dollars
 
 
 @dataclass
@@ -31,6 +35,7 @@ class Anomaly:
     position_id: int | None = None
     decision_id: int | None = None
     order_ref: int | None = None
+    blocks_entries: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return self.__dict__.copy()
@@ -135,6 +140,72 @@ def find_anomalies(db: sqlite3.Connection) -> list[Anomaly]:
                 Anomaly(
                     "position_fills_mismatch",
                     f"position #{p['id']}: {p['shares']:g} shares ≠ fills {held:g}",
+                    position_id=p["id"],
+                )
+            )
+    return out + _settlement_anomalies(db) + _pnl_anomalies(db)
+
+
+def _settlement_anomalies(db: sqlite3.Connection) -> list[Anomaly]:
+    """A settlement row exists if and only if its position is settled, except for
+    positions settled before v13 whose payout the migration could not tell."""
+    out = []
+    unmapped = legacy_unmapped(db)
+    for p in db.execute(
+        """SELECT p.id, p.paper, p.status, s.id AS settlement FROM positions p
+           LEFT JOIN settlements s ON s.position_id = p.id
+           WHERE (p.status = 'settled') != (s.id IS NOT NULL) ORDER BY p.id"""
+    ):
+        if p["settlement"] is not None:
+            kind = "settlement_without_position_update"
+            detail = f"position #{p['id']} is {p['status']} but has a settlement"
+        elif p["id"] in unmapped:
+            kind = "legacy_unmapped"
+            detail = (
+                f"position #{p['id']} was settled before 0.11.1 with an unclear payout"
+            )
+        else:
+            kind = "position_without_settlement"
+            detail = f"position #{p['id']} is settled but has no settlement row"
+        out.append(
+            Anomaly(kind, detail, position_id=p["id"], blocks_entries=p["paper"] == 1)
+        )
+    for market, c in conflicted_markets(db).items():
+        out.append(
+            Anomaly(
+                "resolution_conflict",
+                f"market {market} now pays {c.get('payout_yes')} a YES share, but was settled at "
+                + ", ".join(f"{b:g}" for b in c.get("booked") or []),
+            )
+        )
+    return out
+
+
+def _pnl_anomalies(db: sqlite3.Connection) -> list[Anomaly]:
+    """The realized P&L of a finished paper position must be its fills plus its
+    settlement. Positions whose fills are not all linked (from before v13) cannot
+    be checked and are skipped."""
+    out = []
+    for p in db.execute("""SELECT p.id, p.realized_pnl, p.side, s.shares, s.payout_yes,
+                  SUM(CASE o.action WHEN 'buy' THEN f.shares ELSE -f.shares END) AS net,
+                  SUM(CASE o.action WHEN 'buy' THEN -1 ELSE 1 END * f.shares * f.price) AS cash
+           FROM positions p
+           JOIN fills f ON f.position_id = p.id JOIN orders o ON o.id = f.order_ref
+           LEFT JOIN settlements s ON s.position_id = p.id
+           WHERE p.paper = 1 AND (p.status = 'closed' OR (p.status = 'settled' AND s.id IS NOT NULL))
+           GROUP BY p.id"""):
+        left = float(p["shares"] or 0)
+        if abs(p["net"] - left) > 10 * EPS:
+            continue
+        paid = 0.0
+        if left:
+            paid = p["payout_yes"] if p["side"] == "yes" else 1 - p["payout_yes"]
+        want, have = p["cash"] + left * paid, float(p["realized_pnl"] or 0)
+        if abs(want - have) > PNL_EPS:
+            out.append(
+                Anomaly(
+                    "realized_pnl_mismatch",
+                    f"position #{p['id']}: realized ${have:.2f} ≠ ${want:.2f} from its fills and settlement",
                     position_id=p["id"],
                 )
             )

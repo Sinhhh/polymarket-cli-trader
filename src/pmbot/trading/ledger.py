@@ -242,6 +242,9 @@ def record_fill(
                     },
                 )
         if pos is not None:
+            db.execute(
+                "UPDATE fills SET position_id = ? WHERE id = ?", (pos["id"], fill_ref)
+            )
             # Fees are expensed when paid: accumulate them on the position.
             if quote.fee is None:
                 db.execute(
@@ -285,6 +288,102 @@ def record_fill(
     return FillBooked(
         fill_ref, trade_ref, shares, price, realized, quote.fee, quote.source
     )
+
+
+class SettleRefusedError(Exception):
+    """Nothing was booked. `code` is already_done, or
+    settlement_without_position_update when a settlement row exists for a
+    position that is still open."""
+
+    def __init__(self, code: str, position_id: int) -> None:
+        super().__init__(f"position #{position_id}: {code}")
+        self.code = code
+
+
+@dataclass
+class Settled:
+    pnl: float  # the position's lifetime realized P&L, gross of fees
+    fees: float
+    fees_unknown: bool
+
+
+def forget_observation(db: sqlite3.Connection, market_id: str) -> None:
+    """Drop a market's remembered reading once no open position needs it."""
+    db.execute(
+        """DELETE FROM resolution_observations WHERE market_id = ? AND NOT EXISTS
+             (SELECT 1 FROM positions WHERE market_id = ? AND status = 'open')""",
+        (market_id, market_id),
+    )
+
+
+def settle_position(
+    db: sqlite3.Connection,
+    position_id: int,
+    payout_held: float,
+    *,
+    evidence: dict[str, Any] | None = None,
+) -> Settled:
+    """Pay out one position: `payout_held` dollars for each share of the side
+    held (1, 0, or 0.5 for a split). One transaction with one settlement row per
+    position, so a second settlement books nothing (roadmap v0.11.1 §2.3).
+    `evidence` adds columns of the settlements row."""
+    if db.in_transaction:
+        # atomic() would join it, and a caller that catches an error here would
+        # then commit half a settlement.
+        raise RuntimeError("settle_position must run in a transaction of its own")
+    payout_held = float(payout_held)
+    with atomic(db):
+        p = _one(db, "SELECT * FROM positions WHERE id = ?", (position_id,))
+        if p is None or p["status"] != "open":
+            raise SettleRefusedError("already_done", position_id)
+        pnl = p["shares"] * (payout_held - p["avg_price"]) + (p["realized_pnl"] or 0)
+        now = now_sec()
+        payout_yes = payout_held if p["side"] == "yes" else 1 - payout_held
+        row = {
+            "verification": "verified",
+            **(evidence or {}),
+            "position_id": position_id,
+            "market_id": p["market_id"],
+            "payout_yes": payout_yes,
+            "settled_at": now,
+            "shares": p["shares"],
+            "pnl": pnl,
+            "source": "settle",
+        }
+        try:
+            db.execute(
+                f"INSERT INTO settlements ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                tuple(row.values()),
+            )
+        except sqlite3.IntegrityError as e:
+            raise SettleRefusedError(
+                "settlement_without_position_update", position_id
+            ) from e
+        changed = db.execute(
+            "UPDATE positions SET status = 'settled', closed_at = ?, settled_outcome = ?,"
+            " realized_pnl = ? WHERE id = ? AND status = 'open'",
+            (now, payout_held, pnl, position_id),
+        ).rowcount
+        if changed != 1:
+            raise SettleRefusedError("already_done", position_id)
+        audit(
+            db,
+            "SETTLED",
+            p["market_id"],
+            {
+                "position_id": position_id,
+                "side": p["side"],
+                "shares": p["shares"],
+                "yesWon": None if payout_yes == 0.5 else payout_yes == 1,
+                "payout_yes": payout_yes,
+                "pnl": pnl,  # gross; fees below
+                "fees": float(p["fees"] or 0),
+                "fees_unknown": bool(p["fees_unknown"]),
+                "paper": p["paper"] == 1,
+            },
+        )
+        forget_observation(db, p["market_id"])
+    return Settled(pnl, float(p["fees"] or 0), bool(p["fees_unknown"]))
 
 
 def fills_for(db: sqlite3.Connection, order_ref: int) -> list[Row]:

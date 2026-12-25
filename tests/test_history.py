@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.db import create_db
 from pmbot.history import events as hevents
 from pmbot.history import store
@@ -97,7 +97,7 @@ BOOKS = {
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 
@@ -414,7 +414,7 @@ class TestResolution:
         assert asked[1] == []
         assert len(all_events(db, store.RESOLUTION)) == 1
 
-    def test_unverified_close_settles_positions_as_before_but_is_not_recorded(
+    def test_unverified_close_labels_edges_but_is_not_recorded(
         self, home: Path, prov: Prov, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from pmbot.eval import settle

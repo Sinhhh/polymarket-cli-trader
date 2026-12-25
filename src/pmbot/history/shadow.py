@@ -27,6 +27,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ..db.schema import resolution_payout
 from ..utils.bot_config import bool_setting
 from .store import RESOLUTION, SHADOW_OPEN, events, history_enabled, record_event_id
 from .versions import version_info
@@ -69,20 +70,22 @@ class ShadowPosition:
     cost: float
     report_id: int | None
     decision_event_id: int | None
-    outcome_yes: bool | None = None  # set once a verified RESOLUTION exists
+    payout_yes: float | None = (
+        None  # what a YES share paid; set once a verified RESOLUTION exists
+    )
     resolved_at: int | None = None
 
     @property
     def open(self) -> bool:
-        return self.outcome_yes is None
+        return self.payout_yes is None
 
     @property
     def pnl(self) -> float | None:
         """Hold-to-resolution P&L, gross of fees."""
-        if self.outcome_yes is None:
+        if self.payout_yes is None:
             return None
-        won = self.outcome_yes == (self.side == "yes")
-        return self.shares * ((1.0 if won else 0.0) - self.entry)
+        paid = self.payout_yes if self.side == "yes" else 1 - self.payout_yes
+        return self.shares * (paid - self.entry)
 
     def as_ledger_row(self) -> dict[str, Any]:
         """The shape review_position() reads from a ledger position."""
@@ -101,10 +104,11 @@ class ShadowPosition:
 def shadow_positions(db: sqlite3.Connection) -> list[ShadowPosition]:
     resolved: dict[str, dict[str, Any]] = {}
     for e in events(db, RESOLUTION):
-        if e["market_id"] is not None and e["payload"].get("yes_won") is not None:
+        payout = resolution_payout(e["payload"])
+        if e["market_id"] is not None and payout is not None:
             resolved.setdefault(
                 e["market_id"],
-                {"yes_won": e["payload"]["yes_won"], "at": e["timestamp"]},
+                {"payout": payout, "at": e["timestamp"]},
             )
     out = []
     for e in events(db, SHADOW_OPEN):
@@ -128,7 +132,7 @@ def shadow_positions(db: sqlite3.Connection) -> list[ShadowPosition]:
             continue  # a malformed event is skipped, never fatal
         r = resolved.get(pos.market_id)
         if r is not None:
-            pos.outcome_yes, pos.resolved_at = bool(r["yes_won"]), int(r["at"])
+            pos.payout_yes, pos.resolved_at = float(r["payout"]), int(r["at"])
         out.append(pos)
     return out
 

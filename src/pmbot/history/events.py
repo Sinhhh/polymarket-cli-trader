@@ -273,23 +273,34 @@ def resolution_verification(m: PmMarket) -> str:
     return "unverified"
 
 
+def outcome_label(payout_yes: float | None) -> str:
+    if payout_yes is None:
+        return ""
+    return "SPLIT" if payout_yes == 0.5 else "YES" if payout_yes else "NO"
+
+
 def resolution_recorded(db: sqlite3.Connection, market_id: str) -> bool:
     return bool(events(db, RESOLUTION, market_id))
 
 
-def record_resolution(db: sqlite3.Connection, m: PmMarket, yes_won: bool) -> str | None:
-    """Record a verified outcome once per market. Keeps the actual close time
+def record_resolution(
+    db: sqlite3.Connection, m: PmMarket, payout_yes: float
+) -> str | None:
+    """Record a verified outcome once per market: what one YES share paid (1, 0,
+    or 0.5 for a split, which nobody won). Keeps the actual close time
     apart from the time pmbot learned of it (`observed_at`)."""
     if resolution_verification(m) != "verified":
         return "unverified"
     if resolution_recorded(db, m.id):
         return "duplicate"
+    yes_won = None if payout_yes == 0.5 else bool(payout_yes)
     return record_event(
         db,
         RESOLUTION,
         m.id,
         {
-            "outcome": "YES" if yes_won else "NO",
+            "outcome": outcome_label(payout_yes),
+            "payout_yes": float(payout_yes),
             "yes_won": yes_won,
             "closed_time": m.closed_time,
             "closed_ts": _ts(m.closed_time),

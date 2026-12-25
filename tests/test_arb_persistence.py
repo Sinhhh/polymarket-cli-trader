@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from conftest import move_home
 from pmbot.arb.persistence import Observation, episodes_from, persistence_report
 from pmbot.arb.scanner import ArbScanReport
 from pmbot.cli.parse_args import ArgError, parse_args
@@ -66,7 +67,7 @@ class TestEpisodes:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 

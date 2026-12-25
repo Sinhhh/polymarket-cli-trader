@@ -41,6 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..db.schema import resolution_payout
 from ..history.store import DECISION, RESOLUTION, books_dir, events, read_snapshot_file
 from ..polymarket.types import NO_FEES, BookLevel
 from ..risk.kelly import KellyResult, kelly_on_books
@@ -96,7 +97,7 @@ class Decision:
     no_asks: list[BookLevel] | None
     # Levels the snapshot did not keep, per side: sizing may stop short of them.
     hidden_depth: dict[str, bool]
-    outcome_yes: bool | None
+    payout_yes: float | None
     closed_at: int | None
 
 
@@ -113,20 +114,27 @@ class Bet:
     vwap: float
     bankroll_at_entry: float
     depth_truncated: bool
-    outcome_yes: bool | None = None
+    payout_yes: float | None = None
     closed_at: int | None = None
 
     @property
-    def won(self) -> bool | None:
-        if self.outcome_yes is None:
+    def payout_held(self) -> float | None:
+        """What one share of the side held paid (0.5: a split, not a win)."""
+        if self.payout_yes is None:
             return None
-        return self.outcome_yes == (self.side == "yes")
+        return self.payout_yes if self.side == "yes" else 1 - self.payout_yes
+
+    @property
+    def won(self) -> bool | None:
+        if self.payout_yes is None:
+            return None
+        return (self.payout_held or 0.0) > 0.5
 
     @property
     def pnl(self) -> float | None:
-        if self.won is None:
+        if self.payout_held is None:
             return None
-        return (self.shares if self.won else 0.0) - self.cost
+        return self.shares * self.payout_held - self.cost
 
 
 @dataclass
@@ -274,15 +282,16 @@ def load_decisions(
     snapshots_root: Path | None = None,
 ) -> tuple[list[Decision], dict[str, int]]:
     """Replayable decisions, oldest first, and how many were left out, by reason."""
-    resolved: dict[str, tuple[bool, int | None]] = {}
+    resolved: dict[str, tuple[float, int | None]] = {}
     for e in events(db, RESOLUTION):
         p = e["payload"]
-        if e["market_id"] is not None and isinstance(p.get("yes_won"), bool):
+        payout = resolution_payout(p)
+        if e["market_id"] is not None and payout is not None:
             closed = p.get("closed_ts")
             resolved.setdefault(
                 e["market_id"],
                 (
-                    p["yes_won"],
+                    payout,
                     int(closed) if isinstance(closed, (int, float)) else e["timestamp"],
                 ),
             )
@@ -345,7 +354,7 @@ def load_decisions(
                     > len(b.get("asks") or [])
                     for s, b in (("yes", yes), ("no", no))
                 },
-                outcome_yes=outcome,
+                payout_yes=outcome,
                 closed_at=closed_at,
             )
         )
@@ -466,17 +475,17 @@ def simulate(
                 if (
                     b.market_id == d.market_id
                     and b.closed_at is None
-                    and b.outcome_yes is None
+                    and b.payout_yes is None
                 ):
-                    b.outcome_yes, b.closed_at = d.outcome_yes, d.closed_at
-                    r.cash += b.shares if b.won else 0.0
+                    b.payout_yes, b.closed_at = d.payout_yes, d.closed_at
+                    r.cash += b.shares * (b.payout_held or 0.0)
 
         return run
 
     closing: dict[str, Decision] = {}
     for d in decisions:
         timeline.append((d.at, 1, open_(d)))
-        if d.outcome_yes is not None and d.market_id not in closing:
+        if d.payout_yes is not None and d.market_id not in closing:
             closing[d.market_id] = d
     for d in closing.values():
         # Order: at equal times, a close (0) runs before an open (1).
@@ -505,9 +514,7 @@ def run_kelly_backtest(
         db, since=since, category=category, snapshots_root=snapshots_root
     )
     results = simulate(decisions, start=bankroll)
-    resolved_markets = len(
-        {d.market_id for d in decisions if d.outcome_yes is not None}
-    )
+    resolved_markets = len({d.market_id for d in decisions if d.payout_yes is not None})
     bt = KellyBacktest(
         start_bankroll=bankroll,
         decisions=len(decisions),
@@ -521,7 +528,7 @@ def run_kelly_backtest(
         bt.warnings.append(
             f"Only {n} resolved bet(s) per policy (fewer than {MIN_SAMPLE}): the differences between policies are noise, not evidence."
         )
-    unresolved = len({d.market_id for d in decisions if d.outcome_yes is None})
+    unresolved = len({d.market_id for d in decisions if d.payout_yes is None})
     if unresolved:
         bt.warnings.append(
             f"{unresolved} market(s) not resolved yet: their positions are held at cost, so final equity is not marked to market. Run `pmbot settle` after they resolve."

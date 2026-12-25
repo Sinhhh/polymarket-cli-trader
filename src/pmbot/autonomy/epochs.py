@@ -1,7 +1,8 @@
 """Epochs: the conditions the runtime P&L is measured under (roadmap v0.11 §7).
 
-An epoch starts when autonomy.paper is turned on and whenever a guarded setting
-(paper.bankroll, risk.*, mandate.*, autonomy.*) changes while it is on. The
+An epoch starts when autonomy.paper is turned on, and whenever a guarded setting
+(utils/bot_config), the model, the prompts or STRATEGY_VERSION changes while it is
+on. The kill switch does not: it stops buying, not how decisions are made. The
 runtime checks at the start of every cycle. A position's P&L belongs to the
 epoch whose BUY fill opened it (positions.epoch_id), wherever it closes."""
 
@@ -15,18 +16,25 @@ from typing import Any
 
 from ..db import now_sec
 from ..db.repo import audit, get_open_positions
-from ..utils.bot_config import DEFAULT_SETTINGS, bool_setting, get_bot_setting
-
-GUARDED_PREFIXES = ("risk.", "mandate.", "autonomy.")
+from ..utils.bot_config import bool_setting, guarded_settings
 
 
-def guarded_settings() -> dict[str, Any]:
-    keys = sorted(
-        k
-        for k in DEFAULT_SETTINGS
-        if k == "paper.bankroll" or k.startswith(GUARDED_PREFIXES)
-    )
-    return {k: get_bot_setting(k) for k in keys}
+def epoch_values() -> dict[str, Any]:
+    from ..history.versions import STRATEGY_VERSION, role_hashes
+    from ..llm.providers import current_model
+
+    return {
+        **guarded_settings(),
+        "model": current_model(),  # the setting may be empty and .env decide
+        "strategy_version": STRATEGY_VERSION,
+        "prompt_hashes": role_hashes(),
+    }
+
+
+def epoch_is_current(db: sqlite3.Connection) -> bool:
+    """Whether the epoch in progress, if any, was started under what is set now."""
+    e = open_epoch(db)
+    return e is None or e["settings_hash"] == settings_hash(epoch_values())
 
 
 def settings_hash(values: dict[str, Any]) -> str:
@@ -92,7 +100,7 @@ def sync_epoch(db: sqlite3.Connection) -> int | None:
             if current is not None:
                 _end(db, int(current["id"]), "autonomy turned off")
             return None
-        values = guarded_settings()
+        values = epoch_values()
         if current is not None and current["settings_hash"] == settings_hash(values):
             return int(current["id"])
         if current is not None:

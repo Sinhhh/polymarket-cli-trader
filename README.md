@@ -179,12 +179,12 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
 | `review` | For each open position in the local ledger: hold, exit, reassess, refresh or settle, from the model's value for the side held vs. what the bids pay now (order-book VWAP). Free by default (cached reports); `--refresh` researches missing or stale reports. Never places an order — EXIT/REASSESS print a suggested `sell`. `--record` keeps a shadow observation per position for later exit-policy backtests. `--shadow` reviews the shadow portfolio instead of the ledger |
 | `trades` | Local trade ledger: executed fills only (an unfilled or resting order is an order, not a trade) |
-| `settle` | Sync resolutions: settle local/paper positions, label edge history with outcomes, and record verified outcomes of every forecast market |
+| `settle` | Sync resolutions: settle local/paper positions at the payout the exchange has verified, label edge history with outcomes, and record verified outcomes of every forecast market (see [Settlement](#settlement)) |
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
 | `run` | The paper runtime: `run --paper` runs one cycle (reconcile, settle, review --record, scan) and exits, for cron or a systemd timer. With `autonomy.paper` on it also opens and closes **paper** positions (exits, entries); it never places a live order. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
-| `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
+| `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work. `kill` says whether it is confirmed (`confirmed` in `--json`) |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
 | `init` | Launch the setup wizard (`setup` inside the REPL) |
@@ -347,7 +347,10 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 
 - Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate applies to every order, the kill switch and the circuit breaker to every buy.
 - The kill switch refuses buys only: sells and cancels still work, so you can wind down. Buy orders already resting on the exchange can still fill — run `pmbot cancel --all` after `pmbot kill`.
-- `config.json` holds the kill switch and every limit, so it fails closed: it is written atomically, and if it cannot be read (or a setting has the wrong type, e.g. `"0.1"` instead of `0.1`, is outside its valid range, e.g. `risk.max_drawdown` 10 instead of 0.1, or contradicts another, e.g. `risk.min_market_prob` above `risk.max_market_prob`) every BUY is refused, the kill switch counts as on, and `pmbot config` / `pmbot mandate` say why. Fix or remove the file to recover (removing it restores the defaults).
+- The kill switch is a file, `~/.polymarket-bot/KILL`, so no settings write can clear it. `kill` writes it first, even when the database cannot be opened, then waits up to 15 s for a BUY that had already passed its check. **Confirmed** means that no BUY commits or is sent after `kill` returns. **Not confirmed** means that one BUY may still complete; the switch is on either way, and running `kill` again confirms it. `resume` takes the same lock. A file that cannot be read counts as on.
+- A BUY checks the switch and the settings on disk once more under a lock (`order.lock`), right before it commits. If a setting that affects trading changed after the order was prepared, the BUY is refused. Sells and cancels never wait for this lock.
+- The locks need a POSIX system: Linux, macOS or WSL.
+- `config.json` holds every limit, so it fails closed: it is written atomically, and if it cannot be read (or a setting has the wrong type, e.g. `"0.1"` instead of `0.1`, is outside its valid range, e.g. `risk.max_drawdown` 10 instead of 0.1, or contradicts another, e.g. `risk.min_market_prob` above `risk.max_market_prob`) every BUY is refused, the kill switch counts as on, and `pmbot config` / `pmbot mandate` say why. Fix or remove the file to recover (removing it restores the defaults).
 - Live positions not opened through pmbot enter the local ledger only when `pmbot sync` imports them; until then the concentration gate and `review` do not see them (the total exposure cap does, from the wallet).
 - Live fills that happen after an order is placed (a resting limit order, the rest of a partial fill) are booked when `pmbot sync` runs — by hand, or automatically before a live buy — which also resolves orders whose submission timed out and imports wallet positions opened outside pmbot. Run it before acting on a live `review` suggestion.
 - `sync` reports ledger/wallet differences but does not correct them. A token whose difference is not explained by a recent trade (for example shares sold or redeemed outside pmbot) stays a mismatch, and live buys of that token are refused until the ledger and the wallet agree again. Other tokens are not affected.
@@ -537,7 +540,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 | `RESEARCH` | a new research report is made (never for a cache hit) | report id, probability, range, method estimates, confidence, grade, category, horizon, market price at the time, normalization notes, prompt/schema hashes |
 | `DECISION` | `analyze` (CLI or agent) | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
-| `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome, actual close time, when pmbot saw it |
+| `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome (`YES`, `NO` or `SPLIT`) and what a YES share paid, actual close time, when pmbot saw it |
 | `SHADOW_OPEN` | an `analyze` decision passes the gates with a CLOB size (one open per market) | the hypothetical position: side, shares, entry VWAP, cost, the decision and report it came from, sizing policy |
 | `ARB_SCAN` | each `arb-scan` (also every scan of `--interval`); read by `arb-report` | the structurally verified events checked, with each basket's touch edges, size, cost, profit and fee source; the count of unverified events |
 | `REVIEW_OBSERVATION` | `review --record` (`mode` paper, live or shadow) | per position: report, probability and range for the side held, hold edge, action, liquidatable shares, slippage assumption, data warnings |
@@ -600,10 +603,10 @@ pmbot config autonomy.paper false    # ends the epoch; open positions stay (sell
 ```
 
 - **Quotas** (`autonomy.max_entries_per_cycle`, `max_entries_per_day`, `max_open_positions`) count decisions that are filled, partial or pending; skipped, rejected and unfilled ones never use quota. They are counted again inside the commit transaction.
-- **Idempotency:** one entry decision per research report (a re-run of the cycle writes nothing new); one exit decision per position per review.
+- **Idempotency:** one entry decision per research report (a re-run of the cycle writes nothing new, except after `kill`, a settings change or a busy lock stopped the BUY: that report is decided again); one exit decision per position per review.
 - **Degraded mode** (reduce-only for one cycle: exits run, entries are skipped and say why): the previous or the current cycle was partial or blocked, research failed for more than half the markets tried, more than half the candidates' books failed to fetch, or reconcile found an anomaly.
 - **Sells** need held shares read from the ledger (a database error refuses the sell), a bid book that is not empty, stale or crossed, and a walked VWAP no more than `autonomy.max_exit_slippage` below the review's.
-- **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll` or a `risk.*`, `mandate.*` or `autonomy.*` setting changes. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
+- **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll`, a `risk.*`, `mandate.*`, `autonomy.*`, `orders.*` or `review.*` setting, a `research.*` setting other than the budgets and A/B sampling, the model, the prompts or the strategy version changes. The kill switch does not start one. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
 - **Manual paper BUYs are refused** while autonomy is on; manual sells still work.
 
 Check the ledger at any time (invariant 10, no rows = consistent):
@@ -689,13 +692,31 @@ pmbot buy <slug> 10 42 yes --paper --yes --json
 pmbot portfolio --paper --json
 ```
 
-Halting live trading: `kill` refuses new buys at once; buy orders already resting on the exchange can still fill, so cancel them too. Sells still work.
+Halting live trading: `kill` refuses new buys at once; buy orders already resting on the exchange can still fill, so cancel them too. It prints how many the ledger has, and how many have an unknown outcome (`pmbot sync`). Sells still work.
 
 ```bash
 pmbot kill "news pending"
 pmbot cancel --all --live
 pmbot resume
 ```
+
+### Settlement
+
+`settle` (and each `run` cycle) books money only on a result the exchange has verified, at what it pays:
+
+| Closed and verified, prices at | What happens |
+|---|---|
+| 1 / 0 | settled at once |
+| 0.5 / 0.5 (a split, often a cancelled match) | settled at $0.50 a share once a second reading, at least 24 h after the first, agrees |
+| anything else, or a price is missing | waits; after 72 h a `SETTLEMENT_UNCLEAR` audit entry is written |
+
+A market that is closed but not verified, or is disputed, waits too. A split counts in P&L, cash and the daily loss, and in no forecast score. Each position is settled once, in one transaction. If a settled market later shows another payout, nothing is changed: `run --status` shows it and runtime entries stop. pmbot sees that only while it still fetches the market, for an open position or an unscored forecast.
+
+### Upgrading to 0.11.1
+
+The first command after the upgrade migrates the database. It first writes a checked copy to `~/.polymarket-bot/backups/`; if the copy fails its checks, the database is left as it was. Stop cron while you upgrade.
+
+To go back: stop pmbot, put the backup in place of the database (and delete the `-wal` and `-shm` files next to it), then install 0.11.0. Whatever was recorded after the upgrade is lost. 0.11.0 does not know the `KILL` file, so run its own `kill` again if the switch must stay on.
 
 ### JSON Response Format
 
@@ -818,6 +839,8 @@ pmbot config risk.kelly_multiplier        # Get a value
 pmbot config risk.kelly_multiplier 0.3    # Set a value
 ```
 
+Two commands can write different settings at the same time and both changes are kept. A setting that affects trading waits up to 15 s for a BUY in progress; if that BUY takes longer, nothing is written and the command says so. A file edited by hand takes no lock, so use `pmbot config`, and `kill` in an emergency.
+
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `risk.kelly_multiplier` | `0.5` | Kelly fraction (0.5 = half-Kelly) |
@@ -835,7 +858,7 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `mandate.max_notional_per_order` | `100` | Hard cap on dollars at risk per order |
 | `mandate.max_daily_loss` | `50` | Hard cap on realized loss per day, net of fees |
 | `mandate.max_total_exposure` | `500` | Hard cap on dollars in open positions + unfilled buy orders, per account (live: read from the wallet and the exchange, resolved/redeemable positions excluded; unreadable → buys refused) |
-| `mandate.kill_switch` | `false` | Refuse new buys; sells and cancels still work (`kill` / `resume`) |
+| `mandate.kill_switch` | `false` | Kept for older installs: `true` also turns the switch on. Setting it runs `kill` or `resume` |
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
 | `research.daily_limit` | `50` | Markets researched per UTC day, whatever `research.mode` |
 | `research.mode` | `single` | `single` (one research call) or `roles` (researcher + resolution analyst + adversarial reviewer; see [Research roles](#research-roles)) |

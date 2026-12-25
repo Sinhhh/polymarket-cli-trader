@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.cli.json_out import to_jsonable
 from pmbot.cli.parse_args import parse_args
 from pmbot.commands import review as review_mod
@@ -36,7 +36,7 @@ class Prov:
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     set_bot_setting("history.book_levels", 5)
     state: dict[str, Any] = {"bid": 0.6, "orders": 0, "books": []}
     market = make_market(

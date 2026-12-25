@@ -76,14 +76,19 @@ def latest_edges(db: sqlite3.Connection, limit: int = 50) -> list[Row]:
 def unresolved_edge_markets(db: sqlite3.Connection) -> list[Row]:
     return _all(
         db,
-        "SELECT DISTINCT market_id, slug FROM edge_history WHERE resolved_outcome IS NULL",
+        "SELECT DISTINCT market_id, slug FROM edge_history"
+        " WHERE resolved_outcome IS NULL AND resolved_at IS NULL",
     )
 
 
-def mark_edges_resolved(db: sqlite3.Connection, market_id: str, yes_won: bool) -> None:
+def mark_edges_resolved(
+    db: sqlite3.Connection, market_id: str, yes_won: bool | None
+) -> None:
+    """Label a market's edges with who won. None is a split: resolved, with no
+    winner to score against."""
     db.execute(
         "UPDATE edge_history SET resolved_outcome = ?, resolved_at = ? WHERE market_id = ? AND resolved_outcome IS NULL",
-        (1 if yes_won else 0, now_sec(), market_id),
+        (None if yes_won is None else int(yes_won), now_sec(), market_id),
     )
 
 
@@ -323,20 +328,6 @@ def apply_sell_fill(
             (remaining, pnl, pos["id"]),
         )
     return pnl
-
-
-def settle_position(db: sqlite3.Connection, id_: int, held_side_won: bool) -> float:
-    """Settle a position at resolution: held side wins → $1/share, loses → $0."""
-    pos = _one(db, "SELECT * FROM positions WHERE id = ?", (id_,))
-    assert pos is not None
-    pnl = pos["shares"] * ((1 if held_side_won else 0) - pos["avg_price"]) + (
-        pos["realized_pnl"] or 0
-    )
-    db.execute(
-        "UPDATE positions SET status = 'settled', closed_at = ?, settled_outcome = ?, realized_pnl = ? WHERE id = ?",
-        (now_sec(), 1 if held_side_won else 0, pnl, id_),
-    )
-    return float(pnl)
 
 
 def settled_positions(db: sqlite3.Connection, paper: bool | None = None) -> list[Row]:

@@ -19,21 +19,25 @@ from ..db.repo import find_open_position, get_open_positions, realized_pnl_today
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import MarketFetch, fetch_markets_by_ids, fetch_order_book
 from ..polymarket.types import PmMarket
+from ..risk.mandate import kill_switch_on
 from ..trading.ledger import atomic, current_epoch_id
 from ..trading.orders import (
     CommitRefusedError,
     OrderOutcome,
     OrderRejectedError,
     OrderRequest,
+    OrderUnknownError,
     commit_prepared,
     prepare_order,
 )
 from ..utils.bot_config import bool_setting, num_setting
 from .epochs import sync_epoch
-from .reconcile import ReconcileResult, reconcile
+from .reconcile import ReconcileResult, find_anomalies, reconcile
 
 # Counted toward the entry quotas (§6.1); the rest never use quota.
 QUOTA_STATUSES = ("filled", "partial", "pending")
+# Commit refusals that say nothing about the report: it is decided again next cycle.
+UNDECIDED = ("kill_switch", "settings_changed", "lock_busy")
 # Review actions recorded as a skipped exit decision on a runtime position.
 RECORDED_SKIPS = ("REASSESS", "WATCH", "NO EXIT LIQUIDITY", "REFRESH", "UNKNOWN")
 
@@ -134,6 +138,7 @@ def _place(
     TX. A stale prepare is prepared once more. Returns (status, reason); a
     refusal writes a 'rejected' decision in its own transaction."""
     reason: str | None = None
+    blocked = 0
     for attempt in range(2):
         try:
             p = prepare_order(db, req)
@@ -145,9 +150,15 @@ def _place(
             reason = str(e)
             if e.code == "stale_prepare" and attempt == 0:
                 continue
+            if e.code in UNDECIDED:
+                blocked = 1
             break
+        except OrderUnknownError:
+            raise  # it may have gone through: the step fails, nothing is refused
         except OrderRejectedError as e:
             reason = str(e)
+            if req.action == "buy" and kill_switch_on():
+                blocked = 1  # `kill` came in the middle of the step
             break
         except sqlite3.IntegrityError as e:
             # The decision's unique index: another decision for the same report or
@@ -158,11 +169,12 @@ def _place(
             db,
             **base,
             shares=req.shares,
-            status="rejected",
+            status="skipped" if blocked else "rejected",
             reason=(reason or "refused")[:300],
+            blocked=blocked,
             epoch_id=current_epoch_id(db),
         )
-    return "rejected", reason
+    return "blocked" if blocked else "rejected", reason
 
 
 # --- step 0: reconcile -----------------------------------------------------------
@@ -330,8 +342,11 @@ def degraded_reason(db: sqlite3.Connection, ctx: Cycle) -> str | None:
     ).fetchone()
     if prev is not None and prev["status"] in ("partial", "blocked"):
         return f"previous cycle #{prev['id']} was {prev['status']}"
-    if ctx.reconcile is not None and ctx.reconcile.anomalies:
-        return f"{len(ctx.reconcile.anomalies)} reconcile anomaly(ies)"
+    if ctx.reconcile is not None:
+        # Read again: this cycle's settlements may have found one.
+        blocking = [a for a in find_anomalies(db) if a.blocks_entries]
+        if blocking or any(a.blocks_entries for a in ctx.reconcile.anomalies):
+            return f"{len(blocking) or 1} reconcile anomaly(ies)"
     if ctx.research_blocked:
         return f"research blocked: {ctx.research_blocked}"
     tried = ctx.researched + ctx.research_failed
@@ -396,7 +411,6 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
 
 
 def step_entries(db: sqlite3.Connection) -> dict[str, int]:
-    from ..risk.mandate import kill_switch_on
     from ..trading.ai_policy import adaptive_kelly
     from ..trading.bankroll import get_bankroll
 
@@ -499,10 +513,14 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
             model_prob=c.report.probability_yes,
             market_prob=market_probability(m),
         )
-        status, _ = _place(
+        status, why = _place(
             db, req, base, recheck=lambda d: quota_problem(d, ctx.run_id)
         )
-        counts["entries" if status in ("filled", "partial") else "rejected"] += 1
+        if status == "blocked":
+            counts["blocked"] += 1
+            counts.setdefault("block_reason", why)
+        else:
+            counts["entries" if status in ("filled", "partial") else "rejected"] += 1
     result: dict[str, Any] = {k: v for k, v in counts.items() if k != "block_reason"}
     if block or "block_reason" in counts:
         result["warning"] = f"entries skipped: {block or counts['block_reason']}"

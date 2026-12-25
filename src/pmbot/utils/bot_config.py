@@ -4,16 +4,18 @@ Polymarket units (dollars and 0–1 prices instead of cents)."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
 import os
 import re
-import tempfile
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
-from .paths import app_path, ensure_app_home
+from .locks import LockTimeoutError, config_lock, order_lock
+from .paths import app_path, write_atomic
 
 SettingValue = str | float | int | bool
 
@@ -197,35 +199,110 @@ def _is_num(v: Any) -> bool:
 _TRUE = re.compile(r"(true|1|yes|on)", re.IGNORECASE)
 _FALSE = re.compile(r"(false|0|no|off)", re.IGNORECASE)
 
-_cache: dict[str, Any] | None = None
-_load_error: str | None = None
+
+@dataclass(frozen=True)
+class _Stored:
+    """config.json as read once: its values, or why it cannot be trusted."""
+
+    values: dict[str, Any]
+    error: str | None = None
+    # (inode, size, mtime) of the file read, to notice another process's write.
+    signature: tuple[int, int, int] | None = None
+
+
+_cache: _Stored | None = None
+_pinned = threading.local()  # .stored: see pinned_settings()
+
+# Settings that cannot change whether or how a position is opened or closed.
+# Everything else is guarded: written under order.lock, so never in the middle of
+# a BUY, and a BUY prepared under other values is refused (roadmap v0.11.1 §4.3).
+UNGUARDED: frozenset[str] = frozenset(
+    {
+        "mandate.kill_switch",  # `kill` / `resume` have their own protocol
+        # How much is researched, not how a report is used.
+        "research.daily_limit",
+        "research.max_llm_calls_per_day",
+        "research.max_web_searches_per_day",
+        "research.ab_fraction",
+        "research.ab_read_every_days",
+        "runtime.scan_limit",
+        "runtime.closing_within_days",
+        "runtime.expected_interval_min",
+        "runtime.active_hours",
+        "history.enabled",
+        "history.book_levels",
+        "shadow.enabled",
+        "scan.interval",
+        "scan.limit",
+        "scan.min_liquidity",
+        "alerts.min_edge",
+    }
+)
+SETTING_LOCK_WAIT = 15.0  # seconds
+
+
+def is_guarded(key: str) -> bool:
+    return key not in UNGUARDED
+
+
+def guarded_settings() -> dict[str, SettingValue]:
+    return {k: get_bot_setting(k) for k in sorted(DEFAULT_SETTINGS) if is_guarded(k)}
 
 
 def _config_file() -> Any:
     return app_path("config.json")
 
 
-def _load() -> dict[str, Any]:
-    """The stored settings. A file that cannot be read or parsed gives the
-    defaults for reading AND records why (`config_problem()`): new exposure is
-    refused until it is fixed, so a crash mid-write cannot silently release the
-    kill switch or the user's risk limits."""
-    global _cache, _load_error
-    if _cache is not None:
-        return _cache
+def _signature(st: os.stat_result) -> tuple[int, int, int]:
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _read() -> _Stored:
     path = _config_file()
-    _cache, _load_error = {}, None
-    if path.exists():
-        try:
-            data = json.loads(path.read_text("utf-8"))
-        except (OSError, ValueError) as e:
-            _load_error = f"{path} cannot be read ({type(e).__name__}: {e})"
-        else:
-            if isinstance(data, dict):
-                _cache = data
-            else:
-                _load_error = f"{path} cannot be read (not a JSON object)"
+    try:
+        with open(path, encoding="utf-8") as f:
+            sig = _signature(os.fstat(f.fileno()))
+            text = f.read()
+    except FileNotFoundError:
+        return _Stored({})
+    except (OSError, ValueError) as e:
+        return _Stored({}, f"{path} cannot be read ({type(e).__name__}: {e})")
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        return _Stored({}, f"{path} cannot be read ({type(e).__name__}: {e})", sig)
+    if not isinstance(data, dict):
+        return _Stored({}, f"{path} cannot be read (not a JSON object)", sig)
+    return _Stored(data, None, sig)
+
+
+def _load() -> _Stored:
+    """The stored settings, read again when the file changed. A file that cannot
+    be read or parsed gives the defaults for reading AND records why
+    (`config_problem()`): new exposure is refused until it is fixed, so a damaged
+    file cannot silently release the user's risk limits."""
+    global _cache
+    pinned: _Stored | None = getattr(_pinned, "stored", None)
+    if pinned is not None:
+        return pinned
+    try:
+        now: tuple[int, int, int] | None = _signature(os.stat(_config_file()))
+    except OSError:
+        now = None
+    if _cache is None or _cache.signature != now or (_cache.error and now is None):
+        _cache = _read()
     return _cache
+
+
+@contextmanager
+def pinned_settings() -> Iterator[None]:
+    """Read config.json from disk now, and use that one copy in this thread until
+    the block ends. A BUY commits inside one."""
+    _pinned.stored = _read()
+    try:
+        yield
+    finally:
+        _pinned.stored = None
 
 
 # Text settings that only take one of a few values.
@@ -288,12 +365,11 @@ def _type_problem(key: str, v: Any) -> str | None:
 
 def stored_settings() -> dict[str, Any]:
     """The values in config.json as stored (a copy), defaults not applied."""
-    return dict(_load())
+    return dict(_load().values)
 
 
 def config_unreadable() -> bool:
-    _load()
-    return _load_error is not None
+    return _load().error is not None
 
 
 def _range_problem(key: str, v: Any) -> str | None:
@@ -306,9 +382,9 @@ def config_problem() -> str | None:
     read, a known setting is stored with the wrong type (it would otherwise
     fall back to its default without a word) or outside its SETTING_RANGES, or
     two settings contradict each other. Unknown keys are ignored."""
-    stored = _load()
-    if _load_error:
-        return _load_error
+    if error := _load().error:
+        return error
+    stored = _load().values
     problems = [
         p
         for k, v in stored.items()
@@ -333,7 +409,7 @@ def is_setting_key(key: str) -> bool:
 
 
 def get_bot_setting(key: str) -> SettingValue:
-    v = _load().get(key)
+    v = _load().values.get(key)
     return DEFAULT_SETTINGS[key] if v is None else v
 
 
@@ -380,7 +456,7 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
         if problem:
             raise ValueError(problem)
         v: SettingValue = int(n) if n.is_integer() and isinstance(d, int) else n
-        stored = {**DEFAULT_SETTINGS, **_load(), key: v}
+        stored = {**DEFAULT_SETTINGS, **_load().values, key: v}
         pairs = [p for p in _pair_problems(stored.get) if key in p]
         if pairs:
             raise ValueError(pairs[0])
@@ -392,36 +468,54 @@ def coerce_setting(key: str, raw: str) -> SettingValue:
 
 
 def set_bot_setting(key: str, value: SettingValue) -> None:
-    """Write one setting. Atomic: the new file replaces the old one in a single
-    rename, so a crash leaves either the old file or the new one, never half of
-    it. Refused while config.json cannot be read: writing would drop every other
-    stored setting."""
-    global _cache
-    stored = _load()
-    if _load_error:
-        raise ValueError(
-            f"{_load_error}. Fix or remove it first; new BUYs are refused until then"
-        )
-    data = {**stored, key: value}
-    ensure_app_home()
-    path = _config_file()
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="config.json.", suffix=".tmp")
+    """Write one setting, whatever other processes write meanwhile. A guarded one
+    waits for a BUY in progress to end; when that takes too long nothing is
+    written and LockTimeoutError says so. Refused while config.json cannot be
+    read: writing would drop every other stored setting."""
+    _write(key, lambda: value)
+
+
+def change_setting(key: str, raw: str) -> SettingValue:
+    """set_bot_setting() from CLI text, checked against the settings stored at
+    the moment of writing."""
+    coerce_setting(key, raw)  # a typo is refused without waiting for a lock
+    return _write(key, lambda: coerce_setting(key, raw))
+
+
+def _write(key: str, value: Callable[[], SettingValue]) -> SettingValue:
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, indent=2))
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
-    _cache = data
+        with (
+            order_lock(SETTING_LOCK_WAIT) if is_guarded(key) else nullcontext(),
+            config_lock(SETTING_LOCK_WAIT),
+        ):
+            return _store(key, value)
+    except LockTimeoutError as e:
+        raise LockTimeoutError(f"{key} was not changed: {e}. Try again") from e
+
+
+def store_kill_setting(value: bool) -> None:
+    """For `resume`, which already holds order.lock."""
+    with config_lock(SETTING_LOCK_WAIT):
+        _store("mandate.kill_switch", lambda: value)
+
+
+def _store(key: str, value: Callable[[], SettingValue]) -> SettingValue:
+    """Under config.lock. Atomic: the new file replaces the old one in a single
+    rename, so a reader, or a crash, sees either the old file or the new one."""
+    global _cache
+    stored = _cache = _read()
+    if stored.error:
+        raise ValueError(
+            f"{stored.error}. Fix or remove it first; new BUYs are refused until then"
+        )
+    v = value()
+    write_atomic(_config_file(), json.dumps({**stored.values, key: v}, indent=2))
+    _cache = None
+    return v
 
 
 def list_settings() -> list[dict[str, Any]]:
-    stored = _load()
+    stored = _load().values
     return [
         {"key": k, "value": stored.get(k, d), "isDefault": k not in stored}
         for k, d in DEFAULT_SETTINGS.items()
@@ -430,5 +524,5 @@ def list_settings() -> list[dict[str, Any]]:
 
 def reset_bot_config_cache() -> None:
     """Test hook."""
-    global _cache, _load_error
-    _cache, _load_error = None, None
+    global _cache
+    _cache = None
