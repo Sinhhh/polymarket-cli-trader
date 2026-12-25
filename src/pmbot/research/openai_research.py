@@ -58,6 +58,7 @@ class OpenAiCompatibleResearchProvider:
         schema: dict[str, Any],
         *,
         search_queries: list[str] | None = None,
+        slugs: tuple[str, ...] = (),
         max_searches: int = 0,
     ) -> JsonCall:
         """One structured answer. With max_searches > 0 and TAVILY_API_KEY set, the
@@ -65,7 +66,7 @@ class OpenAiCompatibleResearchProvider:
         evidence: list[WebResult] = []
         ran = 0
         if max_searches and search_queries is not None and self._searching():
-            evidence, ran = gather(search_queries[:max_searches])
+            evidence, ran = gather(search_queries[:max_searches], slugs)
         # Strict JSON-schema mode is an OpenAI feature; other compatible endpoints
         # get plain JSON mode and the schema in the prompt.
         strict = self.provider.id == "openai"
@@ -121,6 +122,7 @@ class OpenAiCompatibleResearchProvider:
             research_user_prompt(subject),
             RESEARCH_JSON_SCHEMA,
             search_queries=research_queries(subject),
+            slugs=subject.slugs,
             max_searches=RESEARCH_QUERIES,
         )
         return research_output(call)

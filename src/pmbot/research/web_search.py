@@ -8,17 +8,43 @@ import os
 import re
 import socket
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
 from ..db import now_sec
 from ..utils.bot_config import str_setting
 from .account import ResearchBlocked
+from .anchoring import quotes_market_price
 from .types import EvidenceItem, ResearchSubject
 
 RESULTS_PER_QUERY = 5
 MAX_RESULTS = 10
 RESEARCH_QUERIES = 2
+LATEST = " latest news"  # a query ending in this looks back a week, others a month
+# Prediction markets, bookmakers and sites that republish their prices. Not the
+# whole list of them: copies elsewhere are recognised by carries_crowd_price.
+CROWD_SITES = (
+    "polymarket.com",
+    "polymarketanalytics.com",
+    "kalshi.com",
+    "predictit.org",
+    "manifold.markets",
+    "whalesays.com",
+    "oddsshift.com",
+    "electionbettingodds.com",
+    "oddschecker.com",
+    "oddsportal.com",
+    "betfair.com",
+    "smarkets.com",
+    "draftkings.com",
+    "fanduel.com",
+    "bet365.com",
+    "betmgm.com",
+    "pinnacle.com",
+    "williamhill.com",
+)
+MIN_SLUG = 16  # a shorter slug can be part of an ordinary headline's address
 # Tavily's answers that no later search will get past: a bad key, no access, the
 # plan's or key's limit reached, the pay-as-you-go limit reached.
 _REFUSED = {
@@ -39,7 +65,13 @@ class WebResult:
     retrieved_at: int | None = None
 
 
-def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:
+def tavily_search(
+    query: str,
+    max_results: int = 5,
+    *,
+    time_range: str = "month",
+    exclude_domains: tuple[str, ...] = (),
+) -> list[WebResult]:
     key = os.environ.get("TAVILY_API_KEY")
     if not key:
         raise RuntimeError("TAVILY_API_KEY is not set")
@@ -51,7 +83,8 @@ def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:
             "max_results": max_results,
             "search_depth": str_setting("research.tavily_depth"),
             "topic": "news",
-            "days": 30,
+            "time_range": time_range,
+            "exclude_domains": list(exclude_domains),
         },
         timeout=30,
     )
@@ -73,11 +106,30 @@ def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:
 
 
 def research_queries(subject: ResearchSubject) -> list[str]:
-    return [subject.question, f"{subject.event_title or subject.question} latest news"]
+    return [subject.question, f"{subject.event_title or subject.question}{LATEST}"]
 
 
-def gather(queries: list[str]) -> tuple[list[WebResult], int]:
-    """Tavily results for the queries (deduplicated), and how many queries ran.
+def carries_crowd_price(r: WebResult, slugs: tuple[str, ...]) -> bool:
+    """Whether a result is a market or bookmaker page, or a copy of one: by its
+    site, by the market's own slug in its address, or by a title that quotes a
+    price. A forecast that reads one is no longer independent of the market."""
+    try:
+        host = (urlsplit(r.url).hostname or "").lower()
+    except ValueError:
+        return True  # not an address to cite
+    if any(host == d or host.endswith("." + d) for d in CROWD_SITES):
+        return True
+    url = r.url.lower()
+    if any(len(s) >= MIN_SLUG and s.lower() in url for s in slugs):
+        return True
+    return quotes_market_price(r.title)
+
+
+def gather(
+    queries: list[str], slugs: tuple[str, ...] = ()
+) -> tuple[list[WebResult], int]:
+    """Tavily results for the queries (deduplicated, without pages that carry the
+    crowd's price; `slugs` are the market's own), and how many queries ran.
     One failed query is left out. When all fail there is no evidence to forecast
     on, so the run fails; a refused account stops research (ResearchBlocked)."""
     found: list[WebResult] = []
@@ -85,14 +137,19 @@ def gather(queries: list[str]) -> tuple[list[WebResult], int]:
     failed: list[Exception] = []
     for q in queries:
         try:
-            batch = tavily_search(q, RESULTS_PER_QUERY)
+            batch = tavily_search(
+                q,
+                RESULTS_PER_QUERY,
+                time_range="week" if q.endswith(LATEST) else "month",
+                exclude_domains=CROWD_SITES,
+            )
         except ResearchBlocked:
             raise
         except Exception as e:  # noqa: BLE001 — another query may still work
             failed.append(e)
             continue
         for r in batch:
-            if r.url not in seen:
+            if r.url not in seen and not carries_crowd_price(r, slugs):
                 seen.add(r.url)
                 r.query, r.retrieved_at = q, now_sec()
                 found.append(r)

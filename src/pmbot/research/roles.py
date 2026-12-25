@@ -254,6 +254,7 @@ def _run_role(
                 adversarial_user_prompt(subject, out),
                 ADVERSARIAL_JSON_SCHEMA,
                 search_queries=adversarial_queries(subject),
+                slugs=subject.slugs,
                 max_searches=searches,
             )
             review = _parse_role(call.text, AdversarialReview)

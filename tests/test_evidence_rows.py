@@ -137,7 +137,7 @@ def test_tavily_results_keep_a_short_snippet_and_the_hash_of_the_whole(
     }
     n = iter(range(2))
     monkeypatch.setenv("TAVILY_API_KEY", "k")
-    monkeypatch.setattr(web_search, "tavily_search", lambda q, k: found[next(n)])
+    monkeypatch.setattr(web_search, "tavily_search", lambda q, k, **_: found[next(n)])
     done = NS(
         choices=[NS(message=NS(content=json.dumps(ANSWER)))], usage=None, model="gpt-y"
     )

@@ -10,6 +10,7 @@ from typing import Any
 
 import anthropic
 import httpx2
+import openai
 import pytest
 
 from conftest import make_market
@@ -55,6 +56,49 @@ def test_account_errors_are_classified() -> None:
     assert account_problem(TypeError("unrelated")) is None
     assert account_problem(RuntimeError("x")) is None
     assert account_problem(ResearchBlocked("why")) == "why"
+
+
+def openai_error(status: int, msg: str, code: str | None = None) -> Any:
+    req = httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    body = {"message": msg, "code": code}
+    return openai.APIStatusError(
+        msg, response=httpx2.Response(status, request=req), body=body
+    )
+
+
+@pytest.mark.parametrize(
+    "status, msg, code",
+    [
+        (401, "User not found.", None),
+        (402, "This request requires more credits, or fewer max_tokens.", None),
+        (403, "Key limit exceeded", None),
+        (404, "No endpoints found matching your data policy", None),
+        (400, "API key not valid. Please pass a valid API key.", None),
+        (429, "You exceeded your current quota", "insufficient_quota"),
+        (429, "Rate limit exceeded: free-models-per-day", None),
+        (429, "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel", None),
+    ],
+)
+def test_other_providers_account_errors_are_classified(
+    status: int, msg: str, code: str | None
+) -> None:
+    assert str(status) in (account_problem(openai_error(status, msg, code)) or "")
+
+
+@pytest.mark.parametrize(
+    "status, msg",
+    [
+        (429, "Provider returned error"),
+        (429, "Rate limit exceeded: free-models-per-min"),
+        (400, "bad schema"),
+        (403, "Your input was flagged by moderation"),
+        (503, "overloaded"),
+    ],
+)
+def test_other_providers_passing_errors_do_not_stop_research(
+    status: int, msg: str
+) -> None:
+    assert account_problem(openai_error(status, msg)) is None
 
 
 class Broke(RolesProv):

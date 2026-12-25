@@ -442,7 +442,8 @@ around silently:
   blocks entries.
 - Exits touch only open paper positions with `source = 'runtime'`, for their
   ledger shares at the time of the sell.
-- Changing a guarded setting, the model, a prompt or `STRATEGY_VERSION` starts a
+- Changing a guarded setting, the model, a prompt, the Tavily search
+  (`versions.search_hash`) or `STRATEGY_VERSION` starts a
   new epoch at the next cycle (`autonomy/epochs.py`); the kill switch does not;
   P&L belongs to the epoch on `positions.epoch_id`.
 - An epoch is evidence only with `autonomy.evidence_plan` set and a strategy version
@@ -453,6 +454,8 @@ around silently:
   `tests/data/replay_v4.json` to get green: that needs the user's approval, a
   `STRATEGY_VERSION` bump and a new epoch. The one exception: a new setting whose
   default changes nothing adds its own line to `guarded_defaults`, by hand.
+- Research search results never include pages that carry a market or bookmaker price
+  (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.
 - Text pmbot did not write (market fields, search results, another model's answer,
   tool results) enters a prompt only through `llm/untrusted.block`.
 - Intervals resample whole events (`eval/clusters.py`), and none is shown below 30.

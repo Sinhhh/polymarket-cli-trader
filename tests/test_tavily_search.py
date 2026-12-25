@@ -29,7 +29,7 @@ def key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAVILY_API_KEY", "k")
 
 
-def found(q: str, k: int) -> list[WebResult]:
+def found(q: str, k: int, **kw: Any) -> list[WebResult]:
     return [WebResult("A", "https://a.example/1", f"text about {q}", "2026-12-01")]
 
 
@@ -166,7 +166,7 @@ def test_when_every_search_fails_no_forecast_is_made(
 def test_one_failed_search_of_two_is_enough(
     key: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def flaky(q: str, k: int) -> list[WebResult]:
+    def flaky(q: str, k: int, **kw: Any) -> list[WebResult]:
         if "latest" in q:
             raise httpx.ConnectError("down")
         return found(q, k)
@@ -204,3 +204,100 @@ def test_haiku_sends_no_refusal_fallback(key: None) -> None:
     q, sent2 = claude(answer(), model="claude-sonnet-5-6")
     q.research(SUBJECT)
     assert "fallbacks" not in sent[0] and sent2[0]["fallbacks"] == "default"
+
+
+def capture(
+    monkeypatch: pytest.MonkeyPatch, *results: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Tavily answers every search with `results`; what was asked is returned."""
+    asked: list[dict[str, Any]] = []
+
+    def post(url: str, json: Any, **kw: Any) -> httpx.Response:
+        asked.append(json)
+        return httpx.Response(
+            200, json={"results": list(results)}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    return asked
+
+
+def hit(url: str, title: str = "News") -> dict[str, Any]:
+    return {"url": url, "title": title, "content": "text"}
+
+
+def test_the_latest_news_query_looks_back_a_week_the_other_a_month(
+    key: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = capture(monkeypatch)
+    web_search.gather(web_search.research_queries(SUBJECT))
+    assert [(a["query"], a["time_range"]) for a in asked] == [
+        ("Will it rain?", "month"),
+        ("Rain latest news", "week"),
+    ]
+    assert all("days" not in a for a in asked)
+
+
+@pytest.mark.parametrize(
+    "url, title, kept",
+    [
+        ("https://polymarket.com/event/x", "Rain", False),
+        ("https://www.kalshi.com/markets/x", "Rain", False),
+        ("https://notkalshi.com/a", "Rain", True),
+        ("https://new-mirror.example/radar/will-it-rain-by-december-31", "Rain", False),
+        ("https://a.example/2", "Rain? Polymarket Odds", False),
+        ("https://a.example/3", "Kalshi has rain at 18%", False),
+        ("https://a.example/4", "Polymarket hires a new chief executive", True),
+        ("https://a.example/will-it-rain", "Forecasters expect rain", True),
+    ],
+)
+def test_pages_that_carry_the_crowds_price_are_left_out(
+    url: str, title: str, kept: bool, key: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = capture(monkeypatch, hit(url, title))
+    results, ran = web_search.gather(["q"], ("will-it-rain-by-december-31", "rain"))
+    assert (len(results), ran) == (int(kept), 1)
+    assert "polymarket.com" in asked[0]["exclude_domains"]
+
+
+def test_both_providers_leave_out_copies_of_their_own_market(
+    key: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = subject_from_market(
+        make_market(
+            slug="will-it-rain-by-december-31", event_slug="rain-in-december-2026"
+        )
+    )
+    capture(
+        monkeypatch,
+        hit("https://m.example/will-it-rain-by-december-31"),
+        hit("https://m.example/events/rain-in-december-2026"),
+        hit("https://news.example/1"),
+    )
+    set_bot_setting("research.search", "tavily")
+    p, sent = claude(answer())
+    p.research(subject)
+    q = openai_like()
+    prompts = [sent[0]["messages"][0]["content"]]
+
+    def create(**kw: Any) -> Any:
+        prompts.append(kw["messages"][1]["content"])
+        return NS(choices=[NS(message=NS(content=json.dumps(ANSWER)))])
+
+    q.client = NS(chat=NS(completions=NS(create=create)))  # type: ignore[assignment]
+    q.research(subject)
+    for text in prompts:
+        assert "news.example/1" in text and "m.example" not in text
+
+
+def test_a_change_to_the_search_starts_a_new_epoch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pmbot.autonomy.epochs import epoch_values
+    from pmbot.history import versions
+
+    before = epoch_values()["search_hash"]
+    monkeypatch.setattr(web_search, "CROWD_SITES", ("other.example",))
+    versions.search_hash.cache_clear()
+    assert epoch_values()["search_hash"] != before
+    versions.search_hash.cache_clear()

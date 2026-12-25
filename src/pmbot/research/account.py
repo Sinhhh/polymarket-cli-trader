@@ -9,7 +9,10 @@ which is still charged its worst case."""
 
 from __future__ import annotations
 
+import re
+
 import anthropic
+import openai
 
 
 class ResearchBlocked(RuntimeError):
@@ -38,4 +41,32 @@ def account_problem(err: BaseException) -> str | None:
         return "model not found (404): check `pmbot config model`"
     if isinstance(err, anthropic.BadRequestError) and "credit balance" in msg.lower():
         return "Anthropic credit balance too low (top up in Console, Plans & Billing)"
+    if isinstance(err, openai.APIStatusError):
+        return _compatible_problem(err)
+    return None
+
+
+_DAILY = re.compile(r"per[-_ ]?day", re.IGNORECASE)
+
+
+def _compatible_problem(err: openai.APIStatusError) -> str | None:
+    """The same for OpenAI-compatible providers (OpenAI, Gemini, OpenRouter, xAI),
+    which share the status codes but not the wording."""
+    msg, code = str(err), err.status_code
+    low = msg.lower()
+    if code == 401 or (code == 400 and "api key" in low):
+        return f"LLM API key rejected ({code})"
+    if code == 402:
+        return "LLM account has no credit for this model (402)"
+    # OpenRouter also answers 403 for one prompt its moderation refused.
+    if code == 403 and "moderation" not in low and "flagged" not in low:
+        return "LLM API key has no permission for this request (403)"
+    if code == 404:
+        return (
+            "model not available to this account (404): check `pmbot config model` "
+            "and the provider's privacy settings"
+        )
+    # A quota spent for the day, unlike a limit per minute or a busy provider.
+    if code == 429 and (err.code == "insufficient_quota" or _DAILY.search(msg)):
+        return "LLM quota used up (429)"
     return None

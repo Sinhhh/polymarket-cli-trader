@@ -52,6 +52,39 @@ def prompt_hash() -> str:
     return _h(RESEARCH_SYSTEM_PROMPT + "\n" + template)
 
 
+@lru_cache(maxsize=1)
+def search_hash() -> str:
+    """What pmbot asks Tavily and which results it leaves out: the evidence a
+    forecast is made on, so a change makes forecasts incomparable."""
+    from ..research import anchoring
+    from ..research import web_search as ws
+
+    try:
+        src = "\n".join(
+            inspect.getsource(f)
+            for f in (
+                ws.tavily_search,
+                ws.research_queries,
+                ws.carries_crowd_price,
+                ws.gather,
+                anchoring._mentions,
+            )
+        )
+    except (OSError, TypeError):
+        src = ""
+    values = (
+        ws.CROWD_SITES,
+        ws.MIN_SLUG,
+        ws.LATEST,
+        ws.RESULTS_PER_QUERY,
+        ws.MAX_RESULTS,
+        anchoring._VENUES,
+        anchoring._DIRECT,
+        anchoring._PRICE_CUE.pattern,
+    )
+    return _h(f"{src}\n{values!r}")
+
+
 @lru_cache(maxsize=2)
 def role_prompt_hash(role: str) -> str:
     """Hash of one extra research role: system prompt, user template and output

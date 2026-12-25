@@ -152,6 +152,7 @@ class AnthropicResearchProvider:
         schema: dict[str, Any],
         *,
         search_queries: list[str] | None = None,
+        slugs: tuple[str, ...] = (),
         max_searches: int = 0,
     ) -> JsonCall:
         """One structured answer. With max_searches > 0 the server-side web search
@@ -161,7 +162,7 @@ class AnthropicResearchProvider:
         usage = Usage()
         if max_searches and uses_tavily():
             _need_tavily_key()
-            found, ran = gather((search_queries or [])[:max_searches])
+            found, ran = gather((search_queries or [])[:max_searches], slugs)
             results = as_evidence(found)
             usage = Usage(web_searches=ran)
             user += f"\n\n{evidence_block(found)}"
@@ -245,6 +246,7 @@ class AnthropicResearchProvider:
             research_user_prompt(subject),
             RESEARCH_JSON_SCHEMA,
             search_queries=research_queries(subject),
+            slugs=subject.slugs,
             max_searches=(RESEARCH_QUERIES if uses_tavily() else RESEARCH_MAX_SEARCHES),
         )
         return research_output(call)
