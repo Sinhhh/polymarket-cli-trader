@@ -73,6 +73,13 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "scan.min_liquidity": 10000,
     "alerts.min_edge": 0.05,
     "paper.bankroll": 1000,  # starting paper balance, dollars (also the sizing bankroll without a wallet)
+    "autonomy.paper": False,  # pmbot run --paper places and closes paper positions on its own (roadmap v0.11)
+    "autonomy.max_entries_per_cycle": 2,  # new runtime positions per cycle
+    "autonomy.max_entries_per_day": 5,  # new runtime positions per UTC day
+    "autonomy.max_open_positions": 10,  # open runtime positions (also bounded by risk.max_positions)
+    "autonomy.min_net_edge": 0.05,  # net edge at the walked price to open (never below risk.min_edge_threshold)
+    "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
+    "autonomy.max_exit_slippage": 0.02,  # an exit walked VWAP this far below the review's value is refused (book moved)
 }
 
 
@@ -133,6 +140,12 @@ SETTING_RANGES: dict[str, Range] = {
     "risk.wallet_index_lag_seconds": _NON_NEGATIVE,
     "orders.unknown_grace_seconds": _NON_NEGATIVE,
     "orders.max_sync_age_seconds": _POSITIVE,
+    "autonomy.max_entries_per_cycle": _COUNT0,
+    "autonomy.max_entries_per_day": _COUNT0,
+    "autonomy.max_open_positions": _COUNT0,
+    "autonomy.min_net_edge": _PROB,
+    "autonomy.max_prepare_age_seconds": _POSITIVE,
+    "autonomy.max_exit_slippage": _PROB,
     "mandate.max_shares_per_order": _POSITIVE,
     "mandate.max_notional_per_order": _POSITIVE,
     "mandate.max_daily_loss": _POSITIVE,

@@ -36,7 +36,7 @@ from ..utils.bot_config import num_setting
 from .bankroll import get_bankroll
 from .fees import fee_per_share
 
-AI_SOURCES = frozenset({"agent", "analyze"})
+AI_SOURCES = frozenset({"agent", "analyze", "runtime"})
 
 
 def size_on_fetched_books(

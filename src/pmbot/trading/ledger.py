@@ -51,6 +51,14 @@ NEEDS_SYNC: frozenset[str] = frozenset(
 )
 
 
+def current_epoch_id(db: sqlite3.Connection) -> int | None:
+    """The autonomy epoch in progress (roadmap v0.11 §7.1), if any."""
+    r = db.execute(
+        "SELECT id FROM autonomy_epochs WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return int(r[0]) if r else None
+
+
 @contextmanager
 def atomic(db: sqlite3.Connection) -> Iterator[None]:
     """One transaction (the connection is in autocommit mode). Nests as a no-op."""
@@ -185,6 +193,7 @@ def record_fill(
         realized: float | None = None
         pos: Row | None
         if o["action"] == "buy":
+            opened = find_open_position(db, o["market_id"], o["side"], paper) is None
             pos = apply_buy_fill(
                 db,
                 {
@@ -202,6 +211,13 @@ def record_fill(
                     "market_prob": o["market_prob"],
                 },
             )
+            if opened and pos is not None:
+                # The fill that opens a position names its source and epoch;
+                # both stay until it closes (roadmap v0.11 §7.2).
+                db.execute(
+                    "UPDATE positions SET source = ?, epoch_id = ? WHERE id = ?",
+                    (o["source"], current_epoch_id(db) if paper else None, pos["id"]),
+                )
         else:
             pos = find_open_position(db, o["market_id"], o["side"], paper)
             basis = float(pos["shares"]) if pos else 0.0
