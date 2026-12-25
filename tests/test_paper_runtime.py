@@ -183,7 +183,7 @@ def test_a_real_cycle_never_reaches_an_order(
     monkeypatch.setattr(scan, "list_top_markets", lambda **_: [])
     r = run_cycle(db)
     assert r.status == "ok", r.steps
-    assert [s.name for s in r.steps] == ["settlements", "review", "scan"]
+    assert [s.name for s in r.steps] == ["reconcile", "settlements", "review", "scan"]
 
 
 def test_the_runtime_module_imports_no_order_path() -> None:

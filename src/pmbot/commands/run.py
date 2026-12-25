@@ -1,12 +1,16 @@
-"""`pmbot run --paper`: the paper runtime (roadmap v0.10).
+"""`pmbot run --paper`: the paper runtime (roadmaps v0.10 and v0.11).
 
-One cycle collects data on a schedule. Each cycle:
+One cycle, in this order:
+- reconcile: recover what an earlier crash left half-done (always);
 - records the outcomes of resolved markets;
 - records review observations (paper and shadow positions, cache only);
-- runs the edge scan, within the existing research budgets and A/B sampling.
+- exits: EXIT on a runtime paper position becomes a paper sell (autonomy only);
+- runs the edge scan, within the existing research budgets and A/B sampling;
+- entries: opens paper positions from this cycle's candidates (autonomy only).
 
-It places no order of any kind and needs no wallet key. This module must not
-import or call execute_order, place_*_order or sync_live: tests check both.
+With autonomy.paper off it places no order of any kind. Orders, when it is on,
+are paper-only and built in pmbot.autonomy, never here: this module must not
+import or call execute_order, place_*_order or sync_live (tests check it).
 
 The scheduler is cron or a systemd timer (one cycle, then exit). `--interval`
 loops in the process for machines without one. An OS lock (flock) keeps one
@@ -212,7 +216,33 @@ def step_review(db: sqlite3.Connection) -> dict[str, int]:
         if data.rows:
             record_review(db, data, books, paper=True)
         counts[name] = len(data.rows)
+        if not shadow:
+            _cycle().review_rows = list(data.rows)  # the exits step reads them
     return counts
+
+
+def _cycle() -> Any:
+    from ..autonomy.steps import current
+
+    return current()
+
+
+def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
+    from ..autonomy.steps import step_reconcile as reconcile_step
+
+    return reconcile_step(db)
+
+
+def step_exits(db: sqlite3.Connection) -> dict[str, int]:
+    from ..autonomy.steps import step_exits as exits_step
+
+    return exits_step(db)
+
+
+def step_entries(db: sqlite3.Connection) -> dict[str, int]:
+    from ..autonomy.steps import step_entries as entries_step
+
+    return entries_step(db)
 
 
 def step_scan(db: sqlite3.Connection) -> dict[str, int]:
@@ -228,6 +258,12 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         closing_within_days=days if days > 0 else None,
         cache_only=False,
     )
+    ctx = _cycle()
+    ctx.scan, ctx.researched, ctx.research_blocked = (
+        r,
+        r.researched,
+        r.research_blocked,
+    )
     failed = [
         str(json.loads(p).get("error"))
         for (p,) in db.execute(
@@ -235,6 +271,7 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
             (t0,),
         )
     ]
+    ctx.research_failed = len(failed)
     warning = (
         f"research blocked: {r.research_blocked}"
         if r.research_blocked
@@ -262,12 +299,18 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
 
 Step = tuple[str, Callable[[sqlite3.Connection], dict[str, int]]]
 
-# Settlements first: outcomes are recorded before anything new is decided on.
+# Recover first, then settle; exits before entries (roadmap v0.11 §3). Exits
+# and entries run only with autonomy.paper on: otherwise the cycle is v0.10's
+# plus reconcile.
 STEPS: list[Step] = [
+    ("reconcile", step_reconcile),
     ("settlements", step_settlements),
     ("review", step_review),
+    ("exits", step_exits),
     ("scan", step_scan),
+    ("entries", step_entries),
 ]
+AUTONOMY_STEPS = frozenset({"exits", "entries"})
 
 
 @dataclass
@@ -295,13 +338,19 @@ def run_cycle(
     """One cycle under a held lock. A step that fails is recorded and the next
     one still runs; nothing is retried here (the next cycle does). A preflight
     problem blocks the whole cycle. `stop` is checked between steps."""
+    from ..autonomy.steps import StepSkipped, autonomy_on, begin_cycle
+
     run_id = _start_row(db)
+    ctx = begin_cycle(run_id)
     results: list[StepResult] = []
     problem = _preflight(db)
     if problem:
         _finish_row(db, run_id, "blocked", results, problem)
         return CycleResult(run_id, "blocked", results, problem)
+    on = autonomy_on()
     for name, fn in steps if steps is not None else STEPS:
+        if name in AUTONOMY_STEPS and not on:
+            continue
         if stop is not None and stop.is_set():
             results.append(StepResult(name, "skipped"))
             continue
@@ -326,10 +375,13 @@ def run_cycle(
             )
             _finish_row(db, run_id, "interrupted", results)
             raise
+        except StepSkipped as why:
+            results.append(StepResult(name, "skipped", error=str(why)))
         except sqlite3.DatabaseError:
             raise  # the heartbeat itself cannot be trusted: exit 4
         except Exception as err:  # noqa: BLE001 — one step must not sink the cycle
             db.rollback()
+            ctx.failed_steps.append(name)
             results.append(
                 StepResult(
                     name,

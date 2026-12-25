@@ -20,7 +20,11 @@ def to_jsonable(v: Any) -> Any:
     if isinstance(v, BaseModel):
         return to_jsonable(v.model_dump())
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
-        return {f.name: to_jsonable(getattr(v, f.name)) for f in dataclasses.fields(v)}
+        return {
+            f.name: to_jsonable(getattr(v, f.name))
+            for f in dataclasses.fields(v)
+            if f.metadata.get("json", True)  # json=False: kept in memory only
+        }
     if isinstance(v, dict):
         return {str(k): to_jsonable(x) for k, x in v.items()}
     if isinstance(v, list | tuple | set):

@@ -65,6 +65,7 @@ class ScanRow:
     # Why the cached report is no longer valid (expired, or the market moved
     # since): shown for reference only, never alerted or recorded as a signal.
     stale: str | None = None
+    report_id: int | None = None
 
 
 @dataclass
@@ -76,6 +77,10 @@ class ScanResult:
     budget_exhausted: bool = False
     # Why research stopped for this scan (an account error), or None.
     research_blocked: str | None = None
+    # The candidate markets by id, for the runtime's entries (roadmap v0.11).
+    markets: dict[str, PmMarket] = field(
+        default_factory=dict, repr=False, metadata={"json": False}
+    )
 
 
 def _matches_category(m: PmMarket, category: str | None) -> bool:
@@ -140,7 +145,11 @@ def run_scan(
     candidates = candidates[:limit]
     observed_by = now_sec()  # the quotes below were fetched by now
     record = history_enabled()
-    result = ScanResult(scanned=len(candidates), skipped=blocked)
+    result = ScanResult(
+        scanned=len(candidates),
+        skipped=blocked,
+        markets={m.id: m for m in candidates},
+    )
 
     reports: dict[str, ResearchReport] = {}
     stale: dict[str, str] = {}
@@ -294,6 +303,7 @@ def run_scan(
                 market_odds_mentions=market_odds_mentions(r),
                 net_edge=edge.net_edge,
                 stale=stale.get(m.id),
+                report_id=r.id,
             )
         )
         if on_progress:

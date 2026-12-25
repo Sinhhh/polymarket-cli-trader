@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -351,6 +351,65 @@ def _migrate_v11(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE research_usage ADD COLUMN error TEXT")
 
 
+def _migrate_v12(db: sqlite3.Connection) -> None:
+    """v12: autonomous paper trading (roadmap v0.11). Every runtime decision,
+    traded or not, with why; the epochs the runtime P&L is measured under; and
+    on each position the source and epoch of the BUY fill that opened it
+    (NULL on older rows: not runtime, in no epoch)."""
+    cols = _columns(db, "positions")
+    if "source" not in cols:
+        db.execute("ALTER TABLE positions ADD COLUMN source TEXT")
+    if "epoch_id" not in cols:
+        db.execute("ALTER TABLE positions ADD COLUMN epoch_id INTEGER")
+    db.executescript("""
+CREATE TABLE IF NOT EXISTS autonomy_epochs (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at     INTEGER NOT NULL,
+  settings_hash  TEXT NOT NULL,
+  settings_json  TEXT NOT NULL,        -- the guarded settings and their values
+  bankroll       REAL NOT NULL,        -- paper.bankroll at the start
+  cash           REAL NOT NULL,        -- paper cash at the start
+  inventory_json TEXT NOT NULL,        -- open paper positions at the start
+  ended_at       INTEGER,
+  end_reason     TEXT
+);
+CREATE TABLE IF NOT EXISTS autonomy_decisions (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id           INTEGER,
+  created_at       INTEGER NOT NULL,
+  kind             TEXT NOT NULL CHECK (kind IN ('entry','exit')),
+  market_id        TEXT NOT NULL,
+  report_id        INTEGER,
+  position_id      INTEGER,
+  review_key       INTEGER,            -- exits: the runs.id whose review said EXIT
+  side             TEXT,
+  shares           REAL,
+  bound            REAL,
+  net_edge         REAL,
+  model_prob       REAL,
+  market_prob      REAL,
+  decision_vwap    REAL,               -- the walk the decision was sized on
+  decision_book_at REAL,
+  prepared_book_at REAL,
+  committed_at     REAL,
+  status           TEXT NOT NULL CHECK (status IN
+                     ('filled','partial','pending','unfilled','rejected','skipped','abandoned')),
+  reason           TEXT,
+  order_ref        INTEGER,
+  epoch_id         INTEGER,
+  -- 1: a skip for a cycle-wide block (kill switch, degraded, anomaly, a quota
+  -- or the daily loss reached). It does not use up the report: the candidate is
+  -- considered again next cycle. Every other entry decision is final for it.
+  blocked          INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_autonomy_entry
+  ON autonomy_decisions(market_id, report_id) WHERE kind = 'entry' AND report_id IS NOT NULL AND blocked = 0;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_autonomy_exit
+  ON autonomy_decisions(position_id, review_key) WHERE kind = 'exit' AND review_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_autonomy_decisions_time ON autonomy_decisions(created_at);
+""")
+
+
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript(_DDL)
     _migrate_v2(db)
@@ -363,6 +422,7 @@ def migrate(db: sqlite3.Connection) -> None:
     _migrate_v9(db)
     _migrate_v10(db)
     _migrate_v11(db)
+    _migrate_v12(db)
     db.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
