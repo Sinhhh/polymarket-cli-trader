@@ -119,6 +119,9 @@ backtesting, and a conversational agent. Python 3.11+.
   (`research_budget_problem`, and `ab.shadow_room` for shadows): a new caller
   must record its usage, and a failed run goes through `roles.record_failure`
   (worst case, `research_usage.error`, a `RESEARCH_FAILED` audit).
+  An account error (research/account.py: no credentials, 401/403/404, credit
+  balance) is the exception: refused before any work, charged nothing
+  ('rejected'), and it stops research for the scan (RESEARCH_BLOCKED).
 - A/B shadows (`research_reports.shadow = 1`, research/ab.py) are only
   evaluated: `latest_report`, `research_runs_today`, alerts, sizing, the forecast
   evaluation and memory never see them. The sampling draw is made before research

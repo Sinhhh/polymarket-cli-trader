@@ -3,6 +3,9 @@
 - Anthropic's server-side web search tool does the searching (no extra key).
 - Adaptive thinking; depth is controlled with output_config.effort.
 - Structured output constrains the final answer to the JSON schema given.
+- A response whose output never matched the schema (stop_reason
+  schema_enforcement_failed, Claude Opus/Sonnet 5.6) is discarded and the request
+  sent again once.
 - Server-side refusal fallbacks (`fallbacks="default"`) re-run a declined request
   on a fallback model inside the same call.
 """
@@ -73,6 +76,11 @@ class AnthropicResearchProvider:
         self.model = model
         self.client = client or anthropic.Anthropic()
 
+    def preflight(self) -> None:
+        """A free check that the credentials work and the model exists, before a
+        scan starts research (an account error raises; see research.account)."""
+        self.client.models.retrieve(self.model)
+
     def worst_case(self, max_searches: int) -> Usage:
         """The most one call_json can use: server tools can pause the turn, and
         each continuation is another call. Without search there is no pause."""
@@ -95,6 +103,7 @@ class AnthropicResearchProvider:
         messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
         results: list[str] = []  # URLs the server-side search returned
         usage = Usage()
+        schema_retried = False
         # No tools at all without search (rather than an empty list).
         extra: dict[str, Any] = (
             {
@@ -135,6 +144,16 @@ class AnthropicResearchProvider:
             if response.stop_reason == "pause_turn":
                 results.extend(web_result_urls(response.content))
                 messages.append({"role": "assistant", "content": response.content})
+                continue
+            # The output never matched the schema: discard it (its search results
+            # too: the resent request does not see them) and send it again, once.
+            # Each resend is one more call, within MAX_CONTINUATIONS.
+            if response.stop_reason == "schema_enforcement_failed":
+                if schema_retried:
+                    raise RuntimeError(
+                        "Research output did not match the schema twice (schema_enforcement_failed)."
+                    )
+                schema_retried = True
                 continue
             if response.stop_reason == "max_tokens":
                 raise RuntimeError(

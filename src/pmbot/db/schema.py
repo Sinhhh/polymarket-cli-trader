@@ -282,7 +282,7 @@ CREATE TABLE IF NOT EXISTS research_usage (
   web_searches   INTEGER NOT NULL,
   input_tokens   INTEGER,              -- NULL when the provider did not report them
   output_tokens  INTEGER,
-  charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run
+  charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run; 'rejected' (0 calls) when the API refused the account
 );
 CREATE INDEX IF NOT EXISTS idx_research_usage_time ON research_usage(created_at);
 """)

@@ -269,7 +269,7 @@ def build_help(topic: str | None = None) -> str:
         "  --json        JSON envelope output for scripts and agents",
         "  --paper       use the paper ledger (the default); --live trades live (or set PM_BOT_LIVE=true)",
         "  --yes, -y     skip confirmation prompts",
-        "  --model M     LLM for research and chat (default claude-opus-5-5)",
+        "  --model M     LLM for research and chat (default claude-sonnet-5-6)",
         "",
         f"Details: {c.cyan('pmbot help <command>')}",
     ]

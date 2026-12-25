@@ -89,6 +89,7 @@ class ClaudeAgent:
 
     def send(self, user_text: str, on_event: OnEvent = None) -> str:
         self.messages.append({"role": "user", "content": user_text})
+        schema_retried = False
         for _ in range(MAX_ITERATIONS):
             with self.client.beta.messages.stream(
                 model=self.model,
@@ -103,6 +104,13 @@ class ClaudeAgent:
             ) as stream:
                 response = stream.get_final_message()
 
+            # Output (a strict tool input) never matched its schema: discard the
+            # response, run none of its tool calls, and send the request again.
+            if response.stop_reason == "schema_enforcement_failed":
+                if schema_retried:
+                    return "The model's answer did not match the tool schema twice; please try again."
+                schema_retried = True
+                continue
             self.messages.append({"role": "assistant", "content": response.content})
             for b in response.content:
                 if b.type == "server_tool_use":

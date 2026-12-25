@@ -4,7 +4,7 @@ AI-powered Polymarket trading CLI that finds edge and executes trades — a Pyth
 
 Runs deep fundamental research on every market — independent probability estimates, ranked price drivers, catalyst calendars — then computes edge as the spread between model probability and the live order book. Signals are sized using half-Kelly (quarter-Kelly when the estimate is uncertain) and filtered through a 6-gate risk engine, a circuit breaker and a hard mandate / kill switch before a dollar is risked.
 
-Research runs on the LLM you choose: Claude (default `claude-opus-5-5`) with Anthropic's server-side web search, or any OpenAI-compatible model plus Tavily. The model is never shown the market price, so its estimate stays independent.
+Research runs on the LLM you choose: Claude (default `claude-sonnet-5-6`) with Anthropic's server-side web search, or any OpenAI-compatible model plus Tavily. The model is never shown the market price, so its estimate stays independent.
 
 > ⚠️ Prediction-market trading can lose money. Polymarket is not available in every jurisdiction — check that you are allowed to use it. Start in paper mode with a dedicated, small wallet. Nothing here is financial advice.
 
@@ -71,7 +71,7 @@ Check your installed version with `pmbot --version`.
 $ pmbot
 
 Polymarket Trading Bot CLI
-model claude-opus-5-5 · PAPER mode · type "help" for commands, or just ask a question. Ctrl+D to exit.
+model claude-sonnet-5-6 · PAPER mode · type "help" for commands, or just ask a question. Ctrl+D to exit.
 
 > search bitcoin --limit 2
 
@@ -243,7 +243,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--side yes\|no` | Outcome side (book, buy, sell) |
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
 | `--slippage <c>` | Slippage cap for marketable orders (buy, sell; default 2¢) |
-| `--model <id>` | LLM for research and chat, e.g. `claude-opus-5-5`, `gpt-…`, `ollama:llama3` |
+| `--model <id>` | LLM for research and chat, e.g. `claude-sonnet-5-6`, `gpt-…`, `ollama:llama3` |
 | `--export <path>` | Export CSV (backtest: per market; `--mode forecast`: per forecast; `--mode kelly`: per bet and policy; `--mode exits`: per position and rule; `--mode ab`: per pair) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the help overview |
 
@@ -632,7 +632,7 @@ Exit codes:
 - research used today against the caps;
 - data progress, as counts only (no score, so looking does not count as a read): resolved markets in the active research mode against the minimum sample (30), how many await resolution, A/B pairs sampled and scored, and when the next recorded read (`backtest --mode ab --record`) is due.
 
-Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails, for example because the provider rate-limits parallel requests, is charged its worst case. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
+Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails, for example because the provider rate-limits parallel requests, is charged its worst case. An account error (no credentials, a rejected key, no credit) stops research for the scan instead and is charged nothing. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
 
 ## Scripting & Parallel Use
 
@@ -731,7 +731,7 @@ chmod 600 ~/.polymarket-bot/.env
 | Variable | Description |
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Anthropic (Claude), the default provider. Or sign in with `ant auth login` instead of a key |
-| `DEFAULT_MODEL` | Model id; the prefix selects the provider (default `claude-opus-5-5`) |
+| `DEFAULT_MODEL` | Model id; the prefix selects the provider (default `claude-sonnet-5-6`) |
 
 **Optional:**
 
@@ -761,6 +761,8 @@ Each research run is one LLM call with web search, billed by your provider. Repo
 The evidence grade is the model's own, so pmbot checks it against what the run actually had (`research/evidence.py`): whether any web search results came back (Claude's server-side search, or Tavily for other providers), and which cited sources were among them. A grade of A or B is capped at C when there were no web results, or when none of the cited sources was among the results; C lowers the Kelly multiplier to `risk.kelly_multiplier_uncertain`. The report keeps `evidence_mode` (`web` / `none`), `web_results`, `unverified_sources` and `evidence_grade_reported` (the grade before the cap), and `analyze` shows the cap among the normalization notes. A model cannot set these fields itself. Without `TAVILY_API_KEY`, OpenAI-compatible research therefore never grades above C.
 
 Two more caps count what research actually costs: `research.max_llm_calls_per_day` (250) and `research.max_web_searches_per_day` (400). Before a run starts, pmbot checks that its worst case fits what is left today (a Claude research call can continue up to 4 times and search up to 8 times); a run that might not fit is refused, never cut off midway. What each run used is recorded. A failed run is charged its worst case, because what it used is unknown, and its reason is kept: `research_usage.error` and a `RESEARCH_FAILED` audit. `pmbot run --status` lists today's failures, so a cron run that fails leaves more than a spent budget. `research.daily_limit` keeps counting markets.
+
+An **account error** is different: missing credentials, a rejected key (401/403), an unknown model (404) or a spent credit balance fail every run alike. The API refused the request before doing any work, so such a run is charged nothing (`charged = 'rejected'`). A scan stops research at the first one and uses cached reports for the rest. Before any research call, a free check (`models.retrieve`) catches most of these up front. A `RESEARCH_BLOCKED` audit is written, and `pmbot run --status` shows `⛔ Research blocked: <reason>` until a research run succeeds again. With Claude Opus/Sonnet 5.6, a response whose output never matched the JSON schema (`schema_enforcement_failed`) is discarded and sent again once.
 
 ### Research roles
 
@@ -857,7 +859,7 @@ settle / calibration / backtest ──► eval/
 
 ### LLM Providers
 
-Default model is `claude-opus-5-5`. Switch with `--model`, `DEFAULT_MODEL`, or `pmbot config model <id>`.
+Default model is `claude-sonnet-5-6` (half Opus's price per token). Changing the model splits forecast and A/B data, so pick one before a long paper run. Switch with `--model`, `DEFAULT_MODEL`, or `pmbot config model <id>`.
 
 | Prefix | Provider |
 |--------|----------|

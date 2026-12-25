@@ -235,6 +235,15 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
             (t0,),
         )
     ]
+    warning = (
+        f"research blocked: {r.research_blocked}"
+        if r.research_blocked
+        else (
+            f"{len(failed)} research run(s) failed; first: {failed[0]}"
+            if failed
+            else None
+        )
+    )
     return {
         "scanned": r.scanned,
         "researched": r.researched,
@@ -246,7 +255,8 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         ),
         "budget_exhausted": int(r.budget_exhausted),
         "research_failed": len(failed),
-        **({"warning": f"{len(failed)} research run(s) failed; first: {failed[0]}"} if failed else {}),  # type: ignore[dict-item]
+        "research_blocked": int(r.research_blocked is not None),
+        **({"warning": warning} if warning else {}),  # type: ignore[dict-item]
     }
 
 
@@ -429,6 +439,27 @@ class RuntimeStatus:
     progress: DataProgress | None = None
     # Research runs that failed today (UTC): time, market, mode, reason.
     failures_today: list[dict[str, Any]] = field(default_factory=list)
+    # Research stopped by an account error and not run successfully since:
+    # {"since": unix seconds, "reason": str}, else None.
+    research_blocked: dict[str, Any] | None = None
+
+
+def research_blocked(db: sqlite3.Connection) -> dict[str, Any] | None:
+    """The latest RESEARCH_BLOCKED today, unless a research run has succeeded
+    since: since when, and why."""
+    row = db.execute(
+        "SELECT timestamp, payload FROM audit_log WHERE type = 'RESEARCH_BLOCKED' AND timestamp >= ? ORDER BY id DESC LIMIT 1",
+        (start_of_utc_day(),),
+    ).fetchone()
+    if row is None:
+        return None
+    ok_since = db.execute(
+        "SELECT 1 FROM research_usage WHERE report_id IS NOT NULL AND created_at >= ? LIMIT 1",
+        (row[0],),
+    ).fetchone()
+    if ok_since:
+        return None
+    return {"since": int(row[0]), "reason": str(json.loads(row[1]).get("reason"))}
 
 
 def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
@@ -486,6 +517,7 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
                 (start_of_utc_day(),),
             )
         ],
+        research_blocked=research_blocked(db),
         runs=runs,
         kill_switch=bool(get_bot_setting("mandate.kill_switch")),
         expected_interval_min=expected,
@@ -593,13 +625,22 @@ def render_status(s: RuntimeStatus) -> str:
         for st in s.last.steps:
             if st.warning:
                 lines.append(c.yellow(f"  ⚠ Last run, {st.name}: {st.warning}"))
+    if s.research_blocked:
+        rb = s.research_blocked
+        lines.append(
+            c.red(
+                f"  ⛔ Research blocked: {rb['reason']} "
+                f"(since {_utc(rb['since'])[11:16]} UTC). Scans use cached reports until it is fixed."
+            )
+        )
     if s.failures_today:
         f = s.failures_today
         lines.append(
             c.yellow(
-                f"  ⚠ {len(f)} research run(s) failed today, each charged its worst case "
-                f"({sum(x['llm_calls'] for x in f)} LLM calls, "
-                f"{sum(x['web_searches'] for x in f)} web searches). Latest:"
+                f"  ⚠ {len(f)} research run(s) failed today, charged "
+                f"{sum(x['llm_calls'] for x in f)} LLM calls and "
+                f"{sum(x['web_searches'] for x in f)} web searches "
+                "(worst case each; nothing for one the API refused). Latest:"
             )
         )
         for x in f[:3]:

@@ -11,7 +11,7 @@ from ..utils.bot_config import str_setting
 
 ProviderId = Literal["anthropic", "openai", "google", "xai", "openrouter", "ollama"]
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 
 
 @dataclass(frozen=True)
