@@ -177,6 +177,7 @@ def test_migration_marks_earlier_rows_unknown() -> None:
         ("orders", "fee_schedule"),
     ]:
         db.execute(f"ALTER TABLE {table} DROP COLUMN {col}")  # back to v3
+    db.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
     migrate(db)
     migrate(db)  # idempotent
     pos = db.execute("SELECT fees, fees_unknown FROM positions").fetchone()

@@ -197,6 +197,7 @@ class TestReport:
 def test_v5_migration_adds_the_estimate_column_once() -> None:
     db = create_db(":memory:")
     db.execute("ALTER TABLE orders DROP COLUMN pretrade")
+    db.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
     migrate(db)
     migrate(db)
     cols = {row[1] for row in db.execute("PRAGMA table_info(orders)")}

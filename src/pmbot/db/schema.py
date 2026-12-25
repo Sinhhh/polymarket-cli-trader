@@ -1,12 +1,32 @@
 """Idempotent migrations. Bump SCHEMA_VERSION and append a step to add more.
 Same schema as the TypeScript version, so an existing polymarket-bot.db keeps working.
+
+All of them run in one transaction, after a checked backup when the database has
+data: a crash or an error leaves the old database as it was. A database newer
+than this code is refused, never restamped.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import secrets
 import sqlite3
+import time
+from pathlib import Path
+from typing import Any
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
+# Compared between the database and its backup, and what "has data" means.
+_COUNTED = ("orders", "fills", "positions", "trades", "research_reports", "audit_log")
+# A position row could be stamped a moment after the fill that opened it.
+_LINK_SLACK_SECONDS = 2
+_LEGACY_UNMAPPED = "legacy_unmapped"
+
+
+class MigrationError(Exception):
+    """The database was not migrated and was left as it was."""
+
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -138,6 +158,24 @@ def _columns(db: sqlite3.Connection, table: str) -> set[str]:
     return {r[1] for r in db.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
+def _add_columns(db: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    have = _columns(db, table)
+    for name, type_ in columns.items():
+        if name not in have:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {type_}")
+
+
+def _script(db: sqlite3.Connection, sql: str) -> None:
+    """executescript() commits the transaction it is called in; this does not."""
+    statement = ""
+    for line in sql.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            db.execute(statement)
+            statement = ""
+    assert not statement.strip(), f"incomplete statement: {statement}"
+
+
 def _migrate_v2(db: sqlite3.Connection) -> None:
     """v2: risk snapshots carry their account mode. Rows written before v2 came
     only from the live bankroll path, so they default to 'live'."""
@@ -205,7 +243,7 @@ CREATE INDEX IF NOT EXISTS idx_fills_order ON fills(order_ref);
 def _migrate_v3(db: sqlite3.Connection) -> None:
     """v3: orders and fills tables; positions record where they came from
     ('pmbot' fills, or 'wallet' when imported from a live wallet by `sync`)."""
-    db.executescript(_DDL_V3)
+    _script(db, _DDL_V3)
     if "origin" not in _columns(db, "positions"):
         db.execute(
             "ALTER TABLE positions ADD COLUMN origin TEXT NOT NULL DEFAULT 'pmbot'"
@@ -271,7 +309,9 @@ def _migrate_v7(db: sqlite3.Connection) -> None:
     run used, failed runs included, for the daily LLM-call and web-search caps."""
     if "research_mode" not in _columns(db, "research_reports"):
         db.execute("ALTER TABLE research_reports ADD COLUMN research_mode TEXT")
-    db.executescript("""
+    _script(
+        db,
+        """
 CREATE TABLE IF NOT EXISTS research_usage (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at     INTEGER NOT NULL,
@@ -285,7 +325,8 @@ CREATE TABLE IF NOT EXISTS research_usage (
   charged        TEXT NOT NULL         -- 'measured'; 'partial' when a failed role was charged its worst case; 'worst_case' for a failed run; 'rejected' (0 calls) when the API refused the account
 );
 CREATE INDEX IF NOT EXISTS idx_research_usage_time ON research_usage(created_at);
-""")
+""",
+    )
 
 
 def _migrate_v8(db: sqlite3.Connection) -> None:
@@ -361,7 +402,9 @@ def _migrate_v12(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE positions ADD COLUMN source TEXT")
     if "epoch_id" not in cols:
         db.execute("ALTER TABLE positions ADD COLUMN epoch_id INTEGER")
-    db.executescript("""
+    _script(
+        db,
+        """
 CREATE TABLE IF NOT EXISTS autonomy_epochs (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at     INTEGER NOT NULL,
@@ -407,24 +450,299 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_autonomy_entry
 CREATE UNIQUE INDEX IF NOT EXISTS uq_autonomy_exit
   ON autonomy_decisions(position_id, review_key) WHERE kind = 'exit' AND review_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_autonomy_decisions_time ON autonomy_decisions(created_at);
-""")
+""",
+    )
+
+
+_DDL_V13 = """
+-- One row per settled position: what the market paid, on what evidence.
+CREATE TABLE IF NOT EXISTS settlements (
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  position_id           INTEGER NOT NULL UNIQUE REFERENCES positions(id),
+  market_id             TEXT NOT NULL,
+  payout_yes            REAL NOT NULL,   -- what one YES share paid: 1, 0 or 0.5
+  verification          TEXT NOT NULL,
+  resolution_status     TEXT,
+  uma_resolution_status TEXT,
+  closed_time           TEXT,
+  first_seen_at         INTEGER,         -- when pmbot first read this result
+  settled_at            INTEGER,
+  shares                REAL NOT NULL,
+  pnl                   REAL,            -- as positions.realized_pnl: gross of fees
+  source                TEXT NOT NULL    -- 'settle', or 'legacy' for rows made by the migration
+);
+CREATE INDEX IF NOT EXISTS idx_settlements_market ON settlements(market_id);
+
+-- A verified result that cannot be booked at once, remembered between runs.
+CREATE TABLE IF NOT EXISTS resolution_observations (
+  market_id     TEXT PRIMARY KEY,
+  reading       TEXT NOT NULL CHECK (reading IN ('split','unclear')),
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at  INTEGER NOT NULL,
+  seen_count    INTEGER NOT NULL,
+  yes_price     REAL,
+  no_price      REAL,
+  alerted_at    INTEGER
+);
+
+-- From 0.11.2: what each open position would pay if sold into the bids.
+CREATE TABLE IF NOT EXISTS position_marks (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  position_id    INTEGER NOT NULL REFERENCES positions(id),
+  snapshot_id    INTEGER,               -- the risk_snapshots row that used it
+  marked_at      INTEGER NOT NULL,
+  shares         REAL NOT NULL,
+  covered_shares REAL,                  -- shares the bids could take
+  value          REAL,                  -- NULL: the mark failed, the value is unknown
+  exit_fee       REAL,                  -- NULL: the fee schedule is unknown
+  last_change_at REAL,                  -- the exchange's own book timestamp
+  error          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_position_marks ON position_marks(position_id, marked_at);
+
+-- From 0.11.3: the search results a report was given.
+CREATE TABLE IF NOT EXISTS research_evidence (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_id    INTEGER NOT NULL REFERENCES research_reports(id),
+  rank         INTEGER,
+  url          TEXT NOT NULL,
+  title        TEXT,
+  query        TEXT,
+  published_at TEXT,
+  retrieved_at INTEGER,
+  snippet      TEXT,
+  content_hash TEXT,
+  cited        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_research_evidence_report ON research_evidence(report_id);
+CREATE INDEX IF NOT EXISTS idx_fills_position ON fills(position_id);
+
+DROP INDEX IF EXISTS uq_autonomy_entry;
+CREATE UNIQUE INDEX uq_autonomy_entry
+  ON autonomy_decisions(market_id, report_id)
+  WHERE kind = 'entry' AND report_id IS NOT NULL AND blocked = 0 AND retryable IS NOT 1;
+"""
+
+
+def _migrate_v13(db: sqlite3.Connection) -> None:
+    """v13: everything roadmap v0.11.1 needs, for all three of its releases (§9.1).
+    0.11.1 writes settlements, resolution_observations and fills.position_id; the
+    other columns stay NULL, and nothing reads them, until their release."""
+    _add_columns(db, "fills", {"position_id": "INTEGER REFERENCES positions(id)"})
+    _add_columns(
+        db,
+        "research_reports",
+        {
+            # 0.11.2: the market when the research started, and right after it.
+            "quote_at": "INTEGER",
+            "market_prob_after": "REAL",
+            "quote_after_at": "INTEGER",
+            "purpose": "TEXT",
+            # 0.11.3
+            "event_id": "TEXT",
+            "raw_answer": "TEXT",
+            "served_model": "TEXT",
+        },
+    )
+    _add_columns(
+        db,
+        "autonomy_decisions",
+        {"retryable": "INTEGER", "decision_event_id": "INTEGER"},
+    )
+    _add_columns(
+        db, "risk_snapshots", {"valuation": "TEXT", "fee_incomplete": "INTEGER"}
+    )
+    _add_columns(db, "orders", {"report_id": "INTEGER"})
+    _script(db, _DDL_V13)
+    _link_legacy(db)
+
+
+def _link_legacy(db: sqlite3.Connection) -> None:
+    """Give older fills their position and settled positions their settlement,
+    where the database leaves one possible answer. Nothing is guessed (§6.4, §9.2)."""
+    db.execute(
+        """UPDATE fills SET position_id = (
+             SELECT MIN(p.id) FROM positions p JOIN orders o ON o.id = fills.order_ref
+             WHERE p.market_id = o.market_id AND p.side = o.side AND p.paper = (o.mode = 'paper')
+               AND p.opened_at - :slack <= fills.timestamp
+               AND (p.closed_at IS NULL OR fills.timestamp <= p.closed_at)
+             HAVING COUNT(*) = 1)
+           WHERE position_id IS NULL""",
+        {"slack": _LINK_SLACK_SECONDS},
+    )
+    paid: dict[str, float | None] = {}  # by the first RESOLUTION event of a market
+    for market, payload in db.execute(
+        "SELECT market_id, payload FROM audit_log WHERE type = 'RESOLUTION' ORDER BY id"
+    ).fetchall():
+        paid.setdefault(market, _event_payout(payload))
+    unmapped = set()
+    for p in db.execute(
+        """SELECT id, market_id, side, settled_outcome, shares, realized_pnl, closed_at
+           FROM positions WHERE status = 'settled'
+             AND id NOT IN (SELECT position_id FROM settlements) ORDER BY id"""
+    ).fetchall():
+        id_, market, side, outcome, shares, pnl, closed_at = p
+        if outcome not in (0, 0.5, 1) or side not in ("yes", "no"):
+            unmapped.add(id_)
+            continue
+        payout_yes = float(outcome) if side == "yes" else 1.0 - outcome
+        said = paid.get(market)
+        if said is not None and said != payout_yes:
+            unmapped.add(id_)
+            continue
+        db.execute(
+            """INSERT INTO settlements (position_id, market_id, payout_yes, verification,
+                                        settled_at, shares, pnl, source)
+               VALUES (?, ?, ?, 'legacy', ?, ?, ?, 'legacy')""",
+            (id_, market, payout_yes, closed_at, shares, pnl),
+        )
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        (_LEGACY_UNMAPPED, json.dumps(sorted(unmapped))),
+    )
+
+
+def _event_payout(payload: str) -> float | None:
+    try:
+        won = json.loads(payload).get("yes_won")
+    except (ValueError, AttributeError):
+        return None
+    return float(won) if isinstance(won, bool) else None
+
+
+def legacy_unmapped(db: sqlite3.Connection) -> set[int]:
+    """Positions settled before v13 whose payout could not be told (§9.2)."""
+    r = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (_LEGACY_UNMAPPED,)
+    ).fetchone()
+    return set(json.loads(r[0])) if r else set()
+
+
+def build_v12(db: sqlite3.Connection) -> None:
+    """Every step up to v12, each of them safe to repeat."""
+    _script(db, _DDL)
+    for step in (
+        _migrate_v2,
+        _migrate_v3,
+        _migrate_v4,
+        _migrate_v5,
+        _migrate_v6,
+        _migrate_v7,
+        _migrate_v8,
+        _migrate_v9,
+        _migrate_v10,
+        _migrate_v11,
+        _migrate_v12,
+    ):
+        step(db)
+
+
+# --- running them ----------------------------------------------------------------
+
+
+def _version(db: sqlite3.Connection) -> int:
+    """0 for a database pmbot has not written to."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
+        return 0
+    r = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    return int(r[0]) if r else 0
+
+
+def _counts(db: sqlite3.Connection) -> dict[str, int]:
+    have = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
+    return {
+        t: int(db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0])
+        for t in _COUNTED
+        if t in have
+    }
+
+
+def _copy(src: Path, dest: Path) -> None:
+    """SQLite's own backup: it includes what is still in the WAL."""
+    a, b = sqlite3.connect(src), sqlite3.connect(dest)
+    try:
+        a.backup(b)
+    finally:
+        a.close()
+        b.close()
+
+
+def _backup(path: Path, version: int, want: dict[str, int]) -> Path:
+    """A checked copy in backups/ beside the database. The caller holds the write
+    lock, so the database cannot change between the copy and the migration."""
+    folder = path.parent / "backups"
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    dest = folder / f"{path.stem}-v{version}-{stamp}-{secrets.token_hex(3)}.db"
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        _copy(path, dest)
+        b = sqlite3.connect(dest)
+        try:
+            check = b.execute("PRAGMA integrity_check").fetchone()[0]
+            got = _counts(b)
+        finally:
+            b.close()
+        if check != "ok":
+            raise MigrationError(f"the backup failed its integrity check: {check}")
+        if got != want:
+            raise MigrationError(f"the backup does not match: {got}, expected {want}")
+    except BaseException as e:
+        for leftover in folder.glob(dest.name + "*"):
+            leftover.unlink()
+        if isinstance(e, sqlite3.Error | OSError):
+            raise MigrationError(f"the backup failed: {e}") from e
+        raise
+    return dest
+
+
+def _file_of(db: sqlite3.Connection) -> Path | None:
+    name = db.execute("PRAGMA database_list").fetchone()[2]
+    return Path(name) if name else None  # None: in memory
 
 
 def migrate(db: sqlite3.Connection) -> None:
-    db.executescript(_DDL)
-    _migrate_v2(db)
-    _migrate_v3(db)
-    _migrate_v4(db)
-    _migrate_v5(db)
-    _migrate_v6(db)
-    _migrate_v7(db)
-    _migrate_v8(db)
-    _migrate_v9(db)
-    _migrate_v10(db)
-    _migrate_v11(db)
-    _migrate_v12(db)
+    if _version(db) == SCHEMA_VERSION:
+        return
+    # Others may be migrating now, backup included: wait for them, not 5 s.
+    wait = db.execute("PRAGMA busy_timeout").fetchone()[0]
+    db.execute("PRAGMA busy_timeout = 120000")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        version = _version(db)
+        if version > SCHEMA_VERSION:
+            raise MigrationError(
+                f"the database is version {version}, newer than this pmbot knows "
+                f"({SCHEMA_VERSION}). Install the newer pmbot, or restore a backup"
+            )
+        if version < SCHEMA_VERSION:
+            counts, path = _counts(db), _file_of(db)
+            backup = None
+            if path is not None and any(counts.values()):
+                backup = _backup(path, version, counts)
+            build_v12(db)
+            _migrate_v13(db)
+            db.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                ("schema_version", str(SCHEMA_VERSION)),
+            )
+            if backup is not None:
+                _record(db, version, backup)
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    db.execute("COMMIT")
+    db.execute(f"PRAGMA busy_timeout = {int(wait)}")
+
+
+def _record(db: sqlite3.Connection, version: int, backup: Path) -> None:
+    payload: dict[str, Any] = {
+        "from": version,
+        "to": SCHEMA_VERSION,
+        "backup": str(backup),
+        "legacy_unmapped": sorted(legacy_unmapped(db)),
+    }
     db.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        ("schema_version", str(SCHEMA_VERSION)),
+        "INSERT INTO audit_log (timestamp, type, market_id, payload) VALUES (?, 'MIGRATION', NULL, ?)",
+        (int(time.time()), json.dumps(payload)),
     )
-    db.commit()

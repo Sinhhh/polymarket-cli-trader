@@ -242,6 +242,9 @@ def record_fill(
                     },
                 )
         if pos is not None:
+            db.execute(
+                "UPDATE fills SET position_id = ? WHERE id = ?", (pos["id"], fill_ref)
+            )
             # Fees are expensed when paid: accumulate them on the position.
             if quote.fee is None:
                 db.execute(
