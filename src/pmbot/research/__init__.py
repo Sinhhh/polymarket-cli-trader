@@ -311,67 +311,74 @@ def store_research(
     if out.research_mode is None:
         out = out.model_copy(update={"research_mode": "single"})
     dump = out.model_dump()
-    cur = db.execute(
-        """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
-             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at, purpose, event_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            market.id,
-            market.slug,
-            market.question,
-            provider.name,
-            provider.model,
-            out.probability_yes,
-            out.confidence,
-            out.evidence_grade,
-            market_prob,
-            out.summary,
-            json.dumps(dump["drivers"]),
-            json.dumps(dump["catalysts"]),
-            json.dumps(dump["sources"]),
-            json.dumps(dump),
-            created,
-            expires,
-            out.research_mode,
-            1 if shadow else 0,
-            ab_pair,
-            quote_at,
-            purpose,
-            market.event_id,
-        ),
-    )
-    # The forecast event: once per new report (cache hits never get here).
-    from ..history.events import forecast_payload
-    from ..history.store import FORECAST, history_enabled, record_event
+    from ..trading.ledger import atomic
+    from .evidence import raw_answers, store_evidence
 
-    if history_enabled():
-        record_event(
-            db,
-            FORECAST,
-            market.id,
-            forecast_payload(
-                report_id=cur.lastrowid,
-                created_at=created,
-                market=market,
-                provider=provider.name,
-                model=provider.model,
-                out=out,
-                market_prob=market_prob,
+    with atomic(db):  # a report never lacks the evidence it was given
+        cur = db.execute(
+            """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
+                 summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at, purpose, event_id, raw_answer, served_model)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                market.id,
+                market.slug,
+                market.question,
+                provider.name,
+                provider.model,
+                out.probability_yes,
+                out.confidence,
+                out.evidence_grade,
+                market_prob,
+                out.summary,
+                json.dumps(dump["drivers"]),
+                json.dumps(dump["catalysts"]),
+                json.dumps(dump["sources"]),
+                json.dumps(dump),
+                created,
+                expires,
+                out.research_mode,
+                1 if shadow else 0,
+                ab_pair,
+                quote_at,
+                purpose,
+                market.event_id,
+                raw_answers(out),
+                out.served_model,
+            ),
+        )
+        store_evidence(db, int(cur.lastrowid or 0), out)
+        # The forecast event: once per new report (cache hits never get here).
+        from ..history.events import forecast_payload
+        from ..history.store import FORECAST, history_enabled, record_event
+
+        if history_enabled():
+            record_event(
+                db,
+                FORECAST,
+                market.id,
+                forecast_payload(
+                    report_id=cur.lastrowid,
+                    created_at=created,
+                    market=market,
+                    provider=provider.name,
+                    model=provider.model,
+                    out=out,
+                    market_prob=market_prob,
+                )
+                | ({"shadow": True, "ab_pair": ab_pair} if shadow else {}),
             )
-            | ({"shadow": True, "ab_pair": ab_pair} if shadow else {}),
-        )
-    else:
-        audit(
-            db,
-            "RESEARCH",
-            market.id,
-            {
-                "provider": provider.name,
-                "model": provider.model,
-                "p": out.probability_yes,
-                "grade": out.evidence_grade,
-            },
-        )
+        else:
+            audit(
+                db,
+                "RESEARCH",
+                market.id,
+                {
+                    "provider": provider.name,
+                    "model": provider.model,
+                    "p": out.probability_yes,
+                    "grade": out.evidence_grade,
+                },
+            )
     return ResearchReport(
         **dump,
         id=cur.lastrowid,

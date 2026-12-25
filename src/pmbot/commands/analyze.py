@@ -446,7 +446,7 @@ def _roles_lines(r: ResearchReport) -> list[str | None]:
             if i.source_url:
                 note = _ORIGIN_TEXT.get(
                     i.source_origin
-                    or ("reviewer_search" if i.source_verified else "not_found"),
+                    or ("reviewer_search" if i.url_in_results else "not_found"),
                     "",
                 )
                 src = c.dim(f"  {i.source_url} ({note})")

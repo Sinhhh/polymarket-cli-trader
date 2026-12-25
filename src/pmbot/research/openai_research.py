@@ -10,12 +10,13 @@ from typing import Any
 
 from openai import OpenAI
 
+from ..db import now_sec
 from ..llm.providers import ResolvedProvider
-from .evidence import check_evidence
-from .parse import parse_research_json
+from .evidence import research_output
 from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
+    EvidenceItem,
     JsonCall,
     ResearchOutput,
     ResearchSubject,
@@ -79,6 +80,7 @@ class OpenAiCompatibleResearchProvider:
             for r in batch:
                 if r.url not in seen:
                     seen.add(r.url)
+                    r.query, r.retrieved_at = q, now_sec()
                     evidence.append(r)
         return evidence[:MAX_RESULTS], ran
 
@@ -135,7 +137,23 @@ class OpenAiCompatibleResearchProvider:
             input_tokens=pt if isinstance(pt, int) else None,
             output_tokens=ct if isinstance(ct, int) else None,
         )
-        return JsonCall(text or "", [r.url for r in evidence], usage)
+        served = getattr(completion, "model", None)
+        return JsonCall(
+            text or "",
+            [
+                EvidenceItem(
+                    url=r.url,
+                    title=r.title,
+                    query=r.query,
+                    published_at=r.published_date,
+                    retrieved_at=r.retrieved_at,
+                    text=r.content or None,
+                )
+                for r in evidence
+            ],
+            usage,
+            served if isinstance(served, str) else None,
+        )
 
     def research_worst_case(self) -> Usage:
         return self.worst_case(2)
@@ -148,5 +166,4 @@ class OpenAiCompatibleResearchProvider:
             search_queries=research_queries(subject),
             max_searches=2,
         )
-        out = check_evidence(parse_research_json(call.text), call.result_urls)
-        return out.model_copy(update={"usage": call.usage.to_dict()})
+        return research_output(call)

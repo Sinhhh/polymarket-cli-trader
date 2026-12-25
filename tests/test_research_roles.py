@@ -34,6 +34,7 @@ from pmbot.research.roles import run_research, usage_today, worst_case
 from pmbot.research.types import (
     AdversarialReview,
     CounterItem,
+    EvidenceItem,
     JsonCall,
     ResearchOutput,
     ResolutionFlag,
@@ -126,8 +127,9 @@ class RolesProv(Prov):
         body = self.resolution if role == "resolution" else self.adversarial
         return JsonCall(
             json.dumps(body),
-            self.results if max_searches else [],
+            [EvidenceItem(url=u) for u in self.results] if max_searches else [],
             Usage(1, max_searches and 2, 10, 5),
+            "fake-served",
         )
 
 
@@ -169,7 +171,7 @@ def test_roles_keeps_the_researchers_probability_and_records_the_roles(
     assert (
         r.roles.resolution and r.roles.resolution.flags[0].kind == "question_mismatch"
     )
-    assert r.roles.adversarial and r.roles.adversarial.items[0].source_verified is True
+    assert r.roles.adversarial and r.roles.adversarial.items[0].url_in_results is True
     assert [x.role for x in r.roles.runs] == ["researcher", "resolution", "adversarial"]
     # usage of the three calls, summed
     assert r.usage == {
@@ -211,6 +213,7 @@ def test_a_probability_a_role_adds_is_dropped(roles_on: None) -> None:
                     **ITEM,
                     "probability": 0.2,
                     "source_verified": True,
+                    "url_in_results": True,
                     "source_origin": "reviewer_search",
                 }
             ],
@@ -222,8 +225,8 @@ def test_a_probability_a_role_adds_is_dropped(roles_on: None) -> None:
     r = research(create_db(":memory:"), p)
     assert r.probability_yes == 0.6
     assert r.roles is not None and "prob" not in json.dumps(r.roles.model_dump())
-    # pmbot sets source_verified itself: the reviewer's own claim is ignored
-    assert r.roles.adversarial and r.roles.adversarial.items[0].source_verified is False
+    # pmbot sets url_in_results itself: the reviewer's own claim is ignored
+    assert r.roles.adversarial and r.roles.adversarial.items[0].url_in_results is False
     assert r.roles.adversarial.items[0].source_origin == "not_found"
 
 

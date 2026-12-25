@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 Impact = Literal["high", "moderate", "low"]
 
@@ -54,8 +54,25 @@ PMBOT_SET_FIELDS = frozenset(
         "roles",
         "usage",
         "prompt_hash",
+        "evidence",
+        "raw_answer",
+        "served_model",
     }
 )
+
+
+class EvidenceItem(BaseModel):
+    """One web search result a model was given (roadmap v0.11.1 §8.3). What the
+    provider does not return stays None: Claude's hosted search returns the page
+    encrypted, so its `text` is only what the answer quoted."""
+
+    url: str
+    title: str | None = None
+    query: str | None = None
+    published_at: str | None = None
+    retrieved_at: int | None = None
+    text: str | None = None
+
 
 # --- Multi-role research (roadmap v0.9). Only the researcher (ResearchOutput)
 # carries a probability: neither role model below has one, and extra keys in a
@@ -114,10 +131,13 @@ class CounterItem(BaseModel):
     detail: str
     source_url: str | None = None
     # Set by pmbot, never by the model (None without a source_url):
-    # source_verified — source_url was among the reviewer's own search results;
+    # url_in_results — source_url was among the reviewer's own search results;
     # source_origin — where it was found: the reviewer's search, a source the
     # forecaster cited that its own search returned, or no search at all.
-    source_verified: bool | None = None
+    # (called source_verified before 0.11.3; it never meant the claim is true).
+    url_in_results: bool | None = Field(
+        default=None, validation_alias=AliasChoices("url_in_results", "source_verified")
+    )
     source_origin: (
         Literal["reviewer_search", "forecaster_source", "not_found"] | None
     ) = None
@@ -140,6 +160,11 @@ class RoleRun(BaseModel):
     # "worst_case" when the role failed: what it used is unknown, so the
     # budget is charged the most it could have used.
     charged: Literal["measured", "worst_case"] = "measured"
+    served_model: str | None = None  # the model that answered (extra roles only)
+    # Never in the record: an answer as it came may hold a probability a role is
+    # not allowed to give. Kept in the report's raw_answer column alone.
+    raw_answer: str | None = Field(default=None, exclude=True)
+    evidence: list[EvidenceItem] = Field(default_factory=list, exclude=True)
 
 
 class PolicyEffectApplied(BaseModel):
@@ -195,6 +220,12 @@ class ResearchOutput(BaseModel):
     usage: dict[str, int | None] | None = None
     # The researcher's prompt hash when the report was made (None before v0.9.1).
     prompt_hash: str | None = None
+    # Stored in columns and rows of their own, so never part of the dump: the
+    # search results, the answer as it came, and the model that answered (a
+    # server-side fallback can differ from the one asked).
+    evidence: list[EvidenceItem] = Field(default_factory=list, exclude=True)
+    raw_answer: str | None = Field(default=None, exclude=True)
+    served_model: str | None = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def _check_structure(self) -> ResearchOutput:
@@ -408,12 +439,17 @@ class Usage:
 
 @dataclass
 class JsonCall:
-    """One structured provider call: the answer text, the URLs its web search
-    returned (empty without search), and what it used."""
+    """One structured provider call: the answer text, its web search results
+    (empty without search), what it used and which model answered."""
 
     text: str
-    result_urls: list[str]
+    evidence: list[EvidenceItem]
     usage: Usage
+    served_model: str | None = None
+
+    @property
+    def result_urls(self) -> list[str]:
+        return [e.url for e in self.evidence]
 
 
 @dataclass

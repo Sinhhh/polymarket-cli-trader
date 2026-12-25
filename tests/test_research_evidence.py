@@ -13,7 +13,7 @@ import pytest
 from conftest import make_market
 from pmbot.db import create_db
 from pmbot.research import latest_report, store_research
-from pmbot.research.anthropic_research import web_result_urls
+from pmbot.research.anthropic_research import web_evidence
 from pmbot.research.evidence import check_evidence, normalize_url
 from pmbot.research.parse import parse_research_json
 from test_history import Prov, output
@@ -113,4 +113,7 @@ def test_anthropic_web_search_result_urls() -> None:
         ),  # an error result
         NS(type="text", text="{}"),
     ]
-    assert web_result_urls(content) == ["https://a.example/1", "https://b.example/2"]
+    assert [e.url for e in web_evidence(content)] == [
+        "https://a.example/1",
+        "https://b.example/2",
+    ]
