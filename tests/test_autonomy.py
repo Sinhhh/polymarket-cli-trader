@@ -784,3 +784,269 @@ def test_a_shadow_report_is_never_a_candidate(db: Any, monkeypatch: Any) -> None
         markets={"501": make_market()},
     )
     assert auto._candidates(db, ctx)[0] == []
+
+
+# --- status --------------------------------------------------------------------------
+
+
+def test_status_shows_autonomy_lines(db: Any, monkeypatch: Any) -> None:
+    _runtime_position(db, monkeypatch)
+    text = run_mod.render_status(run_mod.runtime_status(db))
+    assert "Autonomy       on (paper) · epoch 1" in text
+    assert "entries today 1/5" in text and "open 1/10" in text
+    assert "Runtime P&L    epoch 1" in text and "Last decisions entry" in text
+
+
+def test_status_has_no_autonomy_lines_before_it_ever_ran(db: Any) -> None:
+    assert "Autonomy" not in run_mod.render_status(run_mod.runtime_status(db))
+
+
+# --- kill -9 (§4.3) --------------------------------------------------------------------
+
+CHAOS = r"""
+import os, signal, sys
+sys.path.insert(0, {tests!r})
+os.environ["PM_BOT_HOME"] = {home!r}
+os.environ["PM_BOT_PAPER"] = "true"
+from types import SimpleNamespace as NS
+from conftest import make_market
+from test_history import Prov
+import pmbot.polymarket.clob_fees as clob_fees
+import pmbot.research as research
+from pmbot.autonomy import steps as auto
+from pmbot.commands import run as run_mod, scan
+import pmbot.commands.review as review_mod, pmbot.eval.settle as settle_mod
+from pmbot.db import create_db
+from pmbot.polymarket.public import MarketFetch, set_public_client_for_tests
+from pmbot.utils.bot_config import set_bot_setting
+
+m = make_market()
+book = NS(asset_id="yes-asset", timestamp=None,
+          bids=[NS(price="0.48", size="1000")], asks=[NS(price="0.52", size="100000")])
+set_public_client_for_tests(NS(get_order_book=lambda **_: book))
+clob_fees.fee_schedule_mismatch = lambda mk: None
+p = Prov()
+research.create_research_provider = scan.create_research_provider = lambda model=None: p
+def fetch(ids, *, closed=None):
+    return MarketFetch(markets={{}} if closed else {{m.id: m}})
+scan.list_top_markets = lambda **_: [m]
+review_mod.fetch_markets_by_ids = settle_mod.fetch_markets_by_ids = fetch
+auto.market_fetcher = lambda ids: fetch(ids)
+set_bot_setting("autonomy.paper", True)
+set_bot_setting("history.book_levels", 0)
+
+def die(*a, **k):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+point = {point!r}
+real_commit = auto.commit_prepared
+if point == "in_tx":
+    def commit(db, p, **kw):
+        hook = kw.pop("on_commit")
+        def boom(d, out):
+            hook(d, out)
+            die()
+        return real_commit(db, p, on_commit=boom, **kw)
+    auto.commit_prepared = commit
+elif point == "after_commit":
+    def commit(db, p, **kw):
+        real_commit(db, p, **kw)
+        die()
+    auto.commit_prepared = commit
+elif point == "before_commit":
+    auto.commit_prepared = lambda db, p, **kw: die()
+elif point == "prepare":
+    auto.prepare_order = lambda db, r: die()
+elif point in ("after_order_insert", "after_fill"):
+    import pmbot.trading.orders as orders, pmbot.trading.ledger as ledger
+    name = "create_order" if point == "after_order_insert" else "record_fill"
+    real = getattr(orders, name)
+    def wrapped(*a, **k):
+        real(*a, **k)
+        die()
+    setattr(orders, name, wrapped)
+run_mod.run_cycle(create_db({path!r}))
+"""
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        "prepare",
+        "before_commit",
+        "after_order_insert",
+        "after_fill",
+        "in_tx",
+        "after_commit",
+    ],
+)
+def test_kill_9_at_any_point_leaves_a_consistent_ledger(
+    tmp_path: Path, monkeypatch: Any, point: str
+) -> None:
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    path = str(tmp_path / "bot.db")
+    script = CHAOS.format(
+        tests=str(Path(__file__).parent), home=str(tmp_path), path=path, point=point
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, timeout=60
+    )
+    assert proc.returncode == -9, proc.stderr.decode()[-2000:]
+    db = create_db(path)
+    r = reconcile(db)
+    assert r.anomalies == []
+    assert_consistent(db)
+    orders = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+    ds = decisions(db, kind="entry")
+    if point == "after_commit":
+        assert orders == 1 and [d["status"] for d in ds] == ["filled"]
+        assert len(runtime_positions(db)) == 1
+    else:  # nothing of the order survived: no row, no fill, no decision
+        assert orders == 0 and ds == []
+        assert db.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+
+
+# --- more acceptance criteria ----------------------------------------------------------
+
+
+def _anomaly(db: Any, kind: str, monkeypatch: Any) -> None:
+    """Insert one §4.4 anomaly directly."""
+    if kind == "pending_decision":
+        auto.insert_decision(
+            db, run_id=1, kind="entry", market_id="x", status="pending"
+        )
+    elif kind == "decision_order_not_final":
+        ref = _legacy(db)
+        db.execute("UPDATE orders SET status = 'open' WHERE id = ?", (ref,))
+        auto.insert_decision(
+            db, run_id=1, kind="entry", market_id="x", status="unfilled", order_ref=ref
+        )
+    elif kind == "order_fills_mismatch":
+        ref = _legacy(db, filled=4)
+        db.execute(
+            "UPDATE orders SET status = 'filled', filled_shares = 9 WHERE id = ?",
+            (ref,),
+        )
+    elif kind == "position_fills_mismatch":
+        p = _runtime_position(db, monkeypatch, mk(7))
+        db.execute("UPDATE positions SET shares = shares + 3 WHERE id = ?", (p["id"],))
+
+
+def _clear(db: Any) -> None:
+    db.execute(
+        "DELETE FROM autonomy_decisions WHERE status = 'pending' OR order_ref IN (SELECT id FROM orders WHERE status = 'open')"
+    )
+    db.execute("UPDATE orders SET status = 'rejected' WHERE status = 'open'")
+    db.execute(
+        "UPDATE orders SET filled_shares = (SELECT COALESCE(SUM(shares), 0) FROM fills WHERE order_ref = orders.id)"
+    )
+    for p in db.execute("SELECT * FROM positions WHERE status = 'open'").fetchall():
+        db.execute(
+            "UPDATE positions SET shares = ? WHERE id = ?",
+            (position_fill_shares(db, p), p["id"]),
+        )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "pending_decision",
+        "decision_order_not_final",
+        "order_fills_mismatch",
+        "position_fills_mismatch",
+    ],
+)
+def test_each_anomaly_blocks_entries_only(db: Any, monkeypatch: Any, kind: str) -> None:
+    on()
+    _anomaly(db, kind, monkeypatch)
+    markets(monkeypatch, mk(1), mk(7))
+    n_orders = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+    try:
+        r = cycle(db)
+        st = {s.name: s for s in r.steps}
+        assert st["exits"].status == "ok"
+        assert "anomaly" in (st["entries"].warning or "")
+        assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == n_orders
+        found = [
+            json.loads(a[0])["kind"]
+            for a in db.execute(
+                "SELECT payload FROM audit_log WHERE type = 'AUTONOMY_ANOMALY'"
+            )
+        ]
+        assert kind in found
+        assert "Anomaly" in run_mod.render_status(run_mod.runtime_status(db))
+    finally:
+        _clear(db)
+
+
+def test_degraded_mode_on_each_condition(db: Any) -> None:
+    ctx = auto.begin_cycle(50)
+    assert auto.degraded_reason(db, ctx) is None
+    ctx.failed_steps = ["settlements"]
+    assert "step failed" in (auto.degraded_reason(db, ctx) or "")
+    ctx.failed_steps = []
+    ctx.researched, ctx.research_failed = 1, 2
+    assert "research failed" in (auto.degraded_reason(db, ctx) or "")
+    ctx.researched, ctx.research_failed = 0, 0
+    ctx.research_blocked = "no credit"
+    assert "research blocked" in (auto.degraded_reason(db, ctx) or "")
+    ctx.research_blocked = None
+    ctx.reconcile = NS(anomalies=[1])
+    assert "anomaly" in (auto.degraded_reason(db, ctx) or "")
+    ctx.reconcile = None
+    db.execute(
+        "INSERT INTO runs (id, started_at, status, steps_json) VALUES (49, ?, 'blocked', '[]')",
+        (now_sec(),),
+    )
+    assert "previous cycle #49 was blocked" in (auto.degraded_reason(db, ctx) or "")
+
+
+def test_degraded_mode_on_failed_books(db: Any, monkeypatch: Any) -> None:
+    on()
+    markets(monkeypatch, mk(1), mk(2))
+    monkeypatch.setattr(
+        auto, "fetch_order_book", lambda a: (_ for _ in ()).throw(ConnectionError("x"))
+    )
+    r = cycle(db)
+    e = [s for s in r.steps if s.name == "entries"][0]
+    assert "books failed to fetch" in (e.warning or "") and runtime_positions(db) == []
+
+
+def test_degraded_mode_still_sells_exactly_the_held_shares(
+    db: Any, monkeypatch: Any
+) -> None:
+    p = _runtime_position(db, monkeypatch)
+    db.execute(
+        "INSERT INTO runs (started_at, status, steps_json) VALUES (?, 'partial', '[]')",
+        (now_sec(),),
+    )
+    with pytest.raises(OrderRejectedError, match="cannot sell"):
+        prepare_order(
+            db, req(source="runtime", action="sell", shares=p["shares"] + 0.5)
+        )
+    assert _exits(db, [_review(p, "EXIT")], run_id=1000)["exits"] == 1
+
+
+def test_no_depth_within_the_bound_is_unfilled_and_books_nothing(
+    db: Any, stub_book: Any
+) -> None:
+    # A runtime BUY with no depth is refused at prepare (no edge at the walk);
+    # the outcome → decision mapping is checked on a manual limit order.
+    stub_book(BIDS, [("0.95", "100000")])
+    out = execute_order(db, req(shares=10, limit_price=0.55))
+    assert out.shares == 0 and auto.decision_status(out) == "unfilled"
+    assert get_open_positions(db, True) == []
+    assert db.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+
+
+def test_a_decision_records_its_book_ages_and_commit_time(
+    db: Any, monkeypatch: Any
+) -> None:
+    on()
+    markets(monkeypatch, make_market())
+    cycle(db)
+    (d,) = decisions(db, kind="entry")
+    assert d["decision_book_at"] <= d["prepared_book_at"] <= d["committed_at"]

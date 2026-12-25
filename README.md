@@ -183,7 +183,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
-| `run` | The paper runtime: `run --paper` runs one data-collection cycle (settle, review --record, scan) and exits, for cron or a systemd timer; places no orders. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
+| `run` | The paper runtime: `run --paper` runs one cycle (reconcile, settle, review --record, scan) and exits, for cron or a systemd timer. With `autonomy.paper` on it also opens and closes **paper** positions (exits, entries); it never places a live order. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -208,7 +208,7 @@ pmbot backtest --mode kelly                # how each sizing policy would have g
 pmbot backtest --mode exits                # exit rules vs. holding to resolution
 pmbot backtest --mode ab                   # research roles vs. single on paired forecasts
 pmbot backtest --mode ab --record          # the monthly fixed read (only these count, §9.7)
-pmbot run --paper                          # one paper-runtime cycle (cron it); places no orders
+pmbot run --paper                          # one paper-runtime cycle (cron it); paper orders only with autonomy.paper on
 pmbot run --status                         # last runs, missed or crashed ones, research used today
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
@@ -582,11 +582,39 @@ Paper is the default: orders go to the local paper ledger unless you pass `--liv
 
 `pmbot run --paper` collects data on a schedule, so the forecast evaluation and the research-mode A/B fill up without anyone running commands by hand. One cycle, in order:
 
+0. **Reconcile**: finalises paper orders an older version left in `submitting` (from their fills, never re-booked) and checks the ledger for anomalies. An anomaly is audited, shown in red by `run --status`, and blocks entries until it is resolved. If reconcile fails, exits and entries are skipped.
 1. Records resolved outcomes (`settle`).
 2. Records review observations of paper and shadow positions (`review --record`, cache only).
-3. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
+3. **Exits** (autonomy only): an `EXIT` verdict on a position the runtime opened becomes a paper sell of its current ledger shares. Manual positions are never touched.
+4. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
+5. **Entries** (autonomy only): opens paper positions from this cycle's candidates, ranked by net edge, sized by the same net Kelly as `analyze`, within the quotas below.
 
-It places **no order** of any kind and needs no wallet key. A failed step is recorded and the next one still runs; the next cycle retries it. A config problem blocks the cycle. Only one runtime runs at a time: an OS lock (`run.lock` in the app home) is released by the OS if the process dies. Every cycle writes a heartbeat row.
+With `autonomy.paper` off (the default) it places **no order** of any kind and needs no wallet key. With it on, every order is a paper order with source `runtime`, built by `prepare_order` and booked by `commit_prepared` in one transaction with its decision row; a live order is refused before any network call.
+
+### Autonomous paper trading (`autonomy.paper`)
+
+```bash
+pmbot config autonomy.paper true     # starts epoch 1 at the next cycle
+pmbot run --status                   # autonomy, runtime P&L by epoch, last decisions
+pmbot config autonomy.paper false    # ends the epoch; open positions stay (sell them by hand or let them resolve)
+```
+
+- **Quotas** (`autonomy.max_entries_per_cycle`, `max_entries_per_day`, `max_open_positions`) count decisions that are filled, partial or pending; skipped, rejected and unfilled ones never use quota. They are counted again inside the commit transaction.
+- **Idempotency:** one entry decision per research report (a re-run of the cycle writes nothing new); one exit decision per position per review.
+- **Degraded mode** (reduce-only for one cycle: exits run, entries are skipped and say why): the previous or the current cycle was partial or blocked, research failed for more than half the markets tried, more than half the candidates' books failed to fetch, or reconcile found an anomaly.
+- **Sells** need held shares read from the ledger (a database error refuses the sell), a bid book that is not empty, stale or crossed, and a walked VWAP no more than `autonomy.max_exit_slippage` below the review's.
+- **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll` or a `risk.*`, `mandate.*` or `autonomy.*` setting changes. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
+- **Manual paper BUYs are refused** while autonomy is on; manual sells still work.
+
+Check the ledger at any time (invariant 10, no rows = consistent):
+
+```sql
+SELECT o.id, o.filled_shares, COALESCE(SUM(f.shares), 0) AS fills
+FROM orders o LEFT JOIN fills f ON f.order_ref = o.id
+WHERE o.mode = 'paper' GROUP BY o.id HAVING ABS(o.filled_shares - fills) > 1e-6;
+```
+
+A failed step is recorded and the next one still runs; the next cycle retries it. A config problem blocks the cycle. Only one runtime runs at a time: an OS lock (`run.lock` in the app home) is released by the OS if the process dies. Every cycle writes a heartbeat row.
 
 ```bash
 # cron: every hour, at minute 7
@@ -843,6 +871,13 @@ pmbot config risk.kelly_multiplier 0.3    # Set a value
 | `scan.min_liquidity` | `10000` | Liquidity floor for scans |
 | `alerts.min_edge` | `0.05` | Minimum edge to raise an alert |
 | `paper.bankroll` | `1000` | Starting paper balance (and the sizing bankroll without a wallet) |
+| `autonomy.paper` | `false` | `run --paper` opens and closes paper positions on its own (exits, entries); see [Autonomous paper trading](#autonomous-paper-trading-autonomypaper) |
+| `autonomy.max_entries_per_cycle` | `2` | Entries per cycle (filled, partial or pending) |
+| `autonomy.max_entries_per_day` | `5` | Entries per UTC day |
+| `autonomy.max_open_positions` | `10` | Open positions the runtime opened |
+| `autonomy.min_net_edge` | `0.05` | Minimum net edge at the walked VWAP for an entry (the larger of this and `risk.min_edge_threshold`) |
+| `autonomy.max_prepare_age_seconds` | `5` | A runtime order whose book is older than this at commit is refused and prepared once more |
+| `autonomy.max_exit_slippage` | `0.02` | A runtime sell is refused when the walked VWAP is more than this below the review's ("book moved") |
 
 ## Architecture
 

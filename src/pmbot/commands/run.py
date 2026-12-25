@@ -494,6 +494,8 @@ class RuntimeStatus:
     # Research stopped by an account error and not run successfully since:
     # {"since": unix seconds, "reason": str}, else None.
     research_blocked: dict[str, Any] | None = None
+    # autonomy.status.AutonomyStatus, or None when autonomy never ran (v0.11 §10).
+    autonomy: Any = None
 
 
 def research_blocked(db: sqlite3.Connection) -> dict[str, Any] | None:
@@ -512,6 +514,19 @@ def research_blocked(db: sqlite3.Connection) -> dict[str, Any] | None:
     if ok_since:
         return None
     return {"since": int(row[0]), "reason": str(json.loads(row[1]).get("reason"))}
+
+
+def _autonomy_status(db: sqlite3.Connection, last: RunRecord | None) -> Any:
+    from ..autonomy.status import autonomy_status
+
+    degraded = None
+    if last is not None:
+        if last.status in ("partial", "blocked"):
+            degraded = f"last cycle #{last.id} was {last.status}"
+        for st in last.steps:
+            if st.name == "entries" and st.warning and "degraded" in st.warning:
+                degraded = st.warning.split("degraded: ", 1)[-1]
+    return autonomy_status(db, degraded)
 
 
 def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
@@ -570,6 +585,7 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
             )
         ],
         research_blocked=research_blocked(db),
+        autonomy=_autonomy_status(db, runs[0] if runs else None),
         runs=runs,
         kill_switch=bool(get_bot_setting("mandate.kill_switch")),
         expected_interval_min=expected,
@@ -677,6 +693,10 @@ def render_status(s: RuntimeStatus) -> str:
         for st in s.last.steps:
             if st.warning:
                 lines.append(c.yellow(f"  ⚠ Last run, {st.name}: {st.warning}"))
+    if s.autonomy is not None:
+        from ..autonomy.status import render_autonomy
+
+        lines += render_autonomy(s.autonomy)
     if s.research_blocked:
         rb = s.research_blocked
         lines.append(

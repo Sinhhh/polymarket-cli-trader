@@ -34,8 +34,12 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/risk/` — Kelly sizing (`kelly.py`, including the multiplier that
   drops to quarter-Kelly for uncertain research), the six-check gate
   (`gate.py`), mandate caps and kill switch (`mandate.py`), circuit breaker.
-- `src/pmbot/trading/` — `orders.py` (`execute_order`, the single order
-  chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
+- `src/pmbot/autonomy/` — the paper runtime's order steps (v0.11):
+  `reconcile.py` (step 0), `steps.py` (exits, entries, quotas, degraded mode,
+  decision rows), `epochs.py` (epochs and P&L by epoch), `status.py`
+  (`run --status` lines).
+- `src/pmbot/trading/` — `orders.py` (`execute_order` = `prepare_order` +
+  `commit_prepared`, the single order chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
   used by `review`).
 - `src/pmbot/arb/` — event intelligence, research only (v0.7): `relations.py`
   (structural verification of an event's outcomes), `baskets.py` (YES-on-all /
@@ -127,10 +131,11 @@ backtesting, and a conversational agent. Python 3.11+.
   evaluation and memory never see them. The sampling draw is made before research
   (`ab.draw_sample`). `backtest --mode ab` scores only pairs under the current
   hashes and never decides a default (roadmap v0.9 §9).
-- The paper runtime (`commands/run.py`, `pmbot run --paper`) only collects
-  data: it must never import or call `execute_order`, `place_*_order` or
-  `sync_live` (a test parses the module). One runtime at a time (flock); every
-  cycle writes a `runs` row; a failed step never stops the next one.
+- The paper runtime (`commands/run.py`, `pmbot run --paper`) must never import
+  or call `execute_order`, `place_*_order` or `sync_live` (a test parses the
+  module). One runtime at a time (flock); every cycle writes a `runs` row; a
+  failed step never stops the next one. Its order-placing steps live in
+  `autonomy/` (see "Autonomy Invariants") and run only with `autonomy.paper` on.
 - Only recorded A/B reads (`ab_reads`, `backtest --mode ab --record`, one per
   `research.ab_read_every_days`) count toward §9; the schedule is not reset by a
   hash change, and a run that is not due is never recorded.
@@ -406,6 +411,33 @@ around silently:
   a cached report; `scan` filters before research. Any new path to a provider
   must go through `get_research()` or call `market_timing()` itself. Never use
   a market's `start_date` (its creation time) as the event start.
+
+## Autonomy Invariants (`autonomy/`, roadmap v0.11)
+
+- Every `OrderRequest` the runtime builds is `paper=True, source="runtime"`
+  (a test parses `autonomy/` and `commands/run.py`). `prepare_order` refuses a
+  runtime order that is not paper, or while `autonomy.paper` is off, before any
+  network call; for source `runtime` the AI approval is that setting.
+- An order is `prepare_order` (network, no DB writes) then `commit_prepared`
+  (one paper transaction: re-checks `stale_prepare` / `held_changed` /
+  `limits_changed`, order row, fills, position, audit and the decision row via
+  `on_commit`). Nothing in between writes the ledger; a refusal rolls back all of it.
+- The runtime computes no risk of its own: it ranks, the order path applies the
+  limits. Quotas count decisions by status (filled/partial/pending) and are
+  re-counted inside the commit (`recheck`).
+- One entry decision per `(market_id, report_id)` (cycle-wide skips are
+  `blocked = 1` and do not use the report); one exit decision per
+  `(position_id, review_key)`. Both are unique indexes.
+- Reconcile never creates, resubmits or replaces an order and never edits a
+  fill or a position; anything it cannot finalise is an `AUTONOMY_ANOMALY` that
+  blocks entries.
+- Exits touch only open paper positions with `source = 'runtime'`, for their
+  ledger shares at the time of the sell.
+- Changing `paper.bankroll` or a `risk.*`, `mandate.*`, `autonomy.*` setting
+  starts a new epoch at the next cycle (`autonomy/epochs.py`, `GUARDED_PREFIXES`);
+  P&L belongs to the epoch on `positions.epoch_id`.
+- Invariant 10 (positions, orders and decisions agree with the fills) is
+  asserted after every test in `tests/test_autonomy.py`, including `kill -9` runs.
 
 ## Environment Variables
 

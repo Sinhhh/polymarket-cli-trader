@@ -1,0 +1,155 @@
+"""`run --status` autonomy lines (roadmap v0.11 §10). Read-only: the anomaly
+checks run again here, without writing an audit."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..db import start_of_utc_day
+from ..utils.bot_config import bool_setting, num_setting
+from ..utils.fmt import c
+from .epochs import EpochPnl, epoch_pnl, open_epoch
+from .reconcile import Anomaly, find_anomalies
+
+QUOTA_STATUSES = ("filled", "partial", "pending")
+
+
+@dataclass
+class AutonomyStatus:
+    on: bool
+    epoch_id: int | None
+    epoch_since: int | None
+    entries_today: int
+    max_per_day: int
+    open_positions: int
+    max_open: int
+    degraded: str | None
+    epochs: list[EpochPnl] = field(default_factory=list)
+    last_decisions: list[dict[str, Any]] = field(default_factory=list)
+    anomalies: list[Anomaly] = field(default_factory=list)
+
+
+def _marks(db: sqlite3.Connection) -> dict[int, float]:
+    """The latest paper review's walked bid per share, by position."""
+    from ..history.store import REVIEW_OBSERVATION, events
+
+    out: dict[int, float] = {}
+    for e in events(db, REVIEW_OBSERVATION):
+        p = e["payload"]
+        if (
+            p.get("mode") == "paper"
+            and p.get("position_id") is not None
+            and p.get("gross_vwap") is not None
+        ):
+            out[int(p["position_id"])] = float(p["gross_vwap"])
+    return out
+
+
+def autonomy_status(
+    db: sqlite3.Connection, degraded: str | None = None
+) -> AutonomyStatus | None:
+    """None when autonomy has never run and is off: no lines to show."""
+    on = bool_setting("autonomy.paper")
+    has_epochs = (
+        db.execute("SELECT 1 FROM autonomy_epochs LIMIT 1").fetchone() is not None
+    )
+    anomalies = find_anomalies(db)
+    if not on and not has_epochs and not anomalies:
+        return None
+    e = open_epoch(db)
+    marks = ", ".join("?" for _ in QUOTA_STATUSES)
+    today = db.execute(
+        f"SELECT COUNT(*) FROM autonomy_decisions WHERE kind = 'entry' AND status IN ({marks}) AND created_at >= ?",
+        (*QUOTA_STATUSES, start_of_utc_day()),
+    ).fetchone()[0]
+    open_ = db.execute(
+        "SELECT COUNT(*) FROM positions WHERE paper = 1 AND status = 'open' AND source = 'runtime'"
+    ).fetchone()[0]
+    blocked = {a.position_id for a in anomalies if a.position_id is not None}
+    return AutonomyStatus(
+        on=on,
+        epoch_id=int(e["id"]) if e else None,
+        epoch_since=int(e["started_at"]) if e else None,
+        entries_today=int(today),
+        max_per_day=int(num_setting("autonomy.max_entries_per_day")),
+        open_positions=int(open_),
+        max_open=int(num_setting("autonomy.max_open_positions")),
+        degraded=degraded,
+        epochs=epoch_pnl(db, _marks(db), blocked)[:3],
+        last_decisions=[
+            dict(r)
+            for r in db.execute(
+                """SELECT d.kind, d.market_id, d.side, d.shares, d.status, d.reason, d.decision_vwap,
+                          p.slug FROM autonomy_decisions d
+                   LEFT JOIN positions p ON p.id = d.position_id
+                   ORDER BY d.id DESC LIMIT 3"""
+            )
+        ],
+        anomalies=anomalies,
+    )
+
+
+def _money(x: float) -> str:
+    return ("+" if x >= 0 else "−") + f"${abs(x):,.2f}"
+
+
+def _decision(d: dict[str, Any]) -> str:
+    text = f"{d['kind']} {d.get('slug') or d['market_id']} {d['status']}"
+    if d["status"] in ("filled", "partial") and d.get("shares"):
+        px = f" @{d['decision_vwap']:.2f}" if d.get("decision_vwap") else ""
+        text += f" {d['shares']:g} {str(d.get('side') or '').upper()}{px}"
+    elif d.get("reason"):
+        text += f" ({d['reason'][:60]})"
+    return text
+
+
+def render_autonomy(s: AutonomyStatus) -> list[str]:
+    lines = [
+        c.red(f"  ✗ Anomaly: {a.detail} (entries blocked until it is resolved)")
+        for a in s.anomalies[:5]
+    ]
+    if len(s.anomalies) > 5:
+        lines.append(c.red(f"    … and {len(s.anomalies) - 5} more"))
+    if not s.on:
+        lines.append(c.dim("  Autonomy       off"))
+    else:
+        since = (
+            time.strftime(" since %Y-%m-%d", time.gmtime(s.epoch_since))
+            if s.epoch_since
+            else ""
+        )
+        epoch = (
+            f"epoch {s.epoch_id}{since}" if s.epoch_id else "no epoch yet (next cycle)"
+        )
+        lines.append(
+            f"  Autonomy       on (paper) · {epoch} · entries today {s.entries_today}/{s.max_per_day}"
+            f" · open {s.open_positions}/{s.max_open} · degraded: {s.degraded or 'no'}"
+        )
+    for i, e in enumerate(s.epochs):
+        label = "  Runtime P&L    " if i == 0 else "                 "
+        if e.ended_at is not None and e.open_positions:
+            body = f"epoch {e.epoch_id}: ended, {e.open_positions} position(s) still open · realized {_money(e.realized)}"
+        else:
+            body = (
+                f"epoch {e.epoch_id}{' (final)' if e.final else ''}: realized {_money(e.realized)}"
+                f" · unrealized {_money(e.unrealized)} · fees ${e.fees:,.2f}"
+            )
+            if e.slippage_pp:
+                avg = sum(e.slippage_pp) / len(e.slippage_pp)
+                body += f" · slippage avg {avg:.1f}pp ({e.fills} fills)"
+        excluded = []
+        if e.excluded_fees_unknown:
+            excluded.append(f"{e.excluded_fees_unknown} fees_unknown")
+        if e.excluded_anomaly:
+            excluded.append(f"{e.excluded_anomaly} anomaly")
+        if excluded:
+            body += " · excluded: " + ", ".join(excluded)
+        lines.append(label + body)
+    if s.last_decisions:
+        lines.append(
+            "  Last decisions " + " · ".join(_decision(d) for d in s.last_decisions)
+        )
+    return lines
