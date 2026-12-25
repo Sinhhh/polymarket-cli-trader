@@ -16,8 +16,9 @@ from typing import Any
 
 from ..db import now_sec, start_of_utc_day
 from ..db.repo import find_open_position, get_open_positions, realized_pnl_today
+from ..polymarket.fresh import fresh_markets
 from ..polymarket.normalize import market_probability
-from ..polymarket.public import MarketFetch, fetch_markets_by_ids, fetch_order_book
+from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket
 from ..risk.mandate import kill_switch_on
 from ..trading.ledger import atomic, current_epoch_id
@@ -40,14 +41,6 @@ QUOTA_STATUSES = ("filled", "partial", "pending")
 UNDECIDED = ("kill_switch", "settings_changed", "lock_busy")
 # Review actions recorded as a skipped exit decision on a runtime position.
 RECORDED_SKIPS = ("REASSESS", "WATCH", "NO EXIT LIQUIDITY", "REFRESH", "UNKNOWN")
-
-
-def _fetch_open_markets(ids: list[str]) -> MarketFetch:
-    return fetch_markets_by_ids(ids, closed=False)
-
-
-# Replaced in tests; production reads Gamma.
-market_fetcher: Callable[[list[str]], MarketFetch] = _fetch_open_markets
 
 
 class StepSkipped(Exception):
@@ -261,7 +254,7 @@ def step_exits(db: sqlite3.Connection) -> dict[str, int]:
         todo.append((pos, base))
     if not todo:
         return counts
-    fetched = market_fetcher([p["market_id"] for p, _ in todo])
+    fetched = fresh_markets([p["market_id"] for p, _ in todo])
     for pos, base in todo:
         market = fetched.markets.get(pos["market_id"])
         if market is None:
@@ -380,10 +373,14 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
     out: list[Candidate] = []
     tried = book_failed = 0
     bankroll = get_bankroll(db, True).available
-    for row in s.rows:
-        m = s.markets.get(row.market_id)
-        if m is None or row.stale is not None or row.market_id in held:
+    # Read again: other markets' research ran since the scan listed these (§3.1).
+    rows = [r for r in s.rows if r.stale is None and r.market_id not in held]
+    now = fresh_markets([r.market_id for r in rows if r.market_id in s.markets])
+    for row in rows:
+        listed = s.markets.get(row.market_id)
+        if listed is None:
             continue
+        m = now.markets.get(row.market_id, listed)
         report = latest_report(db, m.id)
         if (
             report is None
@@ -394,8 +391,14 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
         if cache_stale_reason(report, market_probability(m)) is not None:
             continue
         tried += 1
-        fetched = fetch_books(m, fetch_order_book)
-        errors = [f"{side}: {f.error}" for side, f in fetched.items() if f.book is None]
+        if row.market_id in now.markets:
+            fetched = fetch_books(m, fetch_order_book)
+            errors = [
+                f"{side}: {f.error}" for side, f in fetched.items() if f.book is None
+            ]
+        else:
+            fetched = {}
+            errors = [f"market not read again: {now.error or 'not returned'}"]
         book_failed += bool(errors)
         out.append(
             Candidate(
@@ -427,7 +430,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
     elif (reason := degraded_reason(db, ctx)) is not None:
         block = f"degraded: {reason}"
     elif tried and book_failed * 2 > tried:
-        block = f"degraded: {book_failed} of {tried} candidates' books failed to fetch"
+        block = f"degraded: {book_failed} of {tried} candidates' market data failed to fetch"
     elif realized_pnl_today(db, True) <= -num_setting("mandate.max_daily_loss"):
         block = "daily loss limit reached"
     min_edge = max(
@@ -479,7 +482,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
                     **base,
                     shares=None,
                     status="rejected",
-                    reason=f"order book unavailable ({c.book_error})"[:300],
+                    reason=f"market data unavailable ({c.book_error})"[:300],
                     epoch_id=current_epoch_id(db),
                 )
             counts["rejected"] += 1

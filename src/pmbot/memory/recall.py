@@ -155,7 +155,7 @@ def recall(
             created_at=r.created_at,
             outcome_observed_at=r.resolution_observed_at or 0,
             p=r.p,
-            market_prob_at=r.market_prob_at,
+            market_prob_at=r.market_baseline,
             outcome=r.outcome or 0,
             error=r.p - (r.outcome or 0),
             weight=0.5 ** (max(as_of - r.created_at, 0) / half_life),

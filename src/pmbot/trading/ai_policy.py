@@ -28,6 +28,7 @@ from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket, Side
 from ..research import cache_stale_reason, latest_report
 from ..research.anchoring import market_odds_mentions
+from ..research.eligibility import market_timing
 from ..research.role_policy import sizing_effects
 from ..research.types import ResearchReport
 from ..risk.gate import RiskGateResult, risk_gate
@@ -148,6 +149,11 @@ def check_ai_order(
             False, ["No research report for this market: run analyze first"]
         )
     d = AiDecision(False, report_id=report.id, model_prob=report.probability_yes)
+    timing = market_timing(market)
+    if not timing.research_allowed:
+        d.reasons.append(
+            f"The result may already be public ({timing.status}: {timing.reason})"
+        )
     stale = cache_stale_reason(report, market_probability(market))
     if stale:
         d.reasons.append(f"Research report is no longer valid ({stale})")
@@ -179,6 +185,13 @@ def check_ai_order(
         return d
 
     fetched = fetch_books(market, book_fetcher or fetch_order_book)
+    # Gamma can lag the book, so either price is enough to outdate the report.
+    yes = fetched.get("yes")
+    moved = cache_stale_reason(report, yes.book.mid if yes and yes.book else None)
+    if moved:
+        d.reasons.append(
+            f"Research report is no longer valid on the CLOB YES mid price ({moved})"
+        )
     bankroll = get_bankroll(db, paper)
     kelly = adaptive_kelly(market, report, bankroll.available, fetched)
     d.kelly = kelly

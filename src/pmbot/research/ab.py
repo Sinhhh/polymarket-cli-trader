@@ -107,12 +107,15 @@ def store_pair(
     pr: PairResult,
     market_prob: float | None,
     mode: Mode,
+    quote_at: int | None = None,
 ) -> ResearchReport:
     """Store the active-mode report (returned) and, for a sampled market, the
     shadow, with what each used."""
     from . import store_research
 
-    report = store_research(db, market, provider, pr.out, market_prob)
+    report = store_research(
+        db, market, provider, pr.out, market_prob, quote_at=quote_at
+    )
     record_usage(
         db,
         market.id,
@@ -133,7 +136,14 @@ def store_pair(
         )
         return report
     sh = store_research(
-        db, market, provider, pr.shadow, market_prob, shadow=True, ab_pair=report.id
+        db,
+        market,
+        provider,
+        pr.shadow,
+        market_prob,
+        shadow=True,
+        ab_pair=report.id,
+        quote_at=quote_at,
     )
     record_usage(
         db,

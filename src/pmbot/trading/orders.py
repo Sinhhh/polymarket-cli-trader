@@ -18,15 +18,17 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 from ..db import now_sec
 from ..db.repo import audit, find_open_position, get_open_positions, snapshot_mode
-from ..polymarket.normalize import is_tradable, num, round_to
+from ..polymarket.fresh import fresh_market
+from ..polymarket.normalize import is_tradable, market_probability, num, round_to
 from ..polymarket.public import fetch_order_book
 from ..polymarket.trading import place_limit_order, place_market_order
 from ..polymarket.types import PmMarket, PmOrderBook, Side
+from ..research.eligibility import market_timing
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.exposure import (
     live_held_shares,
@@ -186,7 +188,6 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
     """Phase 1: every network call and every check. No ledger write (audit and
     risk-snapshot rows are records, not state). Raises OrderRejectedError."""
     guarded = guarded_settings()
-    market, side, action = req.market, req.side, req.action
     if req.source == "runtime":
         # Before any network call: the runtime source is paper-only, and its
         # approval is the standing setting, never the caller's flag.
@@ -196,7 +197,17 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
             raise OrderRejectedError(
                 "autonomy.paper is off: the runtime places no orders"
             )
-    elif req.paper and action == "buy" and autonomy_on():
+    if req.source in AI_SOURCES and req.action == "buy":
+        # The caller's market is as old as its analysis. An AI BUY is judged and
+        # booked on the market as it is now (roadmap v0.11.1 §3.2).
+        now_market, why = fresh_market(req.market.id)
+        if now_market is None:
+            raise OrderRejectedError(f"Cannot read the market now ({why}): not buying")
+        req = replace(
+            req, market=now_market, market_prob=market_probability(now_market)
+        )
+    market, side, action = req.market, req.side, req.action
+    if req.source != "runtime" and req.paper and action == "buy" and autonomy_on():
         raise OrderRejectedError(
             "Manual paper BUYs are refused while autonomy.paper is on (the runtime owns "
             "the paper account's new positions). Turn it off with "
@@ -641,6 +652,12 @@ def _commit_paper(
                     f"the ledger holds {held:g} {req.side.upper()} shares now, not {req.shares:g}",
                 )
         else:
+            if req.source in AI_SOURCES:
+                timing = market_timing(market)
+                if not timing.research_allowed:
+                    raise CommitRefusedError(
+                        "timing", f"{timing.status}: {timing.reason}"
+                    )
             problem = paper_buy_limits_problem(db, p)
             if problem is None and recheck is not None:
                 problem = recheck(db)

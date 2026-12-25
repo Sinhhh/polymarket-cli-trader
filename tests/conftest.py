@@ -21,6 +21,9 @@ import pytest  # noqa: E402
 from pmbot.polymarket.types import NO_FEES, PmMarket, PmOutcome  # noqa: E402
 from pmbot.utils.bot_config import reset_bot_config_cache  # noqa: E402
 
+# The last market made under each id: what a fresh read of it returns by default.
+MADE: dict[str, PmMarket] = {}
+
 
 def make_market(**over: Any) -> PmMarket:
     base: dict[str, Any] = {
@@ -58,7 +61,14 @@ def make_market(**over: Any) -> PmMarket:
         "fee": NO_FEES,
     }
     base.update(over)
-    return PmMarket(**base)
+    m = PmMarket(**base)
+    MADE[m.id] = m
+    return m
+
+
+def serve_fresh(*ms: PmMarket) -> None:
+    """Fresh reads of these markets return them as they are here."""
+    MADE.update({m.id: m for m in ms})
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +86,22 @@ def _fresh_settings() -> Any:
     reset_bot_config_cache()
     yield
     reset_bot_config_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_network_markets(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A market read again before money (polymarket/fresh.py) is the one the test
+    made last under that id. `serve_fresh` or a fake fetcher moves it."""
+    from pmbot.polymarket import fresh
+    from pmbot.polymarket.public import MarketFetch
+
+    def fetch(ids: list[str]) -> MarketFetch:
+        found = {i: MADE[i] for i in ids if i in MADE}
+        return MarketFetch(found, [i for i in ids if i not in found])
+
+    monkeypatch.setattr(fresh, "fetcher", fetch)
+    yield
+    MADE.clear()
 
 
 def move_home(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:

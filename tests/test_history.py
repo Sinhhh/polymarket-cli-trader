@@ -114,7 +114,8 @@ def analyze(db: Any, **kw: Any) -> Any:
     from pmbot.commands.analyze import analyze_market
 
     kw.setdefault("paper", True)
-    return analyze_market(db, kw.pop("market", make_market()), **kw)
+    market = kw.pop("market") if "market" in kw else make_market()
+    return analyze_market(db, market, **kw)
 
 
 def all_events(db: Any, type_: str) -> list[dict[str, Any]]:

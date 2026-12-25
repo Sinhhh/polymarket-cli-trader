@@ -709,6 +709,8 @@ def render_forecast_evaluation(ev: ForecastEvaluation) -> str:
         f"{o.excluded_in_play} made in play · "
         f"{o.excluded_post_scheduled_end} made after the scheduled end"
         + (f" · {o.excluded_split} split 50/50" if o.excluded_split else ""),
+        f"  Market price   {o.baseline_after_research} compared with the price after the research · "
+        f"{o.baseline_before_research} with the price before it (older reports)",
         *(c.yellow(f"  ⚠ {w}") for w in ev.warnings),
         "",
         c.bold("Scores (lower Brier / log loss is better; skill > 0 beats the market)"),
