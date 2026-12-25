@@ -1,7 +1,7 @@
 # P3 — Evidence plan
 
-Status: **draft 1, not approved.** Nothing recorded so far counts as evidence.
-Once approved, this file does not change: its SHA-256 is the setting that starts
+Status: **approved on 2026-12-25.** Nothing recorded so far counts as evidence.
+This file does not change any more: its SHA-256 is the setting that starts
 the evidence epoch (§9), so any edit ends that epoch.
 
 The question: **does pmbot, frozen at strategy v4.0, make money after fees on
@@ -65,7 +65,7 @@ Time depends on how long a position is held. With 30 open events, roughly:
 
 This assumes the scan finds enough entries, which nobody has measured yet. **The
 two-day rehearsal gives the first real count.** If it points to more than a year,
-this plan is changed before approval, not after the start. Two days are few, so a
+this plan is changed and approved again before the start, never after it. Two days are few, so a
 longer rehearsal is better if the count is close.
 
 ## 4. The calculation behind 600
@@ -153,7 +153,7 @@ that was started, void ones included.
 1. 0.11.3 is installed and `pmbot run --status` shows no anomaly.
 2. The rehearsal ran with the settings of §2: at least two days, no anomaly, no
    unexplained refusal, and an entry count that fits §3.
-3. This plan is approved, and its status line says so.
+3. This plan is approved (done), and approved again if the rehearsal changed it.
 4. The hash is set, which starts the evidence epoch at the next cycle:
 
 ```bash
@@ -164,9 +164,9 @@ The command that does the read does not exist yet. It is written and tested on
 made-up data before the read date, and it changes no decision, so the epoch goes on
 while it is built.
 
-## 10. Decisions for approval
+## 10. Decisions approved
 
-| # | Decision | Proposed | Alternative |
+| # | Decision | Approved | Alternative |
 |---|---|---|---|
 | 1 | Order size | 1% of the bankroll | Keep 10%: the drawdown limit ends the run almost every time |
 | 2 | Events | 600 | 900: finds a 5pp edge 60% of the time instead of 44% |
