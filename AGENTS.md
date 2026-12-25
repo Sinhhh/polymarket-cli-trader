@@ -456,6 +456,8 @@ around silently:
   default changes nothing adds its own line to `guarded_defaults`, by hand.
 - Research search results never include pages that carry a market or bookmaker price
   (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.
+- A V1 market trades its CTF token ID even when Gamma also lists position IDs for it
+  (`normalize._outcome`); only a V2 market trades the position ID.
 - Text pmbot did not write (market fields, search results, another model's answer,
   tool results) enters a prompt only through `llm/untrusted.block`.
 - Intervals resample whole events (`eval/clusters.py`), and none is shown below 30.

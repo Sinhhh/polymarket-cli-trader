@@ -68,11 +68,12 @@ def round_to(n: float, dp: int) -> float:
     return math.floor(n * f + 0.5) / f if n >= 0 else -math.floor(-n * f + 0.5) / f
 
 
-def _outcome(o: Any, fallback_label: str) -> PmOutcome:
+def _outcome(o: Any, fallback_label: str, version: int | None) -> PmOutcome:
     """Polymarket protocol V2 markets trade a position ID; legacy (V1) markets
-    trade the CTF token ID. A V2 market's token ID is not tradable, so prefer the
-    position ID whenever the market carries one."""
-    asset = _get(o, "position_id") or _get(o, "token_id")
+    trade the CTF token ID. Gamma lists position IDs on some V1 markets too, and
+    those have no order book, so the market's version decides which comes first."""
+    token, position = _get(o, "token_id"), _get(o, "position_id")
+    asset = (token or position) if version == 1 else (position or token)
     return PmOutcome(
         label=_get(o, "label") or fallback_label,
         asset_id=_str(asset),
@@ -99,6 +100,7 @@ def normalize_market(m: Any) -> PmMarket:
     ev = events[0] if events else None
     tags = _labels(_get(m, "tags"))
     mid = str(_get(m, "id"))
+    version = _protocol_version(_get(m, "version"))
     return PmMarket(
         id=mid,
         slug=_get(m, "slug"),
@@ -119,9 +121,9 @@ def normalize_market(m: Any) -> PmMarket:
         closed=bool(_get(m, "state", "closed")),
         accepting_orders=bool(_get(m, "state", "accepting_orders")),
         neg_risk=bool(_get(m, "state", "neg_risk")),
-        protocol_version=_protocol_version(_get(m, "version")),
-        yes=_outcome(_get(m, "outcomes", "yes"), "Yes"),
-        no=_outcome(_get(m, "outcomes", "no"), "No"),
+        protocol_version=version,
+        yes=_outcome(_get(m, "outcomes", "yes"), "Yes", version),
+        no=_outcome(_get(m, "outcomes", "no"), "No", version),
         best_bid=num(_get(m, "prices", "best_bid")),
         best_ask=num(_get(m, "prices", "best_ask")),
         last_trade_price=num(_get(m, "prices", "last_trade_price")),

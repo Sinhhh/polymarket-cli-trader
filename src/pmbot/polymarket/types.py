@@ -46,7 +46,7 @@ NO_FEES = FeeParams(rate=0.0)
 @dataclass
 class PmOutcome:
     label: str
-    # Exchange asset to trade: V2 position ID when present, else the CTF token ID.
+    # Exchange asset to trade: the position ID on V2 markets, the CTF token ID on V1.
     asset_id: str | None
     price: float | None
 
