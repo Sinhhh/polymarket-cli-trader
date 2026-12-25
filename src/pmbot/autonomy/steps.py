@@ -346,6 +346,7 @@ class Candidate:
     report: Any
     fetched: dict[str, Any]
     kelly: Any
+    book_error: str | None = None
 
 
 def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], int, int]:
@@ -379,10 +380,16 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
             continue
         tried += 1
         fetched = fetch_books(m, fetch_order_book)
-        if any(f.book is None for f in fetched.values()):
-            book_failed += 1
+        errors = [f"{side}: {f.error}" for side, f in fetched.items() if f.book is None]
+        book_failed += bool(errors)
         out.append(
-            Candidate(m, report, fetched, adaptive_kelly(m, report, bankroll, fetched))
+            Candidate(
+                m,
+                report,
+                fetched,
+                adaptive_kelly(m, report, bankroll, fetched),
+                "; ".join(errors) or None,
+            )
         )
     out.sort(key=lambda c: -(c.kelly.executable_edge if c.kelly.shares > 0 else -1))
     return out, tried, book_failed
@@ -390,6 +397,8 @@ def _candidates(db: sqlite3.Connection, ctx: Cycle) -> tuple[list[Candidate], in
 
 def step_entries(db: sqlite3.Connection) -> dict[str, int]:
     from ..risk.mandate import kill_switch_on
+    from ..trading.ai_policy import adaptive_kelly
+    from ..trading.bankroll import get_bankroll
 
     ctx = current()
     if ctx.reconcile is None:
@@ -411,7 +420,10 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
         num_setting("autonomy.min_net_edge"), num_setting("risk.min_edge_threshold")
     )
     for c in cands:
-        m, k = c.market, c.kelly
+        m = c.market
+        # Ranked on the step's opening bankroll; sized on the bankroll now, as
+        # the AI policy re-sizes it: an earlier entry this cycle spent cash.
+        k = adaptive_kelly(m, c.report, get_bankroll(db, True).available, c.fetched)
         exists = db.execute(
             "SELECT 1 FROM autonomy_decisions WHERE kind = 'entry' AND market_id = ? AND report_id = ? AND blocked = 0",
             (m.id, c.report.id),
@@ -445,6 +457,18 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
                 )
             counts["blocked"] += 1
             counts.setdefault("block_reason", cycle_block)
+            continue
+        if c.book_error:
+            with atomic(db):
+                insert_decision(
+                    db,
+                    **base,
+                    shares=None,
+                    status="rejected",
+                    reason=f"order book unavailable ({c.book_error})"[:300],
+                    epoch_id=current_epoch_id(db),
+                )
+            counts["rejected"] += 1
             continue
         reason = None
         if k.shares <= 0:
@@ -480,6 +504,6 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
         )
         counts["entries" if status in ("filled", "partial") else "rejected"] += 1
     result: dict[str, Any] = {k: v for k, v in counts.items() if k != "block_reason"}
-    if "block_reason" in counts:
-        result["warning"] = f"entries skipped: {counts['block_reason']}"
+    if block or "block_reason" in counts:
+        result["warning"] = f"entries skipped: {block or counts['block_reason']}"
     return result
