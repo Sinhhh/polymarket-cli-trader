@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.cli.json_out import error_code
 from pmbot.db import create_db
 from pmbot.db.repo import apply_buy_fill
@@ -38,7 +38,7 @@ def in_play(**over: Any) -> Any:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 

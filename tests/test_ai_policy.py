@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.db import create_db
 from pmbot.db.repo import get_open_positions
 from pmbot.polymarket import clob_fees
@@ -39,7 +39,7 @@ def audits(db: Any, type_: str) -> list[dict[str, Any]]:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 

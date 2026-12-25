@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import tempfile
 
 os.environ["PM_BOT_HOME"] = tempfile.mkdtemp(prefix="pmbot-test-")
@@ -11,12 +13,13 @@ os.environ.pop("POLYMARKET_PRIVATE_KEY", None)
 os.environ.pop("PM_BOT_MODEL", None)
 
 from datetime import UTC, datetime, timedelta  # noqa: E402
+from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
 
 from pmbot.polymarket.types import NO_FEES, PmMarket, PmOutcome  # noqa: E402
-from pmbot.utils.bot_config import reset_bot_config_cache, set_bot_setting  # noqa: E402
+from pmbot.utils.bot_config import reset_bot_config_cache  # noqa: E402
 
 
 def make_market(**over: Any) -> PmMarket:
@@ -63,16 +66,24 @@ def _fresh_settings() -> Any:
     """Every test starts from default settings (and a readable config.json)."""
     from pmbot.utils.paths import app_path
 
-    app_path("config.json").unlink(missing_ok=True)
-    reset_bot_config_cache()
+    app_path("KILL").unlink(missing_ok=True)
     from pmbot.utils.bot_config import DEFAULT_SETTINGS
 
-    for k, v in DEFAULT_SETTINGS.items():
-        set_bot_setting(k, v)
     # No order-book snapshot files unless a test asks for them.
-    set_bot_setting("history.book_levels", 0)
+    app_path("config.json").write_text(
+        json.dumps({**DEFAULT_SETTINGS, "history.book_levels": 0})
+    )
+    reset_bot_config_cache()
     yield
     reset_bot_config_cache()
+
+
+def move_home(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Give the test a home folder of its own, with its settings so far."""
+    from pmbot.utils.paths import app_path
+
+    shutil.copy(app_path("config.json"), folder / "config.json")
+    monkeypatch.setenv("PM_BOT_HOME", str(folder))
 
 
 def flat_book(m: PmMarket, asset_id: str) -> Any:

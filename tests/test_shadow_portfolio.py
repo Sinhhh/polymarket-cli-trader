@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.cli.parse_args import parse_args
 from pmbot.commands import review as review_mod
 from pmbot.commands.review import handle_review
@@ -22,7 +22,7 @@ from test_review import book
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 

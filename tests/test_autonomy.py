@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.autonomy import steps as auto
 from pmbot.autonomy.epochs import epoch_pnl, sync_epoch
 from pmbot.autonomy.reconcile import Anomaly, position_fill_shares, reconcile
@@ -44,7 +44,7 @@ ASKS = [("0.52", "100000")]
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 
@@ -505,14 +505,95 @@ def test_a_stale_prepare_is_refused_and_writes_nothing(db: Any) -> None:
     assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
 
 
-def test_a_buy_whose_limits_changed_is_refused(db: Any) -> None:
+def test_a_buy_after_the_kill_switch_is_refused(db: Any) -> None:
     on()
     analyze(db)
     p = prepare_order(db, req(source="runtime", shares=10))
     set_bot_setting("mandate.kill_switch", True)
-    with pytest.raises(CommitRefusedError, match="limits_changed"):
+    with pytest.raises(CommitRefusedError, match="kill_switch"):
         commit_prepared(db, p)
     assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("what", ["kill", "setting", "lock"])
+def test_a_refusal_that_is_not_about_the_report_is_decided_again(
+    db: Any, monkeypatch: Any, what: str
+) -> None:
+    """§4: the BUY is refused between prepare and commit; next cycle it goes in."""
+    from pmbot.risk.mandate import engage_kill_switch, release_kill_switch
+    from pmbot.trading import orders
+    from pmbot.utils.locks import order_lock
+
+    on()
+    markets(monkeypatch, mk(1), mk(2))
+    monkeypatch.setattr(orders, "BUY_LOCK_WAIT", 0.02)
+    real, held = auto.prepare_order, []
+
+    def prepare(d: Any, r: Any) -> Any:
+        p = real(d, r)
+        if not held:
+            held.append(order_lock(1))
+            if what == "kill":
+                engage_kill_switch()
+            elif what == "setting":
+                set_bot_setting("risk.max_drawdown", 0.19)
+            else:
+                held[0].__enter__()
+        return p
+
+    monkeypatch.setattr(auto, "prepare_order", prepare)
+    cycle(db)
+    assert runtime_positions(db) == []  # the second market is stopped as well
+    assert {(d["status"], d["blocked"]) for d in decisions(db)} == {("skipped", 1)}
+    if what == "kill":
+        release_kill_switch()
+    elif what == "lock":
+        held[0].__exit__(None, None, None)
+    cycle(db)
+    assert len(runtime_positions(db)) == 2
+
+
+def test_an_unknown_outcome_fails_the_step_and_is_not_a_refusal(
+    db: Any, monkeypatch: Any
+) -> None:
+    from pmbot.trading.orders import OrderUnknownError
+
+    on()
+    markets(monkeypatch, mk(1), mk(2))
+    calls: list[int] = []
+
+    def unknown(*a: Any, **k: Any) -> Any:
+        calls.append(1)
+        raise OrderUnknownError("timeout after submit")
+
+    monkeypatch.setattr(auto, "commit_prepared", unknown)
+    r = cycle(db)
+    step = next(s for s in r.steps if s.name == "entries")
+    assert step.status == "failed" and len(calls) == 1
+    assert decisions(db) == []
+
+
+def test_what_starts_a_new_epoch(db: Any, monkeypatch: Any) -> None:
+    from pmbot.history import versions
+    from pmbot.risk.mandate import engage_kill_switch
+
+    on()
+    first = sync_epoch(db)
+    engage_kill_switch()
+    set_bot_setting("mandate.kill_switch", True)
+    set_bot_setting("research.daily_limit", 3)
+    assert sync_epoch(db) == first
+    seen = {first}
+    for change in (
+        lambda: set_bot_setting("review.min_hold_edge", 0.03),
+        lambda: set_bot_setting("research.max_price_move", 0.04),
+        lambda: monkeypatch.setenv("PM_BOT_MODEL", "claude-other"),
+        lambda: monkeypatch.setattr(versions, "STRATEGY_VERSION", "v9"),
+        lambda: monkeypatch.setattr(versions, "prompt_hash", lambda: "x"),
+    ):
+        change()
+        seen.add(sync_epoch(db))
+    assert len(seen) == 6
 
 
 def test_the_fill_uses_the_prepared_book(db: Any, stub_book: Any) -> None:
@@ -886,7 +967,7 @@ def test_kill_9_at_any_point_leaves_a_consistent_ledger(
     import subprocess
     import sys
 
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     path = str(tmp_path / "bot.db")
     script = CHAOS.format(
         tests=str(Path(__file__).parent), home=str(tmp_path), path=path, point=point

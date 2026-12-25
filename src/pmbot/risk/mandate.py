@@ -7,15 +7,20 @@ The kill switch stops NEW exposure: every BUY is refused. Sells stay allowed so
 positions can be wound down, and they can only reduce exposure: execute_order()
 refuses a sell above the shares held (paper ledger; live wallet, less shares
 already offered), and the exchange refuses an oversell in any case. Cancels
-(`cancel`, `cancel --all`) never pass through here."""
+(`cancel`, `cancel --all`) never pass through here.
+
+The switch is a file, KILL, that no settings write can touch."""
 
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
-from ..db import start_of_utc_day
+from ..db import now_sec, start_of_utc_day
 from ..db.repo import (
     fees_paid_since,
     realized_pnl_today,
@@ -25,9 +30,13 @@ from ..utils.bot_config import (
     config_problem,
     config_unreadable,
     num_setting,
-    set_bot_setting,
+    store_kill_setting,
     stored_settings,
 )
+from ..utils.locks import LockTimeoutError, order_lock
+from ..utils.paths import app_path, sync_dir, write_atomic
+
+KILL_LOCK_WAIT = 15.0  # seconds
 
 
 @dataclass
@@ -85,11 +94,25 @@ def check_mandate(
     return MandateDecision(True, "Within mandate")
 
 
+def _kill_file() -> Path:
+    return app_path("KILL")
+
+
+def _kill_file_there() -> bool:
+    """Only a file that is certainly absent counts as absent."""
+    try:
+        os.lstat(_kill_file())
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def kill_switch_on() -> bool:
-    """Only a stored `false`, or no stored value in a readable config.json,
-    releases it. Anything else (a typo, a non-boolean, null, a file that cannot
-    be read) counts as engaged."""
-    if config_unreadable():
+    """On if the KILL file exists, or the older `mandate.kill_switch` setting is
+    stored as anything but `false`, or either cannot be read."""
+    if _kill_file_there() or config_unreadable():
         return True
     stored = stored_settings()
     return (
@@ -97,12 +120,37 @@ def kill_switch_on() -> bool:
     )
 
 
-def engage_kill_switch() -> None:
-    set_bot_setting("mandate.kill_switch", True)
+def write_kill_file(reason: str | None = None) -> None:
+    """The switch is on from here: every BUY that has not yet read it is refused."""
+    write_atomic(_kill_file(), json.dumps({"at": now_sec(), "reason": reason}))
 
 
-def release_kill_switch() -> None:
-    set_bot_setting("mandate.kill_switch", False)
+def engage_kill_switch(
+    reason: str | None = None, *, wait: float = KILL_LOCK_WAIT
+) -> bool:
+    """Turn it on, then wait for a BUY that was already past its check. True when
+    confirmed: no BUY commits or is submitted after this returns. False: the
+    switch is on, but that one BUY may still complete (roadmap v0.11.1 §4.2)."""
+    write_kill_file(reason)
+    try:
+        with order_lock(wait):
+            if not _kill_file_there():  # a resume got in between
+                write_kill_file(reason)
+    except LockTimeoutError:
+        return False
+    return True
+
+
+def release_kill_switch(*, wait: float = KILL_LOCK_WAIT) -> None:
+    """Under the same lock as `kill` and BUYs, so they have one order. The file
+    goes last: if anything fails before, the switch stays on."""
+    with order_lock(wait):
+        if stored_settings().get("mandate.kill_switch", False) is not False or (
+            config_unreadable()
+        ):
+            store_kill_setting(False)
+        _kill_file().unlink(missing_ok=True)
+        sync_dir(_kill_file().parent)
 
 
 def mandate_status(db: sqlite3.Connection) -> dict[str, Any]:

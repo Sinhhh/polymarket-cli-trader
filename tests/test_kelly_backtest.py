@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from conftest import move_home
 from pmbot.cli.parse_args import parse_args
 from pmbot.db import create_db, now_sec
 from pmbot.eval.kelly import (
@@ -28,7 +29,7 @@ DEEP = [[0.40, 1e6]]
 
 @pytest.fixture(autouse=True)
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 

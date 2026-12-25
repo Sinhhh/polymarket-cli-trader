@@ -23,12 +23,13 @@ from ..history.store import RESOLUTION, events
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_markets_by_ids
 from ..risk.mandate import engage_kill_switch, mandate_status, release_kill_switch
+from ..trading.ledger import UNRESOLVED, orders_needing_sync
 from ..utils.bot_config import (
+    change_setting,
     coerce_setting,
     config_problem,
     is_setting_key,
     list_settings,
-    set_bot_setting,
 )
 from ..utils.fmt import Column, c, fmt_edge, fmt_pct, fmt_signed_usd, format_table
 from .types import CommandResult
@@ -42,7 +43,7 @@ def _pct_or_dash(v: float | None) -> str:
     return "--" if v is None else fmt_pct(v, 1)
 
 
-def handle_config(a: ParsedArgs) -> CommandResult:
+def handle_config(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     key = a.positionals[0] if a.positionals else None
     value = a.positionals[1] if len(a.positionals) > 1 else None
     if not key:
@@ -71,36 +72,65 @@ def handle_config(a: ParsedArgs) -> CommandResult:
     if value is None:
         cur = next(s for s in list_settings() if s["key"] == key)["value"]
         return CommandResult({key: cur}, f"{key} = {cur}")
-    v = coerce_setting(key, value)
-    set_bot_setting(key, v)
+    if key == "mandate.kill_switch":
+        # Not a plain write: `kill` and `resume` are what make it take effect.
+        return _kill(db, None) if coerce_setting(key, value) else _resume(db)
+    v = change_setting(key, value)
     return CommandResult({key: v}, f"{c.green('✓')} {key} = {v}")
+
+
+def _kill(db: sqlite3.Connection, reason: str | None) -> CommandResult:
+    confirmed = engage_kill_switch(reason)
+    audit(
+        db,
+        "KILL_SWITCH",
+        None,
+        {"on": True, "reason": reason, "confirmed": confirmed},
+    )
+    # Already sent, so out of the switch's reach.
+    buys = [o for o in orders_needing_sync(db) if o["action"] == "buy"]
+    unknown = sum(1 for o in buys if o["status"] in UNRESOLVED)
+    resting = len(buys) - unknown
+    if confirmed:
+        human = (
+            "■ Kill switch ON — new exposure is refused: every BUY is blocked. "
+            "Sells and cancels still work, so positions can be wound down. "
+        )
+    else:
+        human = (
+            "■ Kill switch ON, not confirmed: a BUY that had already started may "
+            "still complete. Every later BUY is refused. Run `kill` again to confirm. "
+        )
+    human += "Resting BUY orders can still fill: `cancel --all` removes them"
+    if resting:
+        human += f" ({resting} in the ledger)"
+    if unknown:
+        human += f", and {unknown} BUY(s) with an unknown outcome may be on the exchange: run `sync`"
+    return CommandResult(
+        {
+            **mandate_status(db),
+            "confirmed": confirmed,
+            "resting_buys": resting,
+            "unknown_buys": unknown,
+        },
+        c.red(human + ". `resume` to re-enable buying."),
+    )
+
+
+def _resume(db: sqlite3.Connection) -> CommandResult:
+    release_kill_switch()
+    audit(db, "KILL_SWITCH", None, {"on": False})
+    return CommandResult(
+        mandate_status(db),
+        f"{c.green('▶')} Kill switch OFF — buying re-enabled (mandate caps still apply).",
+    )
 
 
 def handle_mandate(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     if a.command == "kill":
-        engage_kill_switch()
-        audit(
-            db,
-            "KILL_SWITCH",
-            None,
-            {"on": True, "reason": " ".join(a.positionals) or None},
-        )
-        return CommandResult(
-            mandate_status(db),
-            c.red(
-                "■ Kill switch ON — new exposure is refused: every BUY is blocked. "
-                "Sells and cancels still work, so positions can be wound down. "
-                "Resting BUY orders can still fill: `cancel --all` removes them. "
-                "`resume` to re-enable buying."
-            ),
-        )
+        return _kill(db, " ".join(a.positionals) or None)
     if a.command == "resume":
-        release_kill_switch()
-        audit(db, "KILL_SWITCH", None, {"on": False})
-        return CommandResult(
-            mandate_status(db),
-            f"{c.green('▶')} Kill switch OFF — buying re-enabled (mandate caps still apply).",
-        )
+        return _resume(db)
     s = mandate_status(db)
     human = "\n".join(
         [

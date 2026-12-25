@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import make_market
+from conftest import make_market, move_home
 from pmbot.arb import scanner
 from pmbot.arb.baskets import LegBook, basket_size, price_basket
 from pmbot.arb.relations import classify_event
@@ -222,7 +222,7 @@ def book(asset: str, asks: list[tuple[float, float]]) -> PmOrderBook:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PM_BOT_HOME", str(tmp_path))
+    move_home(monkeypatch, tmp_path)
     return tmp_path
 
 
