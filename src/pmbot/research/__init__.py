@@ -142,6 +142,26 @@ def cache_stale_reason(
     once the market sits at 55% — something happened that the research did not see."""
     if report.expires_at <= (now_sec() if now is None else now):
         return "expired"
+    return price_move_reason(report, market_prob)
+
+
+# An expired report still judges an exit this long after it was made, and never
+# a buy (roadmap v0.11.1 §5.1).
+EXIT_REPORT_MAX_AGE = 86_400
+
+
+def exit_stale_reason(
+    report: ResearchReport, market_prob: float | None, now: int | None = None
+) -> str | None:
+    """cache_stale_reason for a position already held."""
+    now = now_sec() if now is None else now
+    if report.expires_at <= now and now - report.created_at >= EXIT_REPORT_MAX_AGE:
+        return "expired"
+    return price_move_reason(report, market_prob)
+
+
+def price_move_reason(report: ResearchReport, market_prob: float | None) -> str | None:
+    """The market moved more than research.max_price_move since the report."""
     if market_prob is not None and report.market_prob_at is not None:
         moved = market_prob - report.market_prob_at
         if abs(moved) > num_setting("research.max_price_move") + 1e-9:
@@ -190,23 +210,30 @@ def run_and_store(
     market: PmMarket,
     provider: ResearchProvider,
     market_prob: float | None,
+    *,
+    purpose: str | None = None,
 ) -> ResearchReport:
     """One research run in the active mode, stored, with its usage recorded,
     and, if the A/B draw samples it and the caps allow, its shadow in the other
-    mode. A failed run is charged its worst case (what it used is unknown)."""
+    mode. A failed run is charged its worst case (what it used is unknown).
+    A run with a `purpose` (held_refresh) is marked with it and has no shadow."""
     from .ab import draw_sample, run_pair, shadow_room, store_pair
     from .roles import record_failure, research_mode
 
     mode = research_mode()
     quote_at = now_sec()
-    sampled = draw_sample() and shadow_room(db, provider, mode, 1, planned=1) >= 1
+    sampled = (
+        purpose is None
+        and draw_sample()
+        and shadow_room(db, provider, mode, 1, planned=1) >= 1
+    )
     try:
         pr = run_pair(provider, subject_from_market(market), mode, sampled)
     except Exception as err:
         record_failure(db, market.id, mode, provider, err)
         db.commit()
         raise
-    return store_pair(db, market, provider, pr, market_prob, mode, quote_at)
+    return store_pair(db, market, provider, pr, market_prob, mode, quote_at, purpose)
 
 
 def get_research(
@@ -274,6 +301,7 @@ def store_research(
     shadow: bool = False,
     ab_pair: int | None = None,
     quote_at: int | None = None,
+    purpose: str | None = None,
 ) -> ResearchReport:
     """Persist one provider answer as a report (split out so scans can research on
     worker threads and write to SQLite on the main thread). A shadow is the A/B
@@ -285,8 +313,8 @@ def store_research(
     dump = out.model_dump()
     cur = db.execute(
         """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
-             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at, purpose)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             market.id,
             market.slug,
@@ -308,6 +336,7 @@ def store_research(
             1 if shadow else 0,
             ab_pair,
             quote_at,
+            purpose,
         ),
     )
     # The forecast event: once per new report (cache hits never get here).

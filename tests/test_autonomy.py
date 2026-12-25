@@ -161,6 +161,7 @@ def test_an_entry_is_placed_through_prepare_and_commit(
     assert steps_of(r) == [
         "reconcile",
         "settlements",
+        "held_refresh",
         "review",
         "exits",
         "scan",

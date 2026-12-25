@@ -8,13 +8,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..db import start_of_utc_day
+from ..db import now_sec, start_of_utc_day
 from ..db.repo import baseline_snapshot, get_latest_snapshot
 from ..risk.circuit_breaker import paper_epoch_start
 from ..utils.bot_config import bool_setting, num_setting
 from ..utils.fmt import c
 from .epochs import EpochPnl, epoch_pnl, open_epoch
 from .reconcile import Anomaly, find_anomalies
+from .steps import Unreviewed, unreviewed
 
 QUOTA_STATUSES = ("filled", "partial", "pending")
 
@@ -36,6 +37,8 @@ class AutonomyStatus:
     # P&L is measured from.
     account: dict[str, Any] | None = None
     baseline_at: int | None = None
+    # Open runtime positions the last review had no usable view of (v0.11.1 §5.2).
+    unreviewed: list[Unreviewed] = field(default_factory=list)
 
 
 def _marks(db: sqlite3.Connection) -> dict[int, float]:
@@ -130,6 +133,7 @@ def autonomy_status(
         anomalies=anomalies,
         account=account,
         baseline_at=_baseline_at(db, account),
+        unreviewed=unreviewed(db),
     )
 
 
@@ -173,6 +177,12 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
             f" · open {s.open_positions}/{s.max_open} · degraded: {s.degraded or 'no'}"
         )
     lines += _account_lines(s)
+    for u in s.unreviewed:
+        lines.append(
+            c.yellow(
+                f"  ⚠ Unreviewed   {u.name} for {(now_sec() - u.since) / 3600:.1f} h: {u.reason}"
+            )
+        )
     for i, e in enumerate(s.epochs):
         label = "  Runtime P&L    " if i == 0 else "                 "
         if e.ended_at is not None and e.open_positions:

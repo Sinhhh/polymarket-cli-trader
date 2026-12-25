@@ -1,6 +1,7 @@
 """The runtime's autonomy steps (roadmap v0.11 §3): reconcile, exits, entries.
 
-The cycle order is reconcile → settlements → review → exits → scan → entries:
+The cycle order is reconcile → settlements → held_refresh → review → exits →
+scan → entries:
 exits run before entries, so a cycle that fails halfway has reduced exposure,
 not added to it. The runtime computes no risk of its own. It selects and ranks;
 prepare_order and commit_prepared apply every limit, and the quotas here are
@@ -8,18 +9,20 @@ re-counted inside the commit transaction."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..db import now_sec, start_of_utc_day
-from ..db.repo import find_open_position, get_open_positions, realized_pnl_today
+from ..db.repo import audit, find_open_position, get_open_positions, realized_pnl_today
 from ..polymarket.fresh import fresh_market, fresh_markets
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket
+from ..research.eligibility import ALLOWED
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import kill_switch_on
 from ..trading.ledger import atomic, current_epoch_id
@@ -45,7 +48,18 @@ QUOTA_STATUSES = ("filled", "partial", "pending")
 RETRYABLE = ("stale_prepare", "settings_changed", "lock_busy", "db_busy")
 MAX_TRIES = 3
 # Review actions recorded as a skipped exit decision on a runtime position.
-RECORDED_SKIPS = ("REASSESS", "WATCH", "NO EXIT LIQUIDITY", "REFRESH", "UNKNOWN")
+RECORDED_SKIPS = (
+    "REASSESS",
+    "WATCH",
+    "NO EXIT LIQUIDITY",
+    "RESEARCH",
+    "REFRESH",
+    "UNKNOWN",
+)
+# Review actions that mean no usable view of the position: it is unreviewed, or,
+# once its result may be public, held to resolution (roadmap v0.11.1 §5.2).
+NO_VIEW = ("RESEARCH", "REFRESH", "UNKNOWN")
+UNREVIEWED_LIMIT = 86_400  # seconds; past it nothing new is opened
 
 
 class StepSkipped(Exception):
@@ -66,6 +80,8 @@ class Cycle:
     research_blocked: str | None = None
     failed_steps: list[str] = field(default_factory=list)
     epoch_id: int | None = None
+    # Why a held market could not be researched this cycle, by market id.
+    refresh_problems: dict[str, str] = field(default_factory=dict)
 
 
 _current: Cycle | None = None
@@ -231,7 +247,169 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
     return out
 
 
+# --- held positions: research, and what could not be reviewed --------------------
+
+
+def _held_queue(
+    db: sqlite3.Connection, market: PmMarket
+) -> tuple[int, float, str] | None:
+    """Whether a held market needs research, as a sort key: no report or a large
+    move first, then a report too old even for an exit; largest move first."""
+    from ..research import exit_stale_reason, latest_report, price_move_reason
+
+    report, prob = latest_report(db, market.id), market_probability(market)
+    if report is None:
+        return 0, float("-inf"), "no report"
+    move = (
+        abs(prob - report.market_prob_at)
+        if prob is not None and report.market_prob_at is not None
+        else 0.0
+    )
+    if why := price_move_reason(report, prob):
+        return 0, -move, why
+    why = exit_stale_reason(report, prob)
+    return (1, -move, why) if why else None
+
+
+def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
+    """Research what the runtime holds before it is reviewed (§5.1): normal runs,
+    inside every research cap and a daily cap of their own, with no A/B shadow."""
+    from .. import research
+    from ..research.account import account_problem
+    from ..research.eligibility import market_timing
+    from ..research.roles import record_blocked
+
+    ctx = current()
+    counts: dict[str, Any] = {"needed": 0, "refreshed": 0, "failed": 0}
+    held = {
+        p["market_id"] for p in get_open_positions(db, True) if p["source"] == "runtime"
+    }
+    fetched = fresh_markets(sorted(held))
+    queue = []
+    for m in fetched.markets.values():
+        if m.id in held and market_timing(m).research_allowed:
+            key = _held_queue(db, m)
+            if key:
+                queue.append((key, m))
+    queue.sort(key=lambda x: x[0][:2])
+    counts["needed"] = len(queue)
+    cap = int(num_setting("autonomy.max_held_refreshes_per_day"))
+    provider: Any = None
+    stopped: str | None = None
+    for (_, _, why), m in queue:
+        used = db.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE type = 'HELD_REFRESH' AND timestamp >= ?",
+            (start_of_utc_day(),),
+        ).fetchone()[0]
+        if stopped is None and used >= cap:
+            stopped = f"autonomy.max_held_refreshes_per_day ({cap}) reached"
+        if stopped is None and not research.daily_room(db)[0]:
+            stopped = research.daily_room(db)[1]
+        if stopped is None:
+            try:
+                if provider is None:
+                    provider = research.create_research_provider()
+                    if preflight := getattr(provider, "preflight", None):
+                        preflight()
+                room, no_room = research.research_budget_problem(db, provider)
+                if not room:
+                    stopped = no_room
+            except sqlite3.Error:
+                raise
+            except Exception as e:  # noqa: BLE001 — no research, whatever the reason
+                stopped = account_problem(e) or f"{type(e).__name__}: {e}"
+        if stopped is not None:
+            ctx.refresh_problems[m.id] = stopped
+            continue
+        # Counted before it runs: a run that fails has used its place too.
+        audit(db, "HELD_REFRESH", m.id, {"reason": why})
+        try:
+            report = research.run_and_store(
+                db, m, provider, market_probability(m), purpose="held_refresh"
+            )
+        except sqlite3.Error:
+            raise
+        except Exception as e:  # noqa: BLE001 — recorded by run_and_store
+            counts["failed"] += 1
+            ctx.refresh_problems[m.id] = f"research failed: {e}"[:200]
+            if blocked := account_problem(e):
+                record_blocked(db, provider, blocked)
+                stopped = f"research blocked: {blocked}"
+            continue
+        counts["refreshed"] += 1
+        now, _ = fresh_market(m.id)
+        if now is not None:
+            research.record_quote_after(db, report.id, market_probability(now))
+    if ctx.refresh_problems:
+        n = len(ctx.refresh_problems)
+        first = next(iter(ctx.refresh_problems.values()))
+        counts["warning"] = f"{n} held market(s) not researched: {first}"
+    return counts
+
+
+@dataclass
+class Unreviewed:
+    position_id: int
+    name: str
+    since: int
+    reason: str
+
+
+_UNREVIEWED = "paper_unreviewed"  # meta key: a JSON list of Unreviewed
+
+
+def unreviewed(db: sqlite3.Connection) -> list[Unreviewed]:
+    """Open runtime positions the last review had no usable view of, oldest first."""
+    r = db.execute("SELECT value FROM meta WHERE key = ?", (_UNREVIEWED,)).fetchone()
+    open_ = {p["id"] for p in get_open_positions(db, True)}
+    rows = [Unreviewed(**u) for u in json.loads(r[0])] if r else []
+    return sorted(
+        (u for u in rows if u.position_id in open_), key=lambda u: (u.since, u.name)
+    )
+
+
+def _no_view(row: Any) -> str | None:
+    """`held` for a position kept to resolution, `unreviewed` for one that should
+    have a view and has none, else None."""
+    if row.action not in NO_VIEW:
+        return None
+    timing = getattr(row, "timing", None)
+    return "held" if timing is not None and timing not in ALLOWED else "unreviewed"
+
+
+def record_unreviewed(db: sqlite3.Connection, ctx: Cycle) -> None:
+    """Keep since when each runtime position has gone without a usable view."""
+    known = {u.position_id: u.since for u in unreviewed(db)}
+    runtime = {
+        p["id"] for p in get_open_positions(db, True) if p["source"] == "runtime"
+    }
+    rows = [
+        Unreviewed(
+            r.position_id,
+            r.slug or r.market_id,
+            known.get(r.position_id, now_sec()),
+            ctx.refresh_problems.get(r.market_id) or r.reason,
+        )
+        for r in ctx.review_rows
+        if r.position_id in runtime and _no_view(r) == "unreviewed"
+    ]
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        (_UNREVIEWED, json.dumps([asdict(u) for u in rows])),
+    )
+
+
 # --- step 3: exits ---------------------------------------------------------------
+
+
+def _skip_reason(ctx: Cycle, row: Any) -> str:
+    view = _no_view(row)
+    if view == "held":
+        return f"hold to resolution: {row.timing_reason or row.timing}"[:300]
+    if view == "unreviewed":
+        why = ctx.refresh_problems.get(row.market_id) or row.reason
+        return f"unreviewed ({row.action}): {why}"[:300]
+    return str(row.action)
 
 
 def step_exits(db: sqlite3.Connection) -> dict[str, int]:
@@ -280,7 +458,7 @@ def step_exits(db: sqlite3.Connection) -> dict[str, int]:
                         **base,
                         shares=pos["shares"],
                         status="skipped",
-                        reason=row.action,
+                        reason=_skip_reason(ctx, row),
                         epoch_id=current_epoch_id(db),
                     )
                 counts["skipped"] += 1
@@ -386,6 +564,12 @@ def degraded_reason(db: sqlite3.Connection, ctx: Cycle) -> str | None:
         blocking = [a for a in find_anomalies(db) if a.blocks_entries]
         if blocking or any(a.blocks_entries for a in ctx.reconcile.anomalies):
             return f"{len(blocking) or 1} reconcile anomaly(ies)"
+    old = [u for u in unreviewed(db) if now_sec() - u.since > UNREVIEWED_LIMIT]
+    if old:
+        return (
+            f"{old[0].name} unreviewed for {(now_sec() - old[0].since) / 3600:.0f} h"
+            f" ({old[0].reason})"
+        )
     if ctx.research_blocked:
         return f"research blocked: {ctx.research_blocked}"
     tried = ctx.researched + ctx.research_failed

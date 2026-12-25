@@ -79,6 +79,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.paper": False,  # pmbot run --paper places and closes paper positions on its own (roadmap v0.11)
     "autonomy.max_entries_per_cycle": 2,  # new runtime positions per cycle
     "autonomy.max_entries_per_day": 5,  # new runtime positions per UTC day
+    "autonomy.max_held_refreshes_per_day": 6,  # research runs per UTC day on positions already held
     "autonomy.max_open_positions": 10,  # open runtime positions (also bounded by risk.max_positions)
     "autonomy.min_net_edge": 0.05,  # net edge at the walked price to open (never below risk.min_edge_threshold)
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
@@ -147,6 +148,7 @@ SETTING_RANGES: dict[str, Range] = {
     "orders.max_sync_age_seconds": _POSITIVE,
     "autonomy.max_entries_per_cycle": _COUNT0,
     "autonomy.max_entries_per_day": _COUNT0,
+    "autonomy.max_held_refreshes_per_day": _COUNT0,
     "autonomy.max_open_positions": _COUNT0,
     "autonomy.min_net_edge": _PROB,
     "autonomy.max_prepare_age_seconds": _POSITIVE,

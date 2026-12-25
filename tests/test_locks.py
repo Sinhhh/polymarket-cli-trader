@@ -369,25 +369,34 @@ def _rounds(home: Path, n: int, step: Any) -> list[tuple[float, float]]:
     return [tuple(json.loads(x)) for x in (home / "buys").read_text().splitlines()]
 
 
-def test_200_kills_never_miss_a_buy(home: Path, spawn: Any) -> None:
+def test_200_kills_never_miss_a_buy(
+    home: Path, spawn: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[float] = []
+    write = mandate.write_kill_file
+
+    def timed(reason: str | None = None) -> None:
+        write(reason)
+        written.append(time.monotonic())
+
+    monkeypatch.setattr(mandate, "write_kill_file", timed)
     spawn("loop")
     spans: list[tuple[float, float, float]] = []
 
     def step(i: int) -> None:
-        t1 = time.monotonic()
+        written.clear()
         assert engage_kill_switch() is True
-        t4 = time.monotonic()
+        confirmed = time.monotonic()
         time.sleep(0.004)
-        spans.append((t1, t4, time.monotonic()))
+        spans.append((written[0], confirmed, time.monotonic()))
         release_kill_switch()
 
     ends = [t for t, _ in _rounds(home, 200, step)]
     assert len(ends) > 50, "the child must really be buying"
-    for t1, t4, resumed in spans:
-        assert not [t for t in ends if t4 < t < resumed]
-        assert (
-            sum(t1 < t <= t4 for t in ends) <= 2
-        )  # one past B3, one that ended as K1 began
+    for on, confirmed, resumed in spans:
+        assert not [t for t in ends if confirmed < t < resumed]
+        # Once the file is there, only the BUY already past its check completes.
+        assert sum(on < t <= confirmed for t in ends) <= 1
 
 
 def test_200_kills_writes_and_buys_together(home: Path, spawn: Any) -> None:

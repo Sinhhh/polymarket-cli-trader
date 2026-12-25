@@ -91,7 +91,11 @@ def run(
     m = make_market(end_date=far_end()) if market == "default" else market
     r = report() if rep == "default" else rep
     p = p or pos()
-    liq = estimate_liquidation(book(bids), p["shares"]) if bids is not None else None
+    liq = (
+        estimate_liquidation(book(bids), p["shares"], fee=m.fee if m else None)
+        if bids is not None
+        else None
+    )
     return review_position(p, m, r, liq, paper=paper, now=NOW, **kw)
 
 
