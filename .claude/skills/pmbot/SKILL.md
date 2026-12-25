@@ -185,13 +185,13 @@ pmbot independently enforces the mandate, kill switch and circuit breaker on eve
 
 Reading `review` rows:
 - `action` is one of UNKNOWN, SETTLE, WAIT RESOLUTION, RESEARCH, REFRESH, NO EXIT LIQUIDITY, EXIT, REASSESS, WATCH, HOLD; `uncertain: true` on a HOLD means the edge is gone at the low end of the range.
-- `hold_edge` = model value of the side held − gross liquidation VWAP. REASSESS is not "take profit": the position may be at a loss.
+- `hold_edge` = model value of the side held − `net_vwap`, the liquidation VWAP after the taker fee (`gross_vwap` and `gross_hold_edge` are beside it). It is null when the fee schedule is unknown: say so, the action is then at most REASSESS. REASSESS is not "take profit": the position may be at a loss.
 - `liquidatable_shares` / `unliquidated_shares`: what the bids can absorb now. Never quote a VWAP as the price for the whole position.
 - `suggested_command` is a suggestion, not an order. Treat it like any sell: run the safety checklist and, for live, wait for explicit confirmation of that exact command. If `suggestion_blocked` is set (kill switch), say the sell will be rejected.
 - RESEARCH / REFRESH: `pmbot review --refresh` (or `analyze`) costs research runs — ask before running it.
 - Net edge: `scan`'s Net column and `analyze`'s `net_edge` are the edge after the estimated taker fee (`?` / null = fee schedule unknown). Report it next to the gross edge. The Kelly size, `kelly.executable_edge` and `kelly.dollars` are already net of the estimated taker fee (`kelly.gross_edge` and `kelly.fee` are beside them); the scan signal and filter still use the gross edge. A market with an unknown fee schedule gets no size, and an AI buy is refused when its fee schedule cannot be verified against the exchange: report that, never size it yourself on the gross edge.
 - Fees: a fill's fee is `estimated` from the market's fee schedule or `unknown` (shown as `?`, never zero). Trade P&L is gross; daily, settle and calibration P&L are net. When a total includes unknown fees, say that the net figure is optimistic.
-- Say what the review covers: the local ledger only, a book snapshot gross of fees, and (live) fills since the last `pmbot sync` may be missing — suggest `pmbot sync --live` first.
+- Say what the review covers: the local ledger only, a book snapshot, and (live) fills since the last `pmbot sync` may be missing — suggest `pmbot sync --live` first.
 
 ## Output Specifications
 

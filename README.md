@@ -149,7 +149,7 @@ Position review (paper) — 1 open
 │ cs2-b8-hotu-2026-12-19 │ YES  │     10 │ $0.49 │    $0.47 │ $0.47 │   -$0.20 │   50% (40–60) │ WATCH ⚠ │ expected end in 5h; +3.0pp for hold… │
 └────────────────────────┴──────┴────────┴───────┴──────────┴───────┴──────────┴───────────────┴─────────┴──────────────────────────────────────┘
 Positions from pmbot's local ledger only, not every position in the wallet.
-Prices are an order-book snapshot, gross of fees (the Kelly size and edge are net: see [Net Kelly](#net-kelly)); a fill is not guaranteed. Fees of fills already made are in the ledger: see [Fees](#fees).
+Prices are an order-book snapshot; `review` also shows a Net column, the sale price after the taker fee, and judges holding against that. A fill is not guaranteed. Fees of fills already made are in the ledger: see [Fees](#fees).
 ```
 
 ## Commands
@@ -183,7 +183,7 @@ Prices are an order-book snapshot, gross of fees (the Kelly size and edge are ne
 | `calibration` | Brier scores and per-category skill vs the market, from settled positions (reliability buckets included) |
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
-| `run` | The paper runtime: `run --paper` runs one cycle (reconcile, settle, review --record, scan) and exits, for cron or a systemd timer. With `autonomy.paper` on it also opens and closes **paper** positions (exits, entries); it never places a live order. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
+| `run` | The paper runtime: `run --paper` runs one cycle (reconcile, settle, held refresh, review --record, exits, scan, entries) and exits, for cron or a systemd timer. With `autonomy.paper` on it also opens and closes **paper** positions (exits, entries); it never places a live order. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work. `kill` says whether it is confirmed (`confirmed` in `--json`) |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -410,7 +410,7 @@ Realized P&L per trade (`pmbot trades`, the "P&L gross" column) is before fees; 
 `analyze` and `scan` also show the **edge net of fees**:
 - `scan`'s "Net" column (`net_edge` in `--json`) is the edge less the estimated taker fee per share at the market price, on the side the edge points to. A fee larger than the edge leaves 0, never an edge on the other side.
 - `analyze` shows the same next to the edge, and under the Kelly size the executable edge of the recommended buy net of the fee of that fill, charged level by level as a paper fill would be (`net_edge` in `--json`: `basis` `sized_fill`, or `best_ask` when nothing is sized). It warns when the gross edge clears `risk.min_edge_threshold` but the net edge does not (no size), and when the market's fee schedule is unknown (`?`: no size, never taken as gross).
-- The scan signal, filter and sort, and alerts still use the gross edge (each alert records its net edge and whether it survives fees); `review` and the backtests are gross. Kelly sizing and the AI order checks are net: see below.
+- The scan signal, filter and sort, and alerts still use the gross edge (each alert records its net edge and whether it survives fees); `review` judges exits net of the fee, and the forecast and Kelly backtests are gross. Kelly sizing and the AI order checks are net: see below.
 
 #### Net Kelly
 
@@ -443,7 +443,7 @@ A market whose fee schedule is unknown gets **no size**: pmbot never falls back 
 **Forecast** (180-day default lookback) — what each metric means:
 - **Brier score:** mean squared error of the YES probability; 0 is perfect, 0.25 is a coin flip.
 - **Log loss:** punishes confident misses much harder than Brier. Probabilities are clipped to [1e-6, 1 − 1e-6] inside the metric only.
-- **Skill:** `1 − Brier(model) / Brier(market)` on the same forecasts. The market baseline is the price recorded when the report was made, never a later price. Forecasts without one are counted and left out of this comparison.
+- **Skill:** `1 − Brier(model) / Brier(market)` on the same forecasts. The market baseline is the price read right after the research finished, since the model could read news up to then; reports from before 0.11.2 have only the price from before it. The report says how many of each it scored. Forecasts without one are counted and left out of this comparison.
 - **Cohorts:** `first` and `latest` take one forecast per market (so a market researched ten times does not count ten times); `all` takes every distinct report. The 95% intervals come from a market-clustered bootstrap with a fixed seed.
 - **Calibration:** forecasts bucketed by probability, with unique-market counts, observed YES rate, absolute error and a Wilson interval. Buckets under 10 forecasts are marked `low n`.
 - **Breakdowns:** by category, evidence grade, research confidence, provider, model and horizon (time to scheduled end).
@@ -508,16 +508,17 @@ Scores (lower Brier / log loss is better; skill > 0 beats the market)
   - `pmbot+reassess`: sell at the first `EXIT` or `REASSESS`;
   - `edge<0`, `edge<-5pp`: sell once the hold edge falls below the threshold;
   - `range-low<0`: sell once the hold edge is negative at the unfavourable end of the range.
-- **A sale:** at the first observation that triggers the rule, sell the liquidatable shares at the recorded bid VWAP and hold the rest to resolution. Observations without a hold edge (no or stale report, no bids) do not trigger the edge rules.
+- **A sale:** at the first observation that triggers the rule, sell the liquidatable shares at the recorded bid VWAP net of the taker fee and hold the rest to resolution. Observations without a hold edge (no or stale report, no bids) do not trigger the edge rules.
 - **Left out:** observations made after the close, or with data after the observation time; positions whose market has not resolved.
 - **Reported per source and rule:** exits taken, P&L, ROI, the difference from holding with a 95% bootstrap interval over positions, and how many positions the rule helped or hurt.
-- **Not modelled:** fees, the 2¢ slippage cap of the suggested `sell` (the recorded VWAP walks every visible bid), and the time between reviews: an exit comes as late as the review interval. The replay follows the position as first observed, not later manual trades.
+- **Fees:** reviews recorded before 0.11.2 have no net price; they are replayed gross and counted in a warning. A review whose fee was unknown never sells.
+- **Not modelled:** the 2¢ slippage cap of the suggested `sell` (the recorded VWAP walks every visible bid), and the time between reviews: an exit comes as late as the review interval. The replay follows the position as first observed, not later manual trades.
 - **Sample size:** it warns below 30 resolved positions per source. It needs `review --shadow --record` on a schedule (see the cron example under Historical Data) and `settle` runs.
 
 **Forecast skill is not trading performance.** The forecast mode ignores spreads, fees, sizing, fills and exits. A good score does not prove the strategy makes money, and small samples prove nothing either way. Keep three P&L figures apart:
 - **realized:** settled or sold, in the ledger;
 - **unrealized (mark-to-market):** open positions at today's price;
-- **estimated liquidation (`review`):** what the bids would pay now, gross of fees, with no fill guaranteed.
+- **estimated liquidation (`review`):** what the bids would pay now, before and after the taker fee, with no fill guaranteed.
 
 Realized P&L in the ledger is net of fees where it says so (see [Fees](#fees)).
 
@@ -527,7 +528,7 @@ Realized P&L in the ledger is net of fees where it says so (see [Fees](#fees)).
 
 - **Two timestamps.** A past forecast counts only if it was **made** before the as-of time **and** pmbot had **observed its outcome** (`settle`) by then. A market that closed earlier but was settled later is not known yet. Nothing after the as-of time is used, not even counted, so `--as-of` replays what pmbot could have known on a past date.
 - **Which forecasts:** valid ones only (made before the close and the event start), and the last one per market, so a market researched many times does not dominate.
-- **Reported:** Brier score, the market's Brier on the same forecasts (the price recorded with each report) and the skill against it, the **bias** (mean forecast − outcome: positive means too high on YES), the same bias weighted by recency (half-life 90 days), and the most recent examples. Below 30 forecasts the figures are flagged as anecdotes.
+- **Reported:** Brier score, the market's Brier on the same forecasts (the price read right after each report) and the skill against it, the **bias** (mean forecast − outcome: positive means too high on YES), the same bias weighted by recency (half-life 90 days), and the most recent examples. Below 30 forecasts the figures are flagged as anecdotes.
 - With a market argument, the market's category is used and the market itself is left out.
 - **Read-only.** The memory changes no research prompt, Kelly size or gate. Feeding it into research would change forecasts and is a separate decision (see `docs/roadmap/v0.8-forecast-memory.md`).
 
@@ -537,7 +538,7 @@ Order books cannot be reconstructed afterwards, so pmbot records point-in-time d
 
 | Event (`audit_log` type) | Written when | Holds |
 |---|---|---|
-| `RESEARCH` | a new research report is made (never for a cache hit) | report id, probability, range, method estimates, confidence, grade, category, horizon, market price at the time, normalization notes, prompt/schema hashes |
+| `RESEARCH` | a new research report is made (never for a cache hit) | report id, probability, range, method estimates, confidence, grade, category, horizon, market price read before the run, normalization notes, prompt/schema hashes |
 | `DECISION` | `analyze` (CLI or agent) | the report used, Gamma quote, snapshot id, edge, the Kelly chain (raw fraction, multiplier and reasons, haircut, shares, bankroll), gate rejections, settings, versions |
 | `SCAN_SIGNAL` | a `scan` candidate passes the edge filter | report, edge, Gamma quote (no extra API calls) |
 | `RESOLUTION` | `settle` sees a verified outcome (exchange status `resolved`/`settled`), once per market, positions or not | outcome (`YES`, `NO` or `SPLIT`) and what a YES share paid, actual close time, when pmbot saw it |
@@ -587,10 +588,11 @@ Paper is the default: orders go to the local paper ledger unless you pass `--liv
 
 0. **Reconcile**: finalises paper orders an older version left in `submitting` (from their fills, never re-booked) and checks the ledger for anomalies. An anomaly is audited, shown in red by `run --status`, and blocks entries until it is resolved. If reconcile fails, exits and entries are skipped.
 1. Records resolved outcomes (`settle`).
-2. Records review observations of paper and shadow positions (`review --record`, cache only).
-3. **Exits** (autonomy only): an `EXIT` verdict on a position the runtime opened becomes a paper sell of its current ledger shares. Manual positions are never touched.
-4. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
-5. **Entries** (autonomy only): opens paper positions from this cycle's candidates, ranked by net edge, sized by the same net Kelly as `analyze`, within the quotas below.
+2. **Held refresh** (autonomy only): researches markets the runtime holds before judging them. First those with no report or a price move above `research.max_price_move`, then those whose report expired and is over 24 h old; largest move first. Each is one normal research run, without an A/B shadow, inside every research cap and at most `autonomy.max_held_refreshes_per_day`.
+3. Records review observations of paper and shadow positions (`review --record`, cache only).
+4. **Exits** (autonomy only): an `EXIT` verdict on a position the runtime opened becomes a paper sell of its current ledger shares. Manual positions are never touched.
+5. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
+6. **Entries** (autonomy only): opens paper positions from this cycle's candidates, ranked by net edge, sized by the same net Kelly as `analyze`, within the quotas below.
 
 With `autonomy.paper` off (the default) it places **no order** of any kind and needs no wallet key. With it on, every order is a paper order with source `runtime`, built by `prepare_order` and booked by `commit_prepared` in one transaction with its decision row; a live order is refused before any network call.
 
@@ -603,9 +605,14 @@ pmbot config autonomy.paper false    # ends the epoch; open positions stay (sell
 ```
 
 - **Quotas** (`autonomy.max_entries_per_cycle`, `max_entries_per_day`, `max_open_positions`) count decisions that are filled, partial or pending; skipped, rejected and unfilled ones never use quota. They are counted again inside the commit transaction.
-- **Idempotency:** one entry decision per research report (a re-run of the cycle writes nothing new, except after `kill`, a settings change or a busy lock stopped the BUY: that report is decided again); one exit decision per position per review.
-- **Degraded mode** (reduce-only for one cycle: exits run, entries are skipped and say why): the previous or the current cycle was partial or blocked, research failed for more than half the markets tried, more than half the candidates' books failed to fetch, or reconcile found an anomaly.
-- **Sells** need held shares read from the ledger (a database error refuses the sell), a bid book that is not empty, stale or crossed, and a walked VWAP no more than `autonomy.max_exit_slippage` below the review's.
+- **Idempotency:** one entry decision per research report (a re-run of the cycle writes nothing new); one exit decision per position per review.
+- **Final or tried again:** a refusal by policy (evidence, roles, fee schedule, Kelly size 0, thin edge, stale report) and any fill result are final for that report. A failed read, a book that ran away or went old, a settings change, `kill` or a busy lock is not: the report is decided again next cycle. Refusals of the order itself get 3 tries in all. Neither kind uses quota.
+- **Entry price:** a BUY carries the last price Kelly sized as its limit and never fills above it. When the book moves first, it is sized once more, at most `autonomy.max_entry_slippage` above the first limit.
+- **No usable report on a held position:** once its result may be public (in play, past the end, result proposed) it is held to resolution. Otherwise (budget spent, account error, provider down) it is **unreviewed**: `run --status` shows it with its age, it is retried every cycle, and after 24 h it stops entries. It is never sold for that. A report past its TTL but under 24 h old, without a large move, still judges an exit, never a BUY.
+- **No price stop:** a falling price forces new research; it never sells by itself.
+- **Degraded mode** (reduce-only for one cycle: exits run, entries are skipped and say why): the previous or the current cycle was partial or blocked, research failed for more than half the markets tried, more than half the candidates' books failed to fetch, a position was unreviewed for over 24 h, or reconcile found an anomaly. A kill switch, degraded mode or a tripped breaker never blocks an exit.
+- **Sells** need held shares read from the ledger (a database error refuses the sell), a bid book that is not empty or crossed, and a walked VWAP no more than `autonomy.max_exit_slippage` below the review's.
+- **Account value:** equity is cash plus what the bids would pay for every open position now, net of the taker fee; the drawdown and the breaker's daily loss use it. A position whose book cannot be read makes the value unknown: no snapshot is written and entries wait, exits still run. A new position therefore starts with a small loss, the spread and the exit fee.
 - **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll`, a `risk.*`, `mandate.*`, `autonomy.*`, `orders.*` or `review.*` setting, a `research.*` setting other than the budgets and A/B sampling, the model, the prompts or the strategy version changes. The kill switch does not start one. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
 - **Manual paper BUYs are refused** while autonomy is on; manual sells still work.
 
@@ -851,6 +858,7 @@ Two commands can write different settings at the same time and both changes are 
 | `risk.max_per_category` | `3` | Max positions per category |
 | `risk.max_positions` | `10` | Max concurrent open positions |
 | `risk.max_drawdown` | `0.2` | Max drawdown before the gate and circuit breaker block buys |
+| `risk.max_mark_age_seconds` | `300` | The paper account's value uses position marks no older than this; an older one is fetched again |
 | `risk.max_edge` | `0.3` | Larger model–market gaps fail the sanity gate |
 | `risk.min_market_prob` / `risk.max_market_prob` | `0.03` / `0.97` | Near-certain markets fail the sanity gate |
 | `risk.daily_loss_limit` | `200` | Daily loss limit in dollars (circuit breaker) |
@@ -898,6 +906,8 @@ Two commands can write different settings at the same time and both changes are 
 | `autonomy.max_entries_per_cycle` | `2` | Entries per cycle (filled, partial or pending) |
 | `autonomy.max_entries_per_day` | `5` | Entries per UTC day |
 | `autonomy.max_open_positions` | `10` | Open positions the runtime opened |
+| `autonomy.max_held_refreshes_per_day` | `6` | Research runs per UTC day on markets the runtime holds |
+| `autonomy.max_entry_slippage` | `0.02` | How far above its first limit price an entry may be sized again when the book moves |
 | `autonomy.min_net_edge` | `0.05` | Minimum net edge at the walked VWAP for an entry (the larger of this and `risk.min_edge_threshold`) |
 | `autonomy.max_prepare_age_seconds` | `5` | A runtime order whose book is older than this at commit is refused and prepared once more |
 | `autonomy.max_exit_slippage` | `0.02` | A runtime sell is refused when the walked VWAP is more than this below the review's ("book moved") |

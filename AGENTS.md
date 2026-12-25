@@ -35,7 +35,7 @@ backtesting, and a conversational agent. Python 3.11+.
   drops to quarter-Kelly for uncertain research), the six-check gate
   (`gate.py`), mandate caps and kill switch (`mandate.py`), circuit breaker.
 - `src/pmbot/autonomy/` — the paper runtime's order steps (v0.11):
-  `reconcile.py` (step 0), `steps.py` (exits, entries, quotas, degraded mode,
+  `reconcile.py` (step 0), `steps.py` (held refresh, exits, entries, quotas, degraded mode,
   decision rows), `epochs.py` (epochs and P&L by epoch), `status.py`
   (`run --status` lines).
 - `src/pmbot/trading/` — `orders.py` (`execute_order` = `prepare_order` +
@@ -446,7 +446,22 @@ around silently:
   new epoch at the next cycle (`autonomy/epochs.py`); the kill switch does not;
   P&L belongs to the epoch on `positions.epoch_id`.
 - `commit_prepared` refusals `kill_switch`, `settings_changed` and `lock_busy` are
-  `blocked = 1`: the report is decided again. `OrderUnknownError` fails the step.
+  `blocked = 1`: the report is decided again. A failed read or a moved book is
+  `retryable = 1`, at most 3 tries per report; every other refusal is final.
+  `OrderUnknownError` fails the step and is never recorded as a refusal.
+- A runtime BUY never fills above its recorded limit, the last price Kelly sized.
+- Before an AI BUY the market is fetched again: its state after the research
+  decides, never the quote the research started from.
+- A book's age counts from when pmbot fetched it. The exchange's timestamp is the
+  last change (`last_change_at`): recorded, never a reason to refuse.
+- `held_refresh` runs only with autonomy on, inside every research cap and
+  `autonomy.max_held_refreshes_per_day`, with no A/B shadow; its reports have
+  `purpose = 'held_refresh'`.
+- A position without a usable view is never sold for that: held to resolution or
+  unreviewed. No price stop. Kill, degraded mode and the breaker never block an
+  exit. An unknown exit fee is at most a REASSESS.
+- The paper account's value is cash plus bids net of fees (`trading/valuation.py`).
+  A mark that cannot be read makes it unknown, never cost or the last price.
 - Money is booked only through `ledger.settle_position`, at `settle.payout_reading`
   (never `resolved_yes`, which only labels edges). A `settlements` row exists if
   and only if its position is settled. A split (0.5) is money, never a won or lost

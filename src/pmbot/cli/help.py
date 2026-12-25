@@ -110,6 +110,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "  WATCH              within review.ending_soon_hours of the expected end\n"
         "  HOLD               otherwise (⚠ when the edge is gone at the low end of the range)\n"
         "Free by default (cached reports only); --refresh researches missing or stale reports.\n"
+        "Selling is judged net of the taker fee (the Net column); with an unknown fee schedule\n"
+        "the answer is at most REASSESS.\n"
         "Never places an order: EXIT/REASSESS print a suggested `pmbot sell` with an explicit\n"
         "--paper/--live and a slippage cap. Covers positions in pmbot's local ledger only.\n"
         "--record keeps one shadow observation per position (history for exit-policy\n"
@@ -163,18 +165,20 @@ HELP: dict[str, tuple[str, str, str | None]] = {
     ),
     "run": (
         "run --paper [--interval MIN]   |   run --status",
-        "The paper runtime: one data-collection cycle (settlements, review --record, scan), then exit. Places no orders. Schedule it with cron or a systemd timer.",
+        "The paper runtime: one cycle (settlements, review --record, scan), then exit. Places paper orders only with autonomy.paper on. Schedule it with cron or a systemd timer.",
         "Each cycle, in order: record resolved outcomes (settle), record review observations of\n"
         "paper and shadow positions (cache only), and run the edge scan (runtime.scan_limit markets,\n"
         "closing within runtime.closing_within_days), within research.daily_limit and the LLM-call\n"
         "and web-search caps; research.ab_fraction samples A/B pairs as in `scan`. A failed step is\n"
         "recorded and the next one still runs; the next cycle retries. A config problem blocks the\n"
-        "cycle. One runtime at a time (an OS lock in the app home). No order is ever placed and no\n"
-        "wallet key is needed. --interval MIN (≥15) loops in the process instead of exiting; the first\n"
+        "cycle. One runtime at a time (an OS lock in the app home). With autonomy.paper on it also\n"
+        "researches the markets it holds (autonomy.max_held_refreshes_per_day) and opens and closes\n"
+        "paper positions. It never places a live order and needs no wallet key. --interval MIN (≥15) loops in the process instead of exiting; the first\n"
         "Ctrl+C or SIGTERM stops after the step in progress. Exit codes: 0 ok, 1 a step failed,\n"
         "2 blocked (config), 3 another run holds the lock, 4 database error, 130/143 interrupted.\n"
         "--status shows the last runs, a missed run (no ok run within 2 × runtime.expected_interval_min)\n"
-        "or a crashed one, and research used today against the caps.",
+        "or a crashed one, research used today against the caps, the paper account's value, and\n"
+        "positions that could not be reviewed.",
     ),
     "backtest": (
         "backtest [--mode signals|forecast|kelly|exits|ab] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--record] [--export file.csv]",
@@ -199,7 +203,7 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "kept for each position, per source (shadow, paper, live, never pooled), and compares\n"
         "rules with holding to resolution: hold, pmbot (first EXIT), pmbot+reassess, edge<0,\n"
         "edge<-5pp and range-low<0. A rule sells the liquidatable shares at the recorded bid VWAP,\n"
-        "gross of fees, and holds the rest. Exits are as late as the review interval.",
+        "net of the taker fee (gross for reviews from before 0.11.2), and holds the rest. Exits are as late as the review interval.",
     ),
     "alerts": (
         "alerts [--limit N]",
