@@ -457,33 +457,46 @@ class DataProgress:
     shown here (no peeking, roadmap v0.9 §9.7)."""
 
     research_mode: str
+    resolved_events: int  # what a conclusion needs min_sample of
     resolved_markets: int  # first forecast per market, resolved and point in time
     unresolved_markets: int
     min_sample: int
-    ab_pairs: int
+    ab_pairs: int  # under the current prompt and policy hashes
     ab_scored: int
+    ab_older: int  # under older ones: history only, never scored
     next_read_at: int | None  # None: a read may be recorded now
 
 
 def data_progress(db: sqlite3.Connection) -> DataProgress:
-    from ..eval.ab import build_pairs, classify_pair, current_hashes, next_read_at
+    from ..eval.ab import (
+        build_pairs,
+        classify_pair,
+        current_hashes,
+        made_under,
+        next_read_at,
+    )
+    from ..eval.clusters import cluster_key
     from ..eval.forecast import MIN_SAMPLE, cohorts, load_forecasts
     from ..research.roles import research_mode
 
     mode = research_mode()
     recs = load_forecasts(db, mode=mode)
     resolved = [r for r in recs if r.status == "resolved"]
-    first_resolved = {r.market_id for r in cohorts(resolved)["first"]}
+    first = cohorts(resolved)["first"]
+    first_resolved = {r.market_id for r in first}
     unresolved = {r.market_id for r in recs if r.status == "unresolved"}
     pairs = build_pairs(load_forecasts(db, include_shadows=True))
     current = current_hashes()
+    same = [p for p in pairs if made_under(p, current)]
     return DataProgress(
         research_mode=mode,
+        resolved_events=len({cluster_key(r.market_id, r.event_id) for r in first}),
         resolved_markets=len(first_resolved),
         unresolved_markets=len(unresolved - first_resolved),
         min_sample=MIN_SAMPLE,
-        ab_pairs=len(pairs),
-        ab_scored=sum(1 for p in pairs if classify_pair(p, current) == "scored"),
+        ab_pairs=len(same),
+        ab_scored=sum(1 for p in same if classify_pair(p, current) == "scored"),
+        ab_older=len(pairs) - len(same),
         next_read_at=next_read_at(db),
     )
 
@@ -767,9 +780,10 @@ def render_status(s: RuntimeStatus) -> str:
 
 
 def _progress_lines(p: DataProgress) -> list[str]:
-    need = max(0, p.min_sample - p.resolved_markets)
+    need = max(0, p.min_sample - p.resolved_events)
     lines = [
-        f"  Data ({p.research_mode})  {p.resolved_markets}/{p.min_sample} resolved markets"
+        f"  Data ({p.research_mode})  {p.resolved_events}/{p.min_sample} resolved events"
+        f" ({p.resolved_markets} markets)"
         + (
             f" (need {need} more before any conclusion)"
             if need
@@ -786,6 +800,12 @@ def _progress_lines(p: DataProgress) -> list[str]:
             due = "first read once a pair is scored"
         lines.append(
             f"  A/B            {p.ab_pairs} pairs, {p.ab_scored} scored · {due}"
+        )
+    if p.ab_older:
+        lines.append(
+            c.dim(
+                f"                 {p.ab_older} older pair(s) under other prompts, history only"
+            )
         )
     return lines
 

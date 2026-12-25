@@ -25,7 +25,6 @@ money, and small samples prove nothing either way."""
 from __future__ import annotations
 
 import json
-import random
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -36,11 +35,10 @@ from ..db import now_sec
 from ..db.schema import resolution_payout
 from ..history.store import FORECAST, RESOLUTION, events
 from .brier import Forecast, brier_score, log_loss, skill_score, wilson
+from .clusters import MIN_EVENTS, bootstrap_interval, cluster_key, market_events
 
-MIN_SAMPLE = 30  # below this, no conclusion about overall skill
+MIN_SAMPLE = MIN_EVENTS  # events below which nothing is concluded about skill
 MIN_BUCKET = 10  # below this, a calibration bucket or breakdown row is noise
-BOOTSTRAP_ITERATIONS = 1000
-BOOTSTRAP_SEED = 20261219  # fixed, so a report is reproducible
 LOG_LOSS_EPS = 1e-6
 
 STATUSES = (
@@ -90,6 +88,7 @@ class ForecastRecord:
     hash_key: tuple[str | None, ...] = ()
     resolution_flags: list[dict[str, Any]] = field(default_factory=list)
     market_prob_after: float | None = None  # the market once the research was done
+    event_id: str | None = None
 
     @property
     def market_baseline(self) -> float | None:
@@ -207,6 +206,7 @@ def load_forecasts(
     for e in events(db, RESOLUTION):
         if e["market_id"] is not None:
             resolutions.setdefault(e["market_id"], e["payload"])
+    event_of = market_events(db)
     legacy = {
         row[0]: (row[1], row[2])
         for row in db.execute(
@@ -216,7 +216,7 @@ def load_forecasts(
     }
 
     sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
-                    market_prob_at, raw_json, created_at, research_mode, shadow, ab_pair, market_prob_after
+                    market_prob_at, raw_json, created_at, research_mode, shadow, ab_pair, market_prob_after, event_id
              FROM research_reports"""
     where: list[str] = [] if include_shadows else ["shadow = 0"]
     params: tuple[Any, ...] = ()
@@ -271,6 +271,7 @@ def load_forecasts(
             resolution_source=source,
             split=payout == 0.5,
             market_prob_after=r[14],
+            event_id=r[15] or event_of.get(mid),
             timing=(m.get("timing") or {}).get("status"),
             event_start_ts=_ts((m.get("timing") or {}).get("event_start")),
             **_mode_fields(r[11], r[12], r[13], raw),
@@ -292,7 +293,7 @@ def _per_market(recs: list[ForecastRecord], pick_last: bool) -> list[ForecastRec
 def cohorts(eligible: list[ForecastRecord]) -> dict[str, list[ForecastRecord]]:
     """first: earliest scored forecast per market; latest: the last one made before
     the cutoff (close / scheduled end); all: every distinct forecast (repeated
-    markets are handled by market-clustered resampling)."""
+    markets, and markets of one event, are handled by resampling events)."""
     return {
         "first": _per_market(eligible, pick_last=False),
         "latest": _per_market(eligible, pick_last=True),
@@ -306,6 +307,7 @@ class CohortMetrics:
     cohort: str
     n: int
     markets: int
+    events: int
     brier_model: float | None
     log_loss_model: float | None
     mean_forecast: float | None
@@ -334,40 +336,33 @@ def _fm(recs: Iterable[ForecastRecord]) -> list[Forecast]:
     ]
 
 
-def cluster_bootstrap(
-    recs: list[ForecastRecord],
-    stat: Callable[[list[ForecastRecord]], float | None],
-    *,
-    iterations: int = BOOTSTRAP_ITERATIONS,
-    seed: int = BOOTSTRAP_SEED,
+def cluster_interval(
+    recs: Iterable[ForecastRecord],
+    num: Callable[[ForecastRecord], float],
+    den: Callable[[ForecastRecord], float] = lambda r: 1.0,
 ) -> tuple[float, float] | None:
-    """95% percentile interval, resampling whole markets so a market with many
-    forecasts counts as one cluster, not as many independent observations."""
-    groups: dict[str, list[ForecastRecord]] = {}
-    for r in recs:
-        groups.setdefault(r.market_id, []).append(r)
-    keys = sorted(groups)
-    if len(keys) < 2:
-        return None
-    rng = random.Random(seed)
-    vals = []
-    for _ in range(iterations):
-        sample = [r for k in rng.choices(keys, k=len(keys)) for r in groups[k]]
-        v = stat(sample)
-        if v is not None:
-            vals.append(v)
-    if len(vals) < iterations // 2:
-        return None
-    vals.sort()
-    return (
-        vals[int(0.025 * len(vals))],
-        vals[min(len(vals) - 1, int(0.975 * len(vals)))],
+    """95% interval of Σnum / Σden, resampling whole events (eval/clusters.py)."""
+    return bootstrap_interval(
+        (cluster_key(r.market_id, r.event_id), num(r), den(r)) for r in recs
     )
 
 
-def _skill(recs: list[ForecastRecord]) -> float | None:
-    paired = [r for r in recs if r.market_baseline is not None]
-    return skill_score(brier_score(_f(paired)), brier_score(_fm(paired)))
+def _sq(p: float | None, outcome: int | None) -> float:
+    return ((p or 0.0) - (outcome or 0)) ** 2
+
+
+def _skill_interval(paired: list[ForecastRecord]) -> tuple[float, float] | None:
+    """Skill is 1 − Σ model error / Σ market error."""
+    ci = cluster_interval(
+        paired,
+        lambda r: _sq(r.p, r.outcome),
+        lambda r: _sq(r.market_baseline, r.outcome),
+    )
+    return None if ci is None else (1 - ci[1], 1 - ci[0])
+
+
+def _events(recs: Iterable[ForecastRecord]) -> int:
+    return len({cluster_key(r.market_id, r.event_id) for r in recs})
 
 
 def score_cohort(name: str, recs: list[ForecastRecord]) -> CohortMetrics:
@@ -378,17 +373,20 @@ def score_cohort(name: str, recs: list[ForecastRecord]) -> CohortMetrics:
         cohort=name,
         n=len(fs),
         markets=len({r.market_id for r in recs}),
+        events=_events(recs),
         brier_model=brier_score(fs),
         log_loss_model=log_loss(fs, LOG_LOSS_EPS),
         mean_forecast=sum(f.p for f in fs) / len(fs) if fs else None,
         observed_rate=sum(f.outcome for f in fs) / len(fs) if fs else None,
-        brier_model_ci=cluster_bootstrap(recs, lambda s: brier_score(_f(s))),
+        brier_model_ci=cluster_interval(
+            (r for r in recs if r.outcome is not None), lambda r: _sq(r.p, r.outcome)
+        ),
         n_paired=len(paired),
         excluded_no_baseline=len(recs) - len(paired),
         brier_model_paired=bm_p,
         brier_market=bk,
         skill=skill_score(bm_p, bk),
-        skill_ci=cluster_bootstrap(paired, _skill),
+        skill_ci=_skill_interval([r for r in paired if r.outcome is not None]),
         log_loss_model_paired=log_loss(_f(paired), LOG_LOSS_EPS),
         log_loss_market=log_loss(_fm(paired), LOG_LOSS_EPS),
     )
@@ -581,6 +579,7 @@ class Overview:
     window_days: float
     total_forecasts: int
     unique_markets: int
+    unique_events: int
     resolved: int
     unresolved: int
     excluded_after_resolution: int
@@ -628,6 +627,7 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         window_days=days,
         total_forecasts=len(recs),
         unique_markets=len({r.market_id for r in recs}),
+        unique_events=_events(recs),
         resolved=count["resolved"],
         unresolved=count["unresolved"],
         excluded_after_resolution=count["after_resolution"],
@@ -654,9 +654,10 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
             f"Only research.mode={mode} reports are scored: {other} report(s) of the other mode "
             "in this window are not included (the modes are never pooled)."
         )
-    if len(first) < MIN_SAMPLE:
+    if _events(first) < MIN_SAMPLE:
         warnings.append(
-            f"Only {len(first)} resolved market(s): too few to judge skill (need {MIN_SAMPLE}+). Treat every number below as anecdotal."
+            f"Only {_events(first)} resolved event(s), {len(first)} market(s): too few to judge skill "
+            f"(need {MIN_SAMPLE}+ events), so no interval is given. Treat every number below as anecdotal."
         )
     first_metrics = score_cohort("first", first)
     ci = first_metrics.skill_ci
@@ -729,6 +730,7 @@ CSV_COLUMNS = (
     "horizon_hours",
     "timing",
     "market_prob_after",
+    "event_id",
 )
 
 

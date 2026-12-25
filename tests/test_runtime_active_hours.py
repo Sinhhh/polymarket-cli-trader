@@ -136,7 +136,7 @@ def test_progress_counts_without_a_score(always: None) -> None:  # noqa: F811
     assert (p.resolved_markets, p.unresolved_markets, p.min_sample) == (1, 1, 30)
     assert (p.ab_pairs, p.ab_scored, p.next_read_at) == (2, 1, None)
     lines = "\n".join(run_mod._progress_lines(p))
-    assert "1/30 resolved markets (need 29 more" in lines
+    assert "1/30 resolved events (1 markets) (need 29 more" in lines
     assert "2 pairs, 1 scored" in lines and "--record" in lines
     assert "brier" not in lines.lower() and "0.6" not in lines  # no score shown
 
@@ -149,5 +149,5 @@ def test_status_shows_progress_once_the_runtime_ran(
     assert "Data (" not in res.human  # never run: nothing to show
     ok_run(db, int(time.time()))
     text = run_mod.render_status(runtime_status(db))
-    assert "Data (single)  0/30 resolved markets" in text
+    assert "Data (single)  0/30 resolved events" in text
     assert "A/B" not in text  # no pair yet

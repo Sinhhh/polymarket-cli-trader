@@ -257,7 +257,7 @@ class TestSourcesAndData:
 
     def test_bootstrap_ci_is_reproducible(self) -> None:
         db = create_db(":memory:")
-        for i in range(6):
+        for i in range(30):
             m = f"m{i}"
             observe(db, m, at=NOW - 8 * HOUR, pid=i, action="EXIT", edge=-0.1, vwap=0.5)
             resolve(db, m, i % 2 == 0)

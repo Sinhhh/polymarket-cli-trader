@@ -208,6 +208,7 @@ def test_shadows_stay_out_of_the_forecast_eval_and_memory(always: None) -> None:
 # --- the paired evaluation (backtest --mode ab) --------------------------------
 
 from pmbot.eval import ab as ab_eval  # noqa: E402
+from pmbot.eval import clusters  # noqa: E402
 from pmbot.research.role_policy import POLICY, PolicyEntry  # noqa: E402
 
 
@@ -257,7 +258,10 @@ def pair(
         db,
         Two(**prov),
         market=make_market(
-            id=mid, slug=f"m{mid}", category="Politics" if int(mid) % 2 else "Sports"
+            id=mid,
+            event_id=f"e{mid}",
+            slug=f"m{mid}",
+            category="Politics" if int(mid) % 2 else "Sports",
         ),
     )
     if yes is not None:
@@ -269,7 +273,10 @@ def test_no_pairs_says_how_to_start() -> None:
     assert ev.sampled_pairs == 0 and "research.ab_fraction" in ev.warnings[0]
 
 
-def test_paired_differences_roles_minus_single(always: None) -> None:
+def test_paired_differences_roles_minus_single(
+    always: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(clusters, "MIN_EVENTS", 2)
     db = create_db(":memory:")
     pair(db, "1", 0.6, 0.8, True)  # roles closer: (0.04 - 0.16) = -0.12
     pair(db, "2", 0.6, 0.4, False)  # roles closer: (0.16 - 0.36) = -0.20
@@ -388,7 +395,10 @@ def test_an_unrecorded_run_is_an_interim_look(always: None) -> None:
     assert "None yet" in res.human and any("interim" in w for w in res.data.warnings)
 
 
-def test_record_keeps_one_read_per_interval(always: None) -> None:
+def test_record_keeps_one_read_per_interval(
+    always: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(clusters, "MIN_EVENTS", 2)
     db = create_db(":memory:")
     pair(db, "1", 0.6, 0.8, True)
     pair(db, "2", 0.6, 0.4, False)

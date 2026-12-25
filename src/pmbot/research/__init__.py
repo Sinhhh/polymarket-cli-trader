@@ -313,8 +313,8 @@ def store_research(
     dump = out.model_dump()
     cur = db.execute(
         """INSERT INTO research_reports (market_id, slug, question, provider, model, model_prob, confidence, evidence_grade, market_prob_at,
-             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at, purpose)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             summary, drivers_json, catalysts_json, sources_json, raw_json, created_at, expires_at, research_mode, shadow, ab_pair, quote_at, purpose, event_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             market.id,
             market.slug,
@@ -337,6 +337,7 @@ def store_research(
             ab_pair,
             quote_at,
             purpose,
+            market.event_id,
         ),
     )
     # The forecast event: once per new report (cache hits never get here).

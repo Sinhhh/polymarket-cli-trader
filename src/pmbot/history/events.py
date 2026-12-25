@@ -70,6 +70,7 @@ def forecast_payload(
         # Added for evaluation.
         "report_id": report_id,
         "created_at": created_at,
+        "event_id": market.event_id,
         "category": market.category,
         "end_date": market.end_date,
         "horizon_hours": (end_ts - created_at) / 3600 if end_ts is not None else None,
@@ -311,6 +312,7 @@ def record_resolution(
             "uma_resolution_status": m.uma_resolution_status,
             "yes_price": m.yes.price,
             "no_price": m.no.price,
+            "event_id": m.event_id,
             "category": m.category,
             "end_date": m.end_date,
         },
