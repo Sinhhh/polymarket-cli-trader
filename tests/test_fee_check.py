@@ -66,7 +66,6 @@ def test_classifies_every_tradable_market(markets: list[Any]) -> None:
 
 
 def test_the_order_path_uses_the_same_check(markets: list[Any]) -> None:
-    # conftest stubs fee_schedule_mismatch for other tests; call the real one
     assert clob_fees.check_fee_schedule(markets[0]).verified
     assert clob_fees.check_fee_schedule(markets[2]).detail is not None
 

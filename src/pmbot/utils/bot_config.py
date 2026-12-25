@@ -38,6 +38,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.liquidity_haircut": 0.5,
     "risk.max_book_age_seconds": 30,  # an order book older than this is not used to size
     "risk.max_quote_gap": 0.02,  # warn when the Gamma quote and the CLOB best ask differ by more
+    "risk.max_mark_age_seconds": 300,  # an open paper position is priced again on its book after this
     "risk.max_snapshot_age_seconds": 300,  # a risk snapshot older than this never approves a BUY
     "risk.wallet_index_lag_seconds": 300,  # live buys this recent count even if the wallet does not show them yet
     "orders.unknown_grace_seconds": 120,  # sync marks an unknown order rejected when the exchange has no trace of it after this
@@ -78,9 +79,11 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.paper": False,  # pmbot run --paper places and closes paper positions on its own (roadmap v0.11)
     "autonomy.max_entries_per_cycle": 2,  # new runtime positions per cycle
     "autonomy.max_entries_per_day": 5,  # new runtime positions per UTC day
+    "autonomy.max_held_refreshes_per_day": 6,  # research runs per UTC day on positions already held
     "autonomy.max_open_positions": 10,  # open runtime positions (also bounded by risk.max_positions)
     "autonomy.min_net_edge": 0.05,  # net edge at the walked price to open (never below risk.min_edge_threshold)
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
+    "autonomy.max_entry_slippage": 0.02,  # an entry decided again because the book moved may raise its limit by at most this
     "autonomy.max_exit_slippage": 0.02,  # an exit walked VWAP this far below the review's value is refused (book moved)
 }
 
@@ -138,15 +141,18 @@ SETTING_RANGES: dict[str, Range] = {
     "risk.liquidity_haircut": _FRACTION,
     "risk.max_book_age_seconds": _POSITIVE,
     "risk.max_quote_gap": _FRACTION,
+    "risk.max_mark_age_seconds": _POSITIVE,
     "risk.max_snapshot_age_seconds": _POSITIVE,
     "risk.wallet_index_lag_seconds": _NON_NEGATIVE,
     "orders.unknown_grace_seconds": _NON_NEGATIVE,
     "orders.max_sync_age_seconds": _POSITIVE,
     "autonomy.max_entries_per_cycle": _COUNT0,
     "autonomy.max_entries_per_day": _COUNT0,
+    "autonomy.max_held_refreshes_per_day": _COUNT0,
     "autonomy.max_open_positions": _COUNT0,
     "autonomy.min_net_edge": _PROB,
     "autonomy.max_prepare_age_seconds": _POSITIVE,
+    "autonomy.max_entry_slippage": _PROB,
     "autonomy.max_exit_slippage": _PROB,
     "mandate.max_shares_per_order": _POSITIVE,
     "mandate.max_notional_per_order": _POSITIVE,

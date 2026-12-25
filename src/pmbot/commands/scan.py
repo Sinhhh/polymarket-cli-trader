@@ -13,6 +13,7 @@ from ..db import now_sec
 from ..db.repo import insert_alert, latest_edges
 from ..history.events import record_scan_signal
 from ..history.store import history_enabled
+from ..polymarket.fresh import fresh_markets
 from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import list_top_markets
 from ..polymarket.types import PmMarket
@@ -21,6 +22,7 @@ from ..research import (
     create_research_provider,
     daily_room,
     latest_report,
+    record_quote_after,
     research_budget_problem,
     subject_from_market,
 )
@@ -151,6 +153,7 @@ def run_scan(
         markets={m.id: m for m in candidates},
     )
 
+    fresh_ids: set[str] = set()  # researched now: priced on a second read
     reports: dict[str, ResearchReport] = {}
     stale: dict[str, str] = {}
     to_research: list[PmMarket] = []
@@ -252,8 +255,9 @@ def run_scan(
                     not_started.append(m)
                     continue
                 reports[m.id] = store_pair(
-                    db, m, provider, pr, market_probability(m), mode
+                    db, m, provider, pr, market_probability(m), mode, observed_by
                 )
+                fresh_ids.add(m.id)
                 result.researched += 1
         for m in not_started:
             result.skipped.append(
@@ -263,10 +267,35 @@ def run_scan(
                 }
             )
 
+    # Research takes minutes. What it found is priced on the market as it is now,
+    # and without a new quote there is no edge, no alert and no entry (§3.1).
+    reread = fresh_markets(sorted(fresh_ids))
+    reread_by = now_sec()
     for m in candidates:
         r = reports.get(m.id)
         if not r:
             continue
+        if m.id in fresh_ids:
+            now_m = reread.markets.get(m.id)
+            now_t = market_timing(now_m) if now_m else None
+            if now_m is None or (now_t and not now_t.research_allowed):
+                result.markets.pop(m.id)
+                result.skipped.append(
+                    {
+                        "market": m.slug or m.id,
+                        "reason": (
+                            f"{now_t.status}: {now_t.reason}"
+                            if now_t
+                            else f"no quote after the research ({reread.error or 'not returned'})"
+                        ),
+                    }
+                )
+                continue
+            m = result.markets[m.id] = now_m
+            record_quote_after(db, r.id, market_probability(m))
+            why = cache_stale_reason(r, market_probability(m))
+            if why:
+                stale[m.id] = why
         edge = compute_edge(m, r.probability_yes, r.evidence_grade)
         if not edge:
             result.skipped.append({"market": m.slug or m.id, "reason": "no price"})
@@ -284,7 +313,7 @@ def run_scan(
                 r,
                 market_prob=edge.market_prob,
                 edge=edge.edge,
-                observed_by=observed_by,
+                observed_by=reread_by if m.id in fresh_ids else observed_by,
             )
         result.rows.append(
             ScanRow(

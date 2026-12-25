@@ -14,8 +14,8 @@ A forecast is scored only when all of these hold:
   end may have seen the result (an in-play match, an announced winner), so such
   forecasts are reported apart and never scored.
 
-The market baseline is `market_prob_at`, the market price recorded when the
-report was made (before research ran). Forecasts without one are left out of
+The market baseline is `market_prob_after`, the price once the research was done,
+else (older reports) `market_prob_at`, the price before it ran. Forecasts without one are left out of
 the model-vs-market comparison and counted.
 
 This measures forecasting skill, not trading performance: it ignores spreads,
@@ -89,6 +89,17 @@ class ForecastRecord:
     complete: bool = True
     hash_key: tuple[str | None, ...] = ()
     resolution_flags: list[dict[str, Any]] = field(default_factory=list)
+    market_prob_after: float | None = None  # the market once the research was done
+
+    @property
+    def market_baseline(self) -> float | None:
+        """What the market is scored on: its price after the research when it was
+        recorded, since the model could read news up to then (v0.11.1 §3.4)."""
+        return (
+            self.market_prob_at
+            if self.market_prob_after is None
+            else self.market_prob_after
+        )
 
     @property
     def horizon_hours(self) -> float | None:
@@ -205,7 +216,7 @@ def load_forecasts(
     }
 
     sql = """SELECT id, market_id, slug, provider, model, model_prob, confidence, evidence_grade,
-                    market_prob_at, raw_json, created_at, research_mode, shadow, ab_pair
+                    market_prob_at, raw_json, created_at, research_mode, shadow, ab_pair, market_prob_after
              FROM research_reports"""
     where: list[str] = [] if include_shadows else ["shadow = 0"]
     params: tuple[Any, ...] = ()
@@ -259,6 +270,7 @@ def load_forecasts(
             resolution_observed_at=observed if isinstance(observed, int) else None,
             resolution_source=source,
             split=payout == 0.5,
+            market_prob_after=r[14],
             timing=(m.get("timing") or {}).get("status"),
             event_start_ts=_ts((m.get("timing") or {}).get("event_start")),
             **_mode_fields(r[11], r[12], r[13], raw),
@@ -316,9 +328,9 @@ def _f(recs: Iterable[ForecastRecord]) -> list[Forecast]:
 
 def _fm(recs: Iterable[ForecastRecord]) -> list[Forecast]:
     return [
-        Forecast(r.market_prob_at, r.outcome)
+        Forecast(r.market_baseline, r.outcome)
         for r in recs
-        if r.outcome is not None and r.market_prob_at is not None
+        if r.outcome is not None and r.market_baseline is not None
     ]
 
 
@@ -354,13 +366,13 @@ def cluster_bootstrap(
 
 
 def _skill(recs: list[ForecastRecord]) -> float | None:
-    paired = [r for r in recs if r.market_prob_at is not None]
+    paired = [r for r in recs if r.market_baseline is not None]
     return skill_score(brier_score(_f(paired)), brier_score(_fm(paired)))
 
 
 def score_cohort(name: str, recs: list[ForecastRecord]) -> CohortMetrics:
     fs = _f(recs)
-    paired = [r for r in recs if r.market_prob_at is not None]
+    paired = [r for r in recs if r.market_baseline is not None]
     bm_p, bk = brier_score(_f(paired)), brier_score(_fm(paired))
     return CohortMetrics(
         cohort=name,
@@ -575,6 +587,9 @@ class Overview:
     excluded_post_scheduled_end: int
     legacy_outcome_labels: int  # outcome from edge history, no recorded close time
     without_market_baseline: int
+    # Scored forecasts by the market price they are compared with.
+    baseline_after_research: int
+    baseline_before_research: int
     excluded_in_play: int = 0  # made after the event started or with a result pending
     excluded_split: int = 0  # the market paid 0.5 a share
 
@@ -620,7 +635,15 @@ def evaluate_forecasts(db: sqlite3.Connection, *, days: float) -> ForecastEvalua
         legacy_outcome_labels=sum(
             1 for r in eligible if r.resolution_source == "legacy_label"
         ),
-        without_market_baseline=sum(1 for r in eligible if r.market_prob_at is None),
+        without_market_baseline=sum(1 for r in eligible if r.market_baseline is None),
+        baseline_after_research=sum(
+            1 for r in eligible if r.market_prob_after is not None
+        ),
+        baseline_before_research=sum(
+            1
+            for r in eligible
+            if r.market_prob_after is None and r.market_prob_at is not None
+        ),
         excluded_in_play=count["in_play"],
         excluded_split=count["split"],
     )
@@ -705,6 +728,7 @@ CSV_COLUMNS = (
     "model",
     "horizon_hours",
     "timing",
+    "market_prob_after",
 )
 
 

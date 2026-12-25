@@ -95,9 +95,3 @@ def check_fee_schedule(market: PmMarket) -> FeeCheck:
         f"Gamma fee schedule (rate {gamma.rate:g}, exponent {gamma.exponent:g}) "
         f"differs from the CLOB's (rate {clob.rate:g}, exponent {clob.exponent:g})",
     )
-
-
-def fee_schedule_mismatch(market: PmMarket) -> str | None:
-    """None when the Gamma schedule pmbot sizes with matches the CLOB's; else why
-    it cannot be trusted. Never raises."""
-    return check_fee_schedule(market).detail

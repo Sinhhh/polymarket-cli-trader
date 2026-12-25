@@ -2,8 +2,8 @@
 
 For a held side with model probability q, holding is worth q per share at
 resolution; selling now is worth what the bids pay. So
-    hold_edge = q − gross liquidation VWAP
-compares the two. The review only reads: it never places an order, and its
+    hold_edge = q − liquidation VWAP, net of the taker fee
+compares the two. With an unknown fee schedule nothing is called an EXIT. The review only reads: it never places an order, and its
 suggested command is a marketable sell whose price execute_order() works out
 from a fresh book when (and if) the user runs it.
 
@@ -29,6 +29,7 @@ from ..polymarket.types import PmMarket, PmOrderBook
 from ..research import (
     ResearchBudgetExceededError,
     daily_room,
+    exit_stale_reason,
     get_research,
     research_budget_problem,
 )
@@ -76,19 +77,23 @@ class ReviewRow:
     uncertain: bool = False  # HOLD whose edge vanishes at the low end of the range
     best_bid: float | None = None
     gross_vwap: float | None = None
+    net_vwap: float | None = None  # after the taker fee; None: fee unknown
+    exit_fee: float | None = None
     liquidatable_shares: float | None = None
     unliquidated_shares: float | None = None
     est_pnl: float | None = None  # on the liquidatable shares only, gross of fees
     model_prob_held: float | None = None
     prob_low_held: float | None = None
     prob_high_held: float | None = None
-    hold_edge: float | None = None
+    hold_edge: float | None = None  # net of the exit fee; None when it is unknown
+    gross_hold_edge: float | None = None
     hold_edge_low: float | None = None
     report_created_at: int | None = None
     report_stale_reason: str | None = None
     expected_end: str | None = None
     hours_to_end: float | None = None
-    book_at: float | None = None
+    book_at: float | None = None  # when the book was fetched
+    last_change_at: float | None = None  # its last change, by the exchange's clock
     invalidation: list[str] = field(default_factory=list)
     suggested_command: str | None = None
     suggestion_blocked: str | None = None
@@ -193,11 +198,12 @@ def review_position(
     # Liquidation numbers are shown whenever there is a book, whatever the action.
     if liq is not None:
         row.best_bid, row.gross_vwap = liq.best_bid, liq.gross_vwap
+        row.net_vwap, row.exit_fee = liq.net_vwap, liq.exit_fee
         row.liquidatable_shares, row.unliquidated_shares = (
             liq.liquidatable_shares,
             liq.unliquidated_shares,
         )
-        row.book_at = liq.book_at
+        row.book_at, row.last_change_at = liq.book_at, liq.last_change_at
         if liq.liquidatable_shares > 0:
             row.est_pnl = liq.gross_proceeds - liq.liquidatable_shares * row.avg_price
 
@@ -218,14 +224,16 @@ def review_position(
     q, lo, hi = _held_view(report, side)
     row.model_prob_held, row.prob_low_held, row.prob_high_held = q, lo, hi
     if liq is not None and liq.gross_vwap is not None:
-        row.hold_edge = q - liq.gross_vwap
-        row.hold_edge_low = (lo - liq.gross_vwap) if lo is not None else None
+        row.gross_hold_edge = q - liq.gross_vwap
+        if liq.net_vwap is not None:
+            row.hold_edge = q - liq.net_vwap
+            row.hold_edge_low = (lo - liq.net_vwap) if lo is not None else None
     if report.stale_reason:
         stale = f"report is stale: {report.stale_reason}"
         return done("REFRESH", f"{blocked}; {stale}" if blocked else stale)
 
     # 6: can it be sold at all?
-    if liq is None or row.hold_edge is None:
+    if liq is None or row.gross_hold_edge is None:
         why = (
             f"order book unavailable ({book_error})"
             if book_error
@@ -233,20 +241,35 @@ def review_position(
         )
         return done("NO EXIT LIQUIDITY", why)
 
-    edge = row.hold_edge
+    # With an unknown fee the gross edge is a lower bound: a fee only makes
+    # selling worse. It can show that holding is right, never that selling is.
+    fee_known = row.hold_edge is not None
+    edge = row.hold_edge if row.hold_edge is not None else row.gross_hold_edge
     range_txt = (
         f", range {lo * 100:.0f}–{hi * 100:.0f}%"
         if lo is not None and hi is not None
         else ""
     )
-    value_txt = f"model {q * 100:.0f}%{range_txt} vs sell ~{fmt_price(liq.gross_vwap)}"
+    value_txt = (
+        f"model {q * 100:.0f}%{range_txt} vs sell ~{fmt_price(liq.gross_vwap)}"
+        + (
+            f", {fmt_price(liq.net_vwap)} net of fee"
+            if liq.exit_fee
+            else "" if fee_known else ", exit fee unknown"
+        )
+    )
 
     # 7–8: exit, or reassess a thin edge. Not called "take profit": the position
     # may well be at a loss against its entry price.
-    exit_now = edge < -num_setting("review.exit_edge_buffer") - 1e-9
+    exit_now = fee_known and edge < -num_setting("review.exit_edge_buffer") - 1e-9
     if exit_now or edge < num_setting("review.min_hold_edge") - 1e-9:
         if exit_now:
             done("EXIT", f"selling beats holding by {-edge * 100:.1f}pp ({value_txt})")
+        elif not fee_known:
+            done(
+                "REASSESS",
+                f"the exit fee is unknown, so selling cannot be judged ({value_txt})",
+            )
         else:
             done("REASSESS", f"only {edge * 100:+.1f}pp left for holding ({value_txt})")
         if shadow:
@@ -318,7 +341,7 @@ def build_review(
             limitations=[
                 "Shadow positions are hypothetical: one per market, opened from each analyze decision that passed the risk gates. No order was placed and nothing here places one.",
                 "They cover only markets someone analyzed, so a selection effect remains.",
-                "Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.",
+                "Prices are an order-book snapshot; Net is after the taker fee, P&L is before it. A fill is not guaranteed.",
             ],
         )
     else:
@@ -328,7 +351,7 @@ def build_review(
             rows=[],
             limitations=[
                 "Positions from pmbot's local ledger only, not every position in the wallet.",
-                "Prices are an order-book snapshot, gross of fees; a fill is not guaranteed.",
+                "Prices are an order-book snapshot; Net is after the taker fee, P&L is before it. A fill is not guaranteed.",
             ],
         )
     if not paper and not shadow:
@@ -407,10 +430,12 @@ def build_review(
     # One book per held token.
     books: dict[str, PmOrderBook | None] = {}
     book_errors: dict[str, str] = {}
+    fetched_at: dict[str, int] = {}
     for p in positions:
         if p["market_id"] in open_markets and p["asset_id"] not in books:
             try:
                 books[p["asset_id"]] = fetch_order_book(p["asset_id"])
+                fetched_at[p["asset_id"]] = now_sec()
             except Exception as err:  # noqa: BLE001
                 books[p["asset_id"]] = None
                 book_errors[p["asset_id"]] = f"{type(err).__name__}: {err}"[:160]
@@ -423,20 +448,38 @@ def build_review(
     for p in positions:
         market = fetch.markets.get(p["market_id"])
         book = books.get(p["asset_id"])
-        liq = estimate_liquidation(book, p["shares"]) if book is not None else None
-        data.rows.append(
-            review_position(
-                p,
-                market,
-                reports.get(p["market_id"]),
-                liq,
-                paper=paper,
-                now=now,
-                shadow=shadow,
-                market_error=fetch.error if market is None else None,
-                book_error=book_errors.get(p["asset_id"]),
+        liq = (
+            estimate_liquidation(
+                book,
+                p["shares"],
+                fetched_at.get(p["asset_id"]),
+                fee=market.fee if market is not None else None,
             )
+            if book is not None
+            else None
         )
+        report = reports.get(p["market_id"])
+        expired = False
+        if market is not None and report is not None and report.stale_reason:
+            # Good enough to judge a position already held, for a day (§5.1).
+            why = exit_stale_reason(report, market_probability(market), now)
+            expired = why is None
+            report = report.model_copy(update={"stale_reason": why})
+        row = review_position(
+            p,
+            market,
+            report,
+            liq,
+            paper=paper,
+            now=now,
+            shadow=shadow,
+            market_error=fetch.error if market is None else None,
+            book_error=book_errors.get(p["asset_id"]),
+        )
+        if expired and row.report_id is not None:
+            row.report_stale_reason = "expired"
+            row.reason += "; report expired, still used for exits"
+        data.rows.append(row)
     return data
 
 
@@ -489,6 +532,7 @@ def render_review(d: ReviewData) -> str:
             Column("Entry", "right"),
             Column("Best bid", "right"),
             Column("VWAP", "right"),
+            Column("Net", "right"),
             Column("Est. P&L", "right"),
             Column("Model (range)", "right"),
             Column("Action"),
@@ -502,6 +546,7 @@ def render_review(d: ReviewData) -> str:
                 fmt_price(r.avg_price),
                 fmt_price(r.best_bid),
                 _vwap_cell(r),
+                fmt_price(r.net_vwap),
                 fmt_signed_usd(r.est_pnl),
                 _model_cell(r),
                 _ACTION_COLOR.get(r.action, str)(

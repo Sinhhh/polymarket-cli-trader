@@ -165,10 +165,13 @@ def record_review(
             "uncertain": row.uncertain,
             "best_bid": row.best_bid,
             "gross_vwap": row.gross_vwap,
+            "net_vwap": row.net_vwap,
+            "exit_fee": row.exit_fee,
+            "gross_hold_edge": row.gross_hold_edge,
             "liquidatable_shares": row.liquidatable_shares,
             "unliquidated_shares": row.unliquidated_shares,
             "est_pnl_gross": row.est_pnl,
-            "book_at": row.book_at,  # exchange timestamp of the book
+            "book_at": row.last_change_at,  # exchange timestamp of the book
             "book_fetched_at": data_at,
             "snapshot_id": snapshot_id,
             "slippage_assumption": SUGGESTED_SLIPPAGE,

@@ -14,6 +14,7 @@ from typing import Any
 from ..db import now_sec
 from ..db.repo import (
     SnapshotMode,
+    baseline_snapshot,
     get_latest_snapshot,
     insert_risk_snapshot,
     max_portfolio_value,
@@ -103,15 +104,24 @@ def paper_epoch_start(db: sqlite3.Connection) -> int:
 
 
 def take_snapshot(
-    db: sqlite3.Connection, b: PmBalance, mode: SnapshotMode
+    db: sqlite3.Connection,
+    b: PmBalance,
+    mode: SnapshotMode,
+    *,
+    fee_incomplete: bool = False,
 ) -> dict[str, Any]:
     """Record a snapshot of one account: drawdown is measured from that account's
-    high-water mark; daily P&L against its earliest snapshot in the last 24h.
+    high-water mark. Daily P&L: paper, see baseline_snapshot; live, against its
+    earliest snapshot in the last 24h.
     Both only count snapshots of the current paper epoch (see paper_epoch_start)."""
     epoch = paper_epoch_start(db) if mode == "paper" else 0
     hwm = max(b.portfolio_value, max_portfolio_value(db, mode, epoch) or 0)
-    window = snapshots_since(db, now_sec() - 86_400, mode, epoch)
-    first = window[0]["portfolio_value"] if window else None
+    if mode == "paper":
+        base = baseline_snapshot(db, now_sec(), mode, epoch)
+        first = base["portfolio_value"] if base else None
+    else:
+        window = snapshots_since(db, now_sec() - 86_400, mode, epoch)
+        first = window[0]["portfolio_value"] if window else None
     daily_pnl = b.portfolio_value - first if first is not None else 0.0
     dd_current = (hwm - b.portfolio_value) / hwm if hwm > 0 else 0.0
     prev = get_latest_snapshot(db, mode)
@@ -129,6 +139,8 @@ def take_snapshot(
         "positions_count": b.open_positions,
         "circuit_breaker_on": 0,
         "mode": mode,
+        "valuation": "bids" if mode == "paper" else None,
+        "fee_incomplete": int(fee_incomplete) if mode == "paper" else None,
     }
     snap_id = insert_risk_snapshot(db, snap)
     status = check_circuit_breaker(db, mode)
@@ -136,4 +148,4 @@ def take_snapshot(
         db.execute(
             "UPDATE risk_snapshots SET circuit_breaker_on = 1 WHERE id = ?", (snap_id,)
         )
-    return {**snap, "circuit_breaker_on": 1 if status.active else 0}
+    return {**snap, "id": snap_id, "circuit_breaker_on": 1 if status.active else 0}

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from . import now_sec, start_of_utc_day
 
@@ -263,6 +263,7 @@ class OpenFill(TypedDict):
     paper: bool
     model_prob: float | None
     market_prob: float | None
+    timestamp: NotRequired[int]  # the fill's own time; now when not given
 
 
 def apply_buy_fill(db: sqlite3.Connection, f: OpenFill) -> Row:
@@ -292,7 +293,7 @@ def apply_buy_fill(db: sqlite3.Connection, f: OpenFill) -> Row:
             f["shares"],
             f["price"],
             1 if f["paper"] else 0,
-            now_sec(),
+            f.get("timestamp") or now_sec(),
             f["model_prob"],
             f["market_prob"],
         ),
@@ -356,7 +357,12 @@ _SNAP_COLS = (
     "positions_count",
     "circuit_breaker_on",
     "mode",
+    "valuation",
+    "fee_incomplete",
 )
+# A paper snapshot counts only when its positions were valued on their bids.
+# Those from before 0.11.2 valued them at cost: another scale (v0.11.1 §7.3).
+_COUNTS = "(mode = 'live' OR valuation IS NOT NULL)"
 
 SnapshotMode = Literal["paper", "live"]
 
@@ -379,7 +385,7 @@ def insert_risk_snapshot(db: sqlite3.Connection, s: Row) -> int:
 def get_latest_snapshot(db: sqlite3.Connection, mode: SnapshotMode) -> Row | None:
     return _one(
         db,
-        "SELECT * FROM risk_snapshots WHERE mode = ? ORDER BY timestamp DESC, id DESC LIMIT 1",
+        f"SELECT * FROM risk_snapshots WHERE mode = ? AND {_COUNTS} ORDER BY timestamp DESC, id DESC LIMIT 1",
         (mode,),
     )
 
@@ -395,11 +401,45 @@ def snapshots_since(
     )
 
 
+class AccountUnknownError(RuntimeError):
+    """What the account is worth now cannot be told: nothing new is opened."""
+
+
+def baseline_snapshot(
+    db: sqlite3.Connection, now: int, mode: SnapshotMode, after_id: int = 0
+) -> Row | None:
+    """What the day's P&L is measured from: the latest snapshot at least 24 h old,
+    however old, or the account's first one while it is younger than that. So a gap
+    in the snapshots never hides a loss (v0.11.1 §7.1). None: no snapshot yet."""
+    where = f"mode = ? AND id > ? AND {_COUNTS}"
+    if (
+        _one(
+            db, f"SELECT 1 FROM risk_snapshots WHERE {where} LIMIT 1", (mode, after_id)
+        )
+        is None
+    ):
+        return None
+    r = _one(
+        db,
+        f"SELECT * FROM risk_snapshots WHERE {where} AND portfolio_value IS NOT NULL AND timestamp <= ?"
+        " ORDER BY timestamp DESC, id DESC LIMIT 1",
+        (mode, after_id, now - 86_400),
+    ) or _one(
+        db,
+        f"SELECT * FROM risk_snapshots WHERE {where} AND portfolio_value IS NOT NULL"
+        " ORDER BY timestamp ASC, id ASC LIMIT 1",
+        (mode, after_id),
+    )
+    if r is None:
+        raise AccountUnknownError(f"the {mode} account's snapshots cannot be read")
+    return r
+
+
 def max_portfolio_value(
     db: sqlite3.Connection, mode: SnapshotMode, after_id: int = 0
 ) -> float | None:
     v = db.execute(
-        "SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ?",
+        f"SELECT MAX(portfolio_value) FROM risk_snapshots WHERE mode = ? AND id > ? AND {_COUNTS}",
         (mode, after_id),
     ).fetchone()[0]
     return None if v is None else float(v)

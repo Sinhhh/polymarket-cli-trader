@@ -59,13 +59,23 @@ def current_epoch_id(db: sqlite3.Connection) -> int | None:
     return int(r[0]) if r else None
 
 
+class DatabaseBusyError(sqlite3.OperationalError):
+    """Another writer held the database for the whole wait: the transaction
+    never began, so nothing was written."""
+
+
 @contextmanager
 def atomic(db: sqlite3.Connection) -> Iterator[None]:
     """One transaction (the connection is in autocommit mode). Nests as a no-op."""
     if db.in_transaction:
         yield
         return
-    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as e:
+        if "locked" in str(e) or "busy" in str(e):
+            raise DatabaseBusyError(str(e)) from e
+        raise
     try:
         yield
     except BaseException:
@@ -209,6 +219,7 @@ def record_fill(
                     "paper": paper,
                     "model_prob": o["model_prob"],
                     "market_prob": o["market_prob"],
+                    "timestamp": ts,
                 },
             )
             if opened and pos is not None:

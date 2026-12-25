@@ -27,7 +27,7 @@ BIDS = [("0.43", "10"), ("0.42", "20"), ("0.40", "50")]
 
 def req(**over: Any) -> OrderRequest:
     base: dict[str, Any] = {
-        "market": make_market(),
+        "market": over.get("market") or make_market(),
         "side": "yes",
         "action": "buy",
         "shares": 20,

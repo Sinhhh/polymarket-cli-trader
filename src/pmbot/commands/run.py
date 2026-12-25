@@ -208,6 +208,7 @@ def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
 
 
 def step_review(db: sqlite3.Connection) -> dict[str, int]:
+    from ..autonomy.steps import record_unreviewed
     from ..history.review import record_review
     from .review import FetchedBook, build_review
 
@@ -222,6 +223,7 @@ def step_review(db: sqlite3.Connection) -> dict[str, int]:
         counts[name] = len(data.rows)
         if not shadow:
             _cycle().review_rows = list(data.rows)  # the exits step reads them
+            record_unreviewed(db, _cycle())
     return counts
 
 
@@ -235,6 +237,12 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
     from ..autonomy.steps import step_reconcile as reconcile_step
 
     return reconcile_step(db)
+
+
+def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
+    from ..autonomy.steps import step_held_refresh as refresh_step
+
+    return refresh_step(db)
 
 
 def step_exits(db: sqlite3.Connection) -> dict[str, int]:
@@ -303,18 +311,20 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
 
 Step = tuple[str, Callable[[sqlite3.Connection], dict[str, int]]]
 
-# Recover first, then settle; exits before entries (roadmap v0.11 §3). Exits
-# and entries run only with autonomy.paper on: otherwise the cycle is v0.10's
+# Recover first, then settle; what is held is researched before it is reviewed,
+# and exits come before entries (roadmap v0.11 §3, v0.11.1 §5.1). Held refresh,
+# exits and entries run only with autonomy.paper on: otherwise the cycle is v0.10's
 # plus reconcile.
 STEPS: list[Step] = [
     ("reconcile", step_reconcile),
     ("settlements", step_settlements),
+    ("held_refresh", step_held_refresh),
     ("review", step_review),
     ("exits", step_exits),
     ("scan", step_scan),
     ("entries", step_entries),
 ]
-AUTONOMY_STEPS = frozenset({"exits", "entries"})
+AUTONOMY_STEPS = frozenset({"held_refresh", "exits", "entries"})
 
 
 @dataclass

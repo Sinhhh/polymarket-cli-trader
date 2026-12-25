@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
-from ..db.repo import fees_paid_since, get_open_positions, settled_positions
+from ..db.repo import (
+    AccountUnknownError,
+    fees_paid_since,
+    get_open_positions,
+    settled_positions,
+)
 from ..polymarket.types import PmBalance
 from ..risk.circuit_breaker import take_snapshot
 from ..utils.bot_config import num_setting
 from ..utils.env import has_trading_keys
+from .valuation import value_positions
 
 
 @dataclass
@@ -16,11 +22,15 @@ class Bankroll:
     available: float
     source: Literal["live", "paper", "hypothetical"]
     balance: PmBalance | None = None
+    # Paper only: why the account has no value now. `balance` then holds the
+    # positions at cost, no snapshot was written, and BUYs are refused.
+    problem: str | None = None
 
 
 def paper_balance(db: sqlite3.Connection) -> PmBalance:
-    """Paper account: starting bankroll + realized paper P&L − fees paid − capital
-    in open paper positions."""
+    """Paper cash: starting bankroll + realized paper P&L − fees paid − capital in
+    open paper positions. No network: the positions are at cost here, and
+    get_bankroll values them."""
     start = num_setting("paper.bankroll")
     open_ = get_open_positions(db, True)
     realized_closed = db.execute(
@@ -43,8 +53,19 @@ def paper_balance(db: sqlite3.Connection) -> PmBalance:
 def get_bankroll(db: sqlite3.Connection, paper: bool) -> Bankroll:
     if paper:
         b = paper_balance(db)
+        v = value_positions(db)
+        if v.value is None:
+            return Bankroll(max(0.0, b.cash), "paper", b, v.problem)
+        b = replace(b, positions_value=v.value, portfolio_value=b.cash + v.value)
         # The paper account has its own drawdown / daily P&L history: never the live one.
-        take_snapshot(db, b, "paper")
+        try:
+            snap = take_snapshot(db, b, "paper", fee_incomplete=v.fee_incomplete)
+        except AccountUnknownError as e:
+            return Bankroll(max(0.0, b.cash), "paper", b, str(e))
+        db.executemany(
+            "UPDATE position_marks SET snapshot_id = ? WHERE id = ? AND snapshot_id IS NULL",
+            [(snap["id"], i) for i in v.mark_ids],
+        )
         return Bankroll(max(0.0, b.cash), "paper", b)
     if not has_trading_keys():
         return Bankroll(num_setting("paper.bankroll"), "hypothetical")
@@ -62,4 +83,7 @@ def refresh_risk_snapshot(db: sqlite3.Connection, paper: bool) -> Bankroll:
     Live needs a wallet: without one there is no live account state to judge."""
     if not paper and not has_trading_keys():
         raise RuntimeError("no live wallet is configured")
-    return get_bankroll(db, paper)
+    b = get_bankroll(db, paper)
+    if b.problem:
+        raise AccountUnknownError(b.problem)
+    return b

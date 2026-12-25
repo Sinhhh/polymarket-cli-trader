@@ -7,7 +7,7 @@ Inputs, all point in time:
   `review --shadow --record` (the shadow portfolio). Each holds the shares and
   entry price, the model's value for the side held and its range, the hold edge,
   the action review chose, and the bids then: how many shares they absorb and
-  at what gross VWAP;
+  at what VWAP, gross and (since 0.11.2) net of the taker fee;
 - RESOLUTION events: the verified outcome and the actual close time.
 
 The unit is a position: one (source, position id). Paper, live and shadow
@@ -16,13 +16,14 @@ in more than one. A position is evaluated when its market resolved and it has
 at least one usable observation (point-in-time data, made before the close).
 
 Each rule walks a position's observations in time order and sells at the first
-one that triggers: the liquidatable shares at the recorded VWAP; any shares the
+one that triggers: the liquidatable shares at the recorded net VWAP; any shares the
 bids could not absorb are held to resolution. Rules that read the hold edge
 skip observations without one (no report, stale report, no bids, market
 unavailable). The position replayed is the one first observed: later manual
 buys or sells in the ledger are not followed.
 
-Gross of fees. The recorded VWAP walks the whole visible bid side, while the
+Reviews recorded before 0.11.2 have no net price: they are replayed gross of
+fees, and counted. A review whose exit fee was unknown never sells. The recorded VWAP walks the whole visible bid side, while the
 `sell` review suggests caps slippage at 2¢, so a real exit may sell fewer
 shares. Observations come only as often as review ran, so an exit is late by up
 to one review interval. Small samples prove nothing: see MIN_SAMPLE."""
@@ -51,9 +52,12 @@ class Observation:
     action: str | None
     hold_edge: float | None
     hold_edge_low: float | None
-    gross_vwap: float | None
+    # What a share sold for: net of the fee; gross for reviews from before net
+    # prices were recorded; None when the fee was unknown.
+    sell_price: float | None
     liquidatable_shares: float
     timing: str | None
+    gross_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,12 +148,12 @@ def replay(rule: Rule, p: Position) -> Outcome:
     payout = p.payout_held
     assert payout is not None
     for o in p.observations:
-        if o.gross_vwap is None or o.liquidatable_shares <= 0 or not rule.triggers(o):
+        if o.sell_price is None or o.liquidatable_shares <= 0 or not rule.triggers(o):
             continue
         sold = min(o.liquidatable_shares, p.shares)
         kept = p.shares - sold
-        pnl = sold * o.gross_vwap + kept * payout - p.cost
-        return Outcome(rule.name, p, o.at, o.event_id, o.gross_vwap, sold, pnl)
+        pnl = sold * o.sell_price + kept * payout - p.cost
+        return Outcome(rule.name, p, o.at, o.event_id, o.sell_price, sold, pnl)
     return Outcome(rule.name, p, pnl=p.hold_pnl or 0.0)
 
 
@@ -271,9 +275,10 @@ def load_positions(
                 action=p.get("action"),
                 hold_edge=_num(p.get("hold_edge")),
                 hold_edge_low=_num(p.get("hold_edge_low")),
-                gross_vwap=_num(p.get("gross_vwap")),
+                sell_price=_num(p.get("net_vwap" if "net_vwap" in p else "gross_vwap")),
                 liquidatable_shares=_num(p.get("liquidatable_shares")) or 0.0,
                 timing=p.get("timing"),
+                gross_only="net_vwap" not in p,
             )
         )
     for pos in by_key.values():
@@ -322,6 +327,11 @@ def run_exit_backtest(
                 results=results,
             )
         )
+        gross = sum(o.gross_only for p in done for o in p.observations)
+        if gross:
+            bt.warnings.append(
+                f"{source}: {gross} observation(s) from before 0.11.2 are replayed gross of fees."
+            )
         if len(done) < MIN_SAMPLE:
             bt.warnings.append(
                 f"{source}: only {len(done)} resolved position(s) (fewer than {MIN_SAMPLE}): "

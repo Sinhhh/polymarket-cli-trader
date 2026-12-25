@@ -165,7 +165,8 @@ class TestShadowReview:
         a, b = to_jsonable(plain.data), to_jsonable(recorded.data)
 
         def strip(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            return [{k: v for k, v in r.items() if k != "book_at"} for r in rows]
+            times = ("book_at", "last_change_at")
+            return [{k: v for k, v in r.items() if k not in times} for r in rows]
 
         assert strip(a["rows"]) == strip(b["rows"])
         assert [n for n in b["notes"] if not n.startswith("Recorded")] == a["notes"]

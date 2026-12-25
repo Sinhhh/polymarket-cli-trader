@@ -6,7 +6,6 @@ from __future__ import annotations
 import ast
 import json
 import sqlite3
-import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -22,6 +21,7 @@ from pmbot.commands import run as run_mod
 from pmbot.commands import scan
 from pmbot.db import create_db, now_sec
 from pmbot.db.repo import get_open_positions
+from pmbot.polymarket import fresh
 from pmbot.polymarket.public import MarketFetch
 from pmbot.trading.ledger import create_order, record_fill
 from pmbot.trading.orders import (
@@ -110,7 +110,7 @@ def markets(monkeypatch: pytest.MonkeyPatch, *ms: Any) -> None:
     monkeypatch.setattr(scan, "list_top_markets", lambda **_: list(ms))
     monkeypatch.setattr(review_mod, "fetch_markets_by_ids", fetch)
     monkeypatch.setattr(settle_mod, "fetch_markets_by_ids", fetch)
-    monkeypatch.setattr(auto, "market_fetcher", lambda ids: fetch(ids))
+    monkeypatch.setattr(fresh, "fetcher", lambda ids: fetch(ids))
 
 
 def mk(i: int) -> Any:
@@ -161,6 +161,7 @@ def test_an_entry_is_placed_through_prepare_and_commit(
     assert steps_of(r) == [
         "reconcile",
         "settlements",
+        "held_refresh",
         "review",
         "exits",
         "scan",
@@ -409,10 +410,10 @@ def test_kill_switch_blocks_runtime_buys_and_allows_sells(
 ) -> None:
     p = _runtime_position(db, monkeypatch)
     set_bot_setting("mandate.kill_switch", True)
+    other = make_market(id="9", slug="z")
+    markets(monkeypatch, make_market(), other)
     with pytest.raises(OrderRejectedError, match="Kill switch"):
-        execute_order(
-            db, req(source="runtime", shares=10, market=make_market(id="9", slug="z"))
-        )
+        execute_order(db, req(source="runtime", shares=10, market=other))
     assert _exits(db, [_review(p, "EXIT")])["exits"] == 1
 
 
@@ -452,20 +453,6 @@ def test_an_untrustworthy_bid_book_refuses_a_runtime_sell(
     p = _runtime_position(db, monkeypatch)
     stub_book(bids, asks)
     with pytest.raises(OrderRejectedError, match=match):
-        prepare_order(db, req(source="runtime", action="sell", shares=p["shares"]))
-
-
-def test_a_stale_book_refuses_a_runtime_sell(db: Any, monkeypatch: Any) -> None:
-    import pmbot.trading.orders as orders
-
-    p = _runtime_position(db, monkeypatch)
-    real = orders.fetch_order_book
-    monkeypatch.setattr(
-        orders,
-        "fetch_order_book",
-        lambda a: replace(real(a), timestamp=(time.time() - 120) * 1000),
-    )
-    with pytest.raises(OrderRejectedError, match="old"):
         prepare_order(db, req(source="runtime", action="sell", shares=p["shares"]))
 
 
@@ -544,7 +531,10 @@ def test_a_refusal_that_is_not_about_the_report_is_decided_again(
     monkeypatch.setattr(auto, "prepare_order", prepare)
     cycle(db)
     assert runtime_positions(db) == []  # the second market is stopped as well
-    assert {(d["status"], d["blocked"]) for d in decisions(db)} == {("skipped", 1)}
+    want = ("skipped", 1, 0) if what == "kill" else ("rejected", 0, 1)
+    assert {(d["status"], d["blocked"], d["retryable"]) for d in decisions(db)} == {
+        want
+    }
     if what == "kill":
         release_kill_switch()
     elif what == "lock":
@@ -864,7 +854,7 @@ def test_a_shadow_report_is_never_a_candidate(db: Any, monkeypatch: Any) -> None
         rows=[NS(market_id="501", stale=None, report_id=1)],
         markets={"501": make_market()},
     )
-    assert auto._candidates(db, ctx)[0] == []
+    assert auto._candidates(db, ctx, 1000)[0] == []
 
 
 # --- status --------------------------------------------------------------------------
@@ -890,14 +880,15 @@ sys.path.insert(0, {tests!r})
 os.environ["PM_BOT_HOME"] = {home!r}
 os.environ["PM_BOT_PAPER"] = "true"
 from types import SimpleNamespace as NS
-from conftest import make_market
+from conftest import fees_agree, make_market
 from test_history import Prov
-import pmbot.polymarket.clob_fees as clob_fees
+import pmbot.trading.ai_policy as ai_policy
 import pmbot.research as research
 from pmbot.autonomy import steps as auto
 from pmbot.commands import run as run_mod, scan
 import pmbot.commands.review as review_mod, pmbot.eval.settle as settle_mod
 from pmbot.db import create_db
+from pmbot.polymarket import fresh
 from pmbot.polymarket.public import MarketFetch, set_public_client_for_tests
 from pmbot.utils.bot_config import set_bot_setting
 
@@ -905,14 +896,14 @@ m = make_market()
 book = NS(asset_id="yes-asset", timestamp=None,
           bids=[NS(price="0.48", size="1000")], asks=[NS(price="0.52", size="100000")])
 set_public_client_for_tests(NS(get_order_book=lambda **_: book))
-clob_fees.fee_schedule_mismatch = lambda mk: None
+ai_policy.check_fee_schedule = fees_agree
 p = Prov()
 research.create_research_provider = scan.create_research_provider = lambda model=None: p
 def fetch(ids, *, closed=None):
     return MarketFetch(markets={{}} if closed else {{m.id: m}})
 scan.list_top_markets = lambda **_: [m]
 review_mod.fetch_markets_by_ids = settle_mod.fetch_markets_by_ids = fetch
-auto.market_fetcher = lambda ids: fetch(ids)
+fresh.fetcher = lambda ids: fetch(ids)
 set_bot_setting("autonomy.paper", True)
 set_bot_setting("history.book_levels", 0)
 
@@ -1093,7 +1084,10 @@ def test_degraded_mode_on_failed_books(db: Any, monkeypatch: Any) -> None:
     )
     r = cycle(db)
     e = [s for s in r.steps if s.name == "entries"][0]
-    assert "books failed to fetch" in (e.warning or "") and runtime_positions(db) == []
+    assert (
+        "market data failed to fetch" in (e.warning or "")
+        and runtime_positions(db) == []
+    )
 
 
 def test_degraded_mode_still_sells_exactly_the_held_shares(

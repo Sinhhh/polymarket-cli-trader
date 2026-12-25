@@ -151,7 +151,7 @@ def _paper_portfolio(db: sqlite3.Connection, a: ParsedArgs) -> CommandResult:
         )
     b = bankroll.balance
     assert b is not None
-    mtm = sum(r["value"] for r in rows)
+    equity = None if bankroll.problem else b.portfolio_value
     cal = compute_calibration(db, True)
     lines = [
         c.bold("Paper portfolio"),
@@ -184,7 +184,12 @@ def _paper_portfolio(db: sqlite3.Connection, a: ParsedArgs) -> CommandResult:
             else "No open paper positions."
         ),
         "",
-        f"Cash: {fmt_usd(b.cash)} · Positions (MTM): {fmt_usd(mtm)} · Equity: {fmt_usd(b.cash + mtm)} · Settled: {cal.n} (realized {fmt_signed_usd(cal.realized_pnl)})",
+        f"Cash: {fmt_usd(b.cash)} · Positions (sold into the bids, net of fees): {fmt_usd(b.positions_value) if equity is not None else 'unknown'} · Equity: {fmt_usd(equity) if equity is not None else 'unknown'} · Settled: {cal.n} (realized {fmt_signed_usd(cal.realized_pnl)})",
+        (
+            c.yellow(f"⚠ {bankroll.problem}: no paper BUY until it is known")
+            if bankroll.problem
+            else ""
+        ),
         (
             f"Brier model {_f3(cal.brier_model)} vs market {_f3(cal.brier_market)} · skill {fmt_pct(cal.skill, 1) if cal.skill is not None else '--'}"
             if a.verbose and cal.n
@@ -194,7 +199,8 @@ def _paper_portfolio(db: sqlite3.Connection, a: ParsedArgs) -> CommandResult:
     return CommandResult(
         {
             "balance": asdict(b),
-            "equity": b.cash + mtm,
+            "equity": equity,
+            "problem": bankroll.problem,
             "positions": rows,
             "calibration": asdict(cal),
         },

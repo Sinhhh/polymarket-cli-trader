@@ -18,11 +18,12 @@ from ..history.snapshots import (
     write_market_snapshot,
 )
 from ..history.store import history_enabled
+from ..polymarket.fresh import fresh_market
 from ..polymarket.input import market_url
 from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import fetch_order_book, resolve_market
 from ..polymarket.types import PmMarket
-from ..research import get_research
+from ..research import cache_stale_reason, get_research, record_quote_after
 from ..research.anchoring import anchoring_warning, market_odds_mentions
 from ..research.edge import (
     EdgeSnapshot,
@@ -91,16 +92,34 @@ def analyze_market(
     )
     if not report:
         raise RuntimeError("No research available for this market")
+    reread_problem, moved = None, None
+    if not report.from_cache:
+        # The research took minutes: price it on the market as it is now. Without
+        # a new quote there is no edge and no size (roadmap v0.11.1 §3.1).
+        quote_observed_by = now_sec()
+        again, why = fresh_market(market.id)
+        if again is None:
+            reread_problem = f"the market could not be read again ({why})"
+        else:
+            market, timing = again, market_timing(again)
+            record_quote_after(db, report.id, market_probability(market))
+            moved = cache_stale_reason(report, market_probability(market))
+            if not timing.research_allowed:
+                reread_problem = f"{timing.reason} ({timing.status})"
     # Order books for both outcome tokens, fetched BEFORE the decision: sizing
     # prices on them, and the snapshot records exactly what sizing saw.
     record = history_enabled()
     fetched = (
         fetch_books(market, book_fetcher or fetch_order_book)
-        if is_tradable(market)
+        if is_tradable(market) and reread_problem is None
         else {}
     )
     books = book_records(fetched) if record else {}
-    edge = compute_edge(market, report.probability_yes, report.evidence_grade)
+    edge = (
+        compute_edge(market, report.probability_yes, report.evidence_grade)
+        if reread_problem is None
+        else None
+    )
     # Record every evaluation — a cached report re-marked to today's price is a new data point.
     if edge:
         record_edge(db, market, edge, report.id)
@@ -150,6 +169,14 @@ def analyze_market(
         net_edge=net_edge_at_fill(kelly),
     )
     data.warnings = _warnings(data)
+    if reread_problem:
+        data.warnings.append(
+            f"No edge and no size after the research: {reread_problem}."
+        )
+    elif moved:
+        data.warnings.append(
+            f"The price changed while the research ran: {moved}. An AI order on this report is refused."
+        )
     if timing.status == "TIMING_UNKNOWN":
         data.warnings.append(
             "Timing unknown: no event start or scheduled end, so pmbot cannot tell "
