@@ -53,6 +53,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "research.effort": "high",
     "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend)
     "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
+    "research.search": "provider",  # Claude only: provider = Anthropic's web search tool (paid per search); tavily = Tavily results in the prompt
+    "research.tavily_depth": "advanced",  # advanced (2 Tavily credits a search) or basic (1)
     "research.ab_fraction": 0,  # share of research runs also run in the other mode as a shadow, for the A/B comparison (0 = off)
     "research.ab_read_every_days": 30,  # backtest --mode ab --record: at most one recorded read per this many days (roadmap v0.9 §9.7)
     "runtime.scan_limit": 20,  # pmbot run --paper: markets per scan
@@ -326,6 +328,8 @@ def pinned_settings() -> Iterator[None]:
 # Text settings that only take one of a few values.
 SETTING_CHOICES: dict[str, tuple[str, ...]] = {
     "research.mode": ("single", "roles"),
+    "research.search": ("provider", "tavily"),
+    "research.tavily_depth": ("basic", "advanced"),
 }
 
 

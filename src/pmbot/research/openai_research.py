@@ -10,22 +10,23 @@ from typing import Any
 
 from openai import OpenAI
 
-from ..db import now_sec
 from ..llm.providers import ResolvedProvider
 from .evidence import research_output
 from .prompt import RESEARCH_SYSTEM_PROMPT, evidence_block, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
-    EvidenceItem,
     JsonCall,
     ResearchOutput,
     ResearchSubject,
     Usage,
 )
-from .web_search import WebResult, tavily_search
-
-RESULTS_PER_QUERY = 5
-MAX_RESULTS = 10
+from .web_search import (
+    RESEARCH_QUERIES,
+    WebResult,
+    as_evidence,
+    gather,
+    research_queries,
+)
 
 
 def openai_client(p: ResolvedProvider) -> OpenAI:
@@ -35,10 +36,6 @@ def openai_client(p: ResolvedProvider) -> OpenAI:
         if p.base_url
         else OpenAI(api_key=api_key)
     )
-
-
-def research_queries(subject: ResearchSubject) -> list[str]:
-    return [subject.question, f"{subject.event_title or subject.question} latest news"]
 
 
 class OpenAiCompatibleResearchProvider:
@@ -54,26 +51,6 @@ class OpenAiCompatibleResearchProvider:
     def worst_case(self, max_searches: int) -> Usage:
         return Usage(llm_calls=1, web_searches=max_searches if self._searching() else 0)
 
-    def _search(self, queries: list[str]) -> tuple[list[WebResult], int]:
-        """Tavily results for the queries (deduplicated), and how many queries ran."""
-        if not self._searching():
-            return [], 0
-        evidence: list[WebResult] = []
-        seen: set[str] = set()
-        ran = 0
-        for q in queries:
-            ran += 1
-            try:
-                batch = tavily_search(q, RESULTS_PER_QUERY)
-            except Exception:  # noqa: BLE001 — search is best-effort evidence
-                continue
-            for r in batch:
-                if r.url not in seen:
-                    seen.add(r.url)
-                    r.query, r.retrieved_at = q, now_sec()
-                    evidence.append(r)
-        return evidence[:MAX_RESULTS], ran
-
     def call_json(
         self,
         system: str,
@@ -87,8 +64,8 @@ class OpenAiCompatibleResearchProvider:
         first max_searches queries are searched and the results put in the prompt."""
         evidence: list[WebResult] = []
         ran = 0
-        if max_searches and search_queries is not None:
-            evidence, ran = self._search(search_queries[:max_searches])
+        if max_searches and search_queries is not None and self._searching():
+            evidence, ran = gather(search_queries[:max_searches])
         # Strict JSON-schema mode is an OpenAI feature; other compatible endpoints
         # get plain JSON mode and the schema in the prompt.
         strict = self.provider.id == "openai"
@@ -130,23 +107,13 @@ class OpenAiCompatibleResearchProvider:
         served = getattr(completion, "model", None)
         return JsonCall(
             text or "",
-            [
-                EvidenceItem(
-                    url=r.url,
-                    title=r.title,
-                    query=r.query,
-                    published_at=r.published_date,
-                    retrieved_at=r.retrieved_at,
-                    text=r.content or None,
-                )
-                for r in evidence
-            ],
+            as_evidence(evidence),
             usage,
             served if isinstance(served, str) else None,
         )
 
     def research_worst_case(self) -> Usage:
-        return self.worst_case(2)
+        return self.worst_case(RESEARCH_QUERIES)
 
     def research(self, subject: ResearchSubject) -> ResearchOutput:
         call = self.call_json(
@@ -154,6 +121,6 @@ class OpenAiCompatibleResearchProvider:
             research_user_prompt(subject),
             RESEARCH_JSON_SCHEMA,
             search_queries=research_queries(subject),
-            max_searches=2,
+            max_searches=RESEARCH_QUERIES,
         )
         return research_output(call)

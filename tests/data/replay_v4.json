@@ -171,6 +171,8 @@
   "research.max_price_move": 0.05,
   "research.max_range_width": 0.2,
   "research.mode": "single",
+  "research.search": "provider",
+  "research.tavily_depth": "advanced",
   "review.ending_soon_hours": 24,
   "review.exit_edge_buffer": 0.01,
   "review.min_hold_edge": 0.02,

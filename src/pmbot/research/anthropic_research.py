@@ -1,25 +1,29 @@
 """Research provider on Claude via the official Anthropic SDK.
 
-- Anthropic's server-side web search tool does the searching (no extra key).
+- Anthropic's server-side web search tool does the searching (no extra key, but
+  paid per search). With research.search = tavily, pmbot searches with Tavily first
+  and puts the results in the prompt instead.
 - Adaptive thinking; depth is controlled with output_config.effort.
 - Structured output constrains the final answer to the JSON schema given.
 - A response whose output never matched the schema (stop_reason
   schema_enforcement_failed, Claude Opus/Sonnet 5.6) is discarded and the request
   sent again once.
 - Server-side refusal fallbacks (`fallbacks="default"`) re-run a declined request
-  on a fallback model inside the same call.
+  on a fallback model inside the same call. Claude Haiku has none.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import anthropic
 
 from ..db import now_sec
 from ..utils.bot_config import str_setting
+from .account import ResearchBlocked
 from .evidence import research_output
-from .prompt import RESEARCH_SYSTEM_PROMPT, research_user_prompt
+from .prompt import RESEARCH_SYSTEM_PROMPT, evidence_block, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
     EvidenceItem,
@@ -28,6 +32,7 @@ from .types import (
     ResearchSubject,
     Usage,
 )
+from .web_search import RESEARCH_QUERIES, as_evidence, gather, research_queries
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_CONTINUATIONS = 4
@@ -104,6 +109,17 @@ def research_effort() -> str:
     return e if e in EFFORTS else "high"
 
 
+def uses_tavily() -> bool:
+    return str_setting("research.search") == "tavily"
+
+
+def _need_tavily_key() -> None:
+    if not os.environ.get("TAVILY_API_KEY"):
+        raise ResearchBlocked(
+            "research.search is tavily but TAVILY_API_KEY is not set (~/.polymarket-bot/.env)"
+        )
+
+
 class AnthropicResearchProvider:
     name = "anthropic"
 
@@ -114,11 +130,16 @@ class AnthropicResearchProvider:
     def preflight(self) -> None:
         """A free check that the credentials work and the model exists, before a
         scan starts research (an account error raises; see research.account)."""
+        if uses_tavily():
+            _need_tavily_key()
         self.client.models.retrieve(self.model)
 
     def worst_case(self, max_searches: int) -> Usage:
         """The most one call_json can use: server tools can pause the turn, and
-        each continuation is another call. Without search there is no pause."""
+        each continuation is another call. Without that tool there is no pause,
+        but an answer that missed the schema is asked for once more."""
+        if max_searches and uses_tavily():
+            return Usage(llm_calls=2, web_searches=max_searches)
         return Usage(
             llm_calls=1 + MAX_CONTINUATIONS if max_searches else 1,
             web_searches=max_searches,
@@ -134,10 +155,18 @@ class AnthropicResearchProvider:
         max_searches: int = 0,
     ) -> JsonCall:
         """One structured answer. With max_searches > 0 the server-side web search
-        tool is available (search_queries are only a hint for other providers)."""
-        messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
-        results: list[EvidenceItem] = []  # what the server-side search returned
+        tool is available; with research.search = tavily the first max_searches
+        search_queries are searched before the call instead."""
+        results: list[EvidenceItem] = []  # what the searches returned
         usage = Usage()
+        if max_searches and uses_tavily():
+            _need_tavily_key()
+            found, ran = gather((search_queries or [])[:max_searches])
+            results = as_evidence(found)
+            usage = Usage(web_searches=ran)
+            user += f"\n\n{evidence_block(found)}"
+            max_searches = 0
+        messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
         schema_retried = False
         # No tools at all without search (rather than an empty list).
         extra: dict[str, Any] = (
@@ -153,12 +182,15 @@ class AnthropicResearchProvider:
             if max_searches
             else {}
         )
+        if not self.model.startswith("claude-haiku"):
+            extra |= {
+                "betas": ["server-side-fallback-2026-07-01"],
+                "fallbacks": "default",
+            }
         for _ in range(MAX_CONTINUATIONS + 1):
             with self.client.beta.messages.stream(
                 model=self.model,
                 max_tokens=32000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
                 system=system,
                 thinking={"type": "adaptive"},
                 output_config={"effort": research_effort(), "format": {"type": "json_schema", "schema": schema}},  # type: ignore[arg-type]
@@ -203,13 +235,16 @@ class AnthropicResearchProvider:
         raise RuntimeError("Research did not finish after several continuations.")
 
     def research_worst_case(self) -> Usage:
-        return self.worst_case(RESEARCH_MAX_SEARCHES)
+        return self.worst_case(
+            RESEARCH_QUERIES if uses_tavily() else RESEARCH_MAX_SEARCHES
+        )
 
     def research(self, subject: ResearchSubject) -> ResearchOutput:
         call = self.call_json(
             RESEARCH_SYSTEM_PROMPT,
             research_user_prompt(subject),
             RESEARCH_JSON_SCHEMA,
-            max_searches=RESEARCH_MAX_SEARCHES,
+            search_queries=research_queries(subject),
+            max_searches=(RESEARCH_QUERIES if uses_tavily() else RESEARCH_MAX_SEARCHES),
         )
         return research_output(call)

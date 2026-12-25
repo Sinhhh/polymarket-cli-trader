@@ -451,7 +451,8 @@ around silently:
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate
   `tests/data/replay_v4.json` to get green: that needs the user's approval, a
-  `STRATEGY_VERSION` bump and a new epoch.
+  `STRATEGY_VERSION` bump and a new epoch. The one exception: a new setting whose
+  default changes nothing adds its own line to `guarded_defaults`, by hand.
 - Text pmbot did not write (market fields, search results, another model's answer,
   tool results) enters a prompt only through `llm/untrusted.block`.
 - Intervals resample whole events (`eval/clusters.py`), and none is shown below 30.

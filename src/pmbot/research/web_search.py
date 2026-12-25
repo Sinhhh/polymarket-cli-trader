@@ -1,5 +1,5 @@
 """Tavily search and a minimal page fetch, for non-Anthropic providers (which lack
-a server-side search tool)."""
+a server-side search tool) and for Claude with research.search = tavily."""
 
 from __future__ import annotations
 
@@ -10,6 +10,23 @@ import socket
 from dataclasses import dataclass
 
 import httpx
+
+from ..db import now_sec
+from ..utils.bot_config import str_setting
+from .account import ResearchBlocked
+from .types import EvidenceItem, ResearchSubject
+
+RESULTS_PER_QUERY = 5
+MAX_RESULTS = 10
+RESEARCH_QUERIES = 2
+# Tavily's answers that no later search will get past: a bad key, no access, the
+# plan's or key's limit reached, the pay-as-you-go limit reached.
+_REFUSED = {
+    401: "key rejected",
+    403: "no access",
+    432: "credit limit reached",
+    433: "pay-as-you-go limit reached",
+}
 
 
 @dataclass
@@ -32,12 +49,14 @@ def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:
         json={
             "query": query,
             "max_results": max_results,
-            "search_depth": "advanced",
+            "search_depth": str_setting("research.tavily_depth"),
             "topic": "news",
             "days": 30,
         },
         timeout=30,
     )
+    if why := _REFUSED.get(res.status_code):
+        raise ResearchBlocked(f"Tavily: {why} ({res.status_code})")
     res.raise_for_status()
     out = []
     for r in res.json().get("results") or []:
@@ -51,6 +70,52 @@ def tavily_search(query: str, max_results: int = 5) -> list[WebResult]:
                 )
             )
     return out
+
+
+def research_queries(subject: ResearchSubject) -> list[str]:
+    return [subject.question, f"{subject.event_title or subject.question} latest news"]
+
+
+def gather(queries: list[str]) -> tuple[list[WebResult], int]:
+    """Tavily results for the queries (deduplicated), and how many queries ran.
+    One failed query is left out. When all fail there is no evidence to forecast
+    on, so the run fails; a refused account stops research (ResearchBlocked)."""
+    found: list[WebResult] = []
+    seen: set[str] = set()
+    failed: list[Exception] = []
+    for q in queries:
+        try:
+            batch = tavily_search(q, RESULTS_PER_QUERY)
+        except ResearchBlocked:
+            raise
+        except Exception as e:  # noqa: BLE001 — another query may still work
+            failed.append(e)
+            continue
+        for r in batch:
+            if r.url not in seen:
+                seen.add(r.url)
+                r.query, r.retrieved_at = q, now_sec()
+                found.append(r)
+    if queries and len(failed) == len(queries):
+        last = failed[-1]
+        raise RuntimeError(
+            f"Web search failed: {type(last).__name__}: {last}"
+        ) from last
+    return found[:MAX_RESULTS], len(queries)
+
+
+def as_evidence(results: list[WebResult]) -> list[EvidenceItem]:
+    return [
+        EvidenceItem(
+            url=r.url,
+            title=r.title,
+            query=r.query,
+            published_at=r.published_date,
+            retrieved_at=r.retrieved_at,
+            text=r.content or None,
+        )
+        for r in results
+    ]
 
 
 MAX_REDIRECTS = 5
