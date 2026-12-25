@@ -16,29 +16,33 @@ import json
 import math
 import secrets
 import sqlite3
+import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from ..db import now_sec
-from ..db.repo import audit, find_open_position, snapshot_mode
+from ..db.repo import audit, find_open_position, get_open_positions, snapshot_mode
 from ..polymarket.normalize import is_tradable, num, round_to
 from ..polymarket.public import fetch_order_book
 from ..polymarket.trading import place_limit_order, place_market_order
-from ..polymarket.types import PmMarket, Side
+from ..polymarket.types import PmMarket, PmOrderBook, Side
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.exposure import (
     live_held_shares,
     measure_exposure,
+    paper_exposure,
     recent_live_buy_shares,
 )
 from ..risk.mandate import check_mandate
-from ..utils.bot_config import num_setting
+from ..utils.bot_config import bool_setting, num_setting
 from . import reconcile
 from .ai_policy import AI_SOURCES, check_ai_order
-from .bankroll import refresh_risk_snapshot
+from .bankroll import paper_balance, refresh_risk_snapshot
 from .execution import ExecutionEstimate, pretrade_estimate
 from .fees import fee_total, fill_fee, params_to_json
 from .ledger import (
+    atomic,
     create_order,
     fills_for,
     get_order_row,
@@ -57,7 +61,7 @@ class OrderRequest:
     action: Literal["buy", "sell"]
     shares: float
     paper: bool
-    source: Literal["cli", "agent", "analyze"]
+    source: Literal["cli", "agent", "analyze", "runtime"]
     limit_price: float | None = (
         None  # 0–1; None → marketable order bounded by `slippage`
     )
@@ -67,6 +71,9 @@ class OrderRequest:
     # Set by the entry point after the user said yes (agent approval prompt, the
     # analyze "place it?" confirm). AI-originated orders are refused without it.
     approved: bool = False
+    # A runtime exit: the review's walked bid value per share. Prepare refuses
+    # the sell when the walk is worse by more than autonomy.max_exit_slippage.
+    exit_reference: float | None = None
 
 
 @dataclass
@@ -124,8 +131,63 @@ def market_buy_amount(est: ExecutionEstimate, shares: float, bound: float) -> fl
     )
 
 
+def autonomy_on() -> bool:
+    """The standing approval of runtime orders (roadmap v0.11 §9.3)."""
+    return bool_setting("autonomy.paper")
+
+
+@dataclass(frozen=True)
+class PreparedOrder:
+    """Everything an order needs from the network and the checks, taken once
+    (roadmap v0.11 §4.2). Immutable: commit books exactly this walk."""
+
+    req: OrderRequest
+    asset_id: str
+    book: PmOrderBook
+    fetched_at: float  # time.time() when the book was read
+    bound: float
+    order_type: Literal["limit", "market"]
+    est: ExecutionEstimate
+    pretrade: dict[str, Any]
+    model_prob: float | None
+    mode: str
+    held_shares: float | None = None  # paper sell: ledger shares held at prepare
+    prepared_at: float = 0.0
+
+
+class CommitRefusedError(OrderRejectedError):
+    """commit_prepared re-checked local state and refused: nothing was written.
+    `code` is stale_prepare, held_changed or limits_changed."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
 def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
+    """Prepare (network and checks) then commit (one transaction for paper)."""
+    return commit_prepared(db, prepare_order(db, req))
+
+
+def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
+    """Phase 1: every network call and every check. No ledger write (audit and
+    risk-snapshot rows are records, not state). Raises OrderRejectedError."""
     market, side, action = req.market, req.side, req.action
+    if req.source == "runtime":
+        # Before any network call: the runtime source is paper-only, and its
+        # approval is the standing setting, never the caller's flag.
+        if not req.paper:
+            raise OrderRejectedError("Runtime orders are paper-only")
+        if not autonomy_on():
+            raise OrderRejectedError(
+                "autonomy.paper is off: the runtime places no orders"
+            )
+    elif req.paper and action == "buy" and autonomy_on():
+        raise OrderRejectedError(
+            "Manual paper BUYs are refused while autonomy.paper is on (the runtime owns "
+            "the paper account's new positions). Turn it off with "
+            "`pmbot config autonomy.paper false`; that ends the current epoch."
+        )
     asset_id = market.yes.asset_id if side == "yes" else market.no.asset_id
     if not asset_id:
         raise OrderRejectedError(f"Market has no tradable {side.upper()} asset")
@@ -151,6 +213,22 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
 
     # Worst-case price for caps: the limit, or the current touch ± slippage.
     book = fetch_order_book(asset_id)
+    fetched_at = time.time()
+    if req.source == "runtime" and action == "sell":
+        # A runtime sell is never priced on a book that cannot be trusted (§6.3).
+        if (
+            book.best_bid is not None
+            and book.best_ask is not None
+            and book.best_bid >= book.best_ask
+        ):
+            raise OrderRejectedError(
+                f"The {side.upper()} book is crossed (bid {book.best_bid:g} ≥ ask {book.best_ask:g}): not selling into it"
+            )
+        max_age = num_setting("risk.max_book_age_seconds")
+        if book.timestamp and fetched_at - _seconds(book.timestamp) > max_age:
+            raise OrderRejectedError(
+                f"The {side.upper()} book is {fetched_at - _seconds(book.timestamp):.0f}s old (max {max_age:g}s): not selling into it"
+            )
     touch = book.best_ask if action == "buy" else book.best_bid
     if req.limit_price is None and touch is None:
         raise OrderRejectedError(
@@ -294,7 +372,8 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
     if req.source in AI_SOURCES:
         # The AI decision policy runs HERE, not in the caller: no entry point can
         # place an AI-originated order that skipped it.
-        if not req.approved:
+        approved = autonomy_on() if req.source == "runtime" else req.approved
+        if not approved:
             raise OrderRejectedError(
                 "AI-originated orders need the user's explicit approval"
             )
@@ -331,10 +410,18 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         if model_prob is None:
             model_prob = decision.model_prob
 
+    paper_held: float | None = None
     if req.paper and action == "sell":
         # The exchange refuses to sell shares you don't hold; the paper ledger must too.
-        pos = find_open_position(db, market.id, side, True)
+        # Read from the ledger: a DB error refuses, never a cached number (§6.3).
+        try:
+            pos = find_open_position(db, market.id, side, True)
+        except sqlite3.Error as e:
+            raise OrderRejectedError(
+                f"Cannot read the paper ledger ({e}): not selling"
+            ) from e
         held = pos["shares"] if pos else 0.0
+        paper_held = float(held)
         if req.shares > held + 1e-9:
             raise OrderRejectedError(
                 f"Paper account holds {held:g} {side.upper()} shares of this market; cannot sell {req.shares:g}"
@@ -363,56 +450,166 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         raise OrderRejectedError(
             f"The {side.upper()} book holds no asks within ${bound:.3f}: nothing to buy at market"
         )
-    ref = create_order(
-        db,
-        {
-            "market_id": market.id,
-            "slug": market.slug,
-            "question": market.question,
-            "category": market.category,
-            "event_id": market.event_id,
-            "asset_id": asset_id,
-            "side": side,
-            "action": action,
-            "order_type": order_type,
-            "requested_shares": req.shares,
-            "limit_price": req.limit_price,
-            "bound": bound,
-            "mode": mode,
-            "source": req.source,
-            "model_prob": model_prob,
-            "market_prob": req.market_prob,
-            # The fee schedule in force now: fills booked later use it too.
-            "fee_schedule": params_to_json(market.fee),
-            # What the book said: execution quality measures fills against it.
-            "pretrade": json.dumps(pretrade, sort_keys=True),
-        },
+    if req.exit_reference is not None and action == "sell":
+        # A runtime exit is priced against the review that called for it (§6.3).
+        slip = num_setting("autonomy.max_exit_slippage")
+        if est.gross_vwap is None or est.gross_vwap < req.exit_reference - slip - 1e-9:
+            got = (
+                "no bids within the bound"
+                if est.gross_vwap is None
+                else f"{est.gross_vwap:.3f}"
+            )
+            raise OrderRejectedError(
+                f"book moved: walked price {got} vs the review's {req.exit_reference:.3f} (max {slip:g} worse)"
+            )
+    return PreparedOrder(
+        req=req,
+        asset_id=asset_id,
+        book=book,
+        fetched_at=fetched_at,
+        bound=bound,
+        order_type=order_type,  # type: ignore[arg-type]
+        est=est,
+        pretrade=pretrade,
+        model_prob=model_prob,
+        mode=mode,
+        held_shares=paper_held,
+        prepared_at=time.time(),
     )
-    intent_id = get_order_row(db, ref)["intent_id"]
 
-    realized_pnl: float | None = None
-    paper_note = ""
-    if req.paper:
-        # Paper fills walk the real book up to the bound (the limit, or touch ±
-        # slippage): the same walk analyze sizes with and review estimates with.
-        # What the book cannot fill within the bound is not filled, and paper
+
+CommitHook = Callable[[sqlite3.Connection], str | None]
+DecisionHook = Callable[[sqlite3.Connection, "OrderOutcome"], None]
+
+
+def commit_prepared(
+    db: sqlite3.Connection,
+    p: PreparedOrder,
+    *,
+    recheck: CommitHook | None = None,
+    on_commit: DecisionHook | None = None,
+) -> OrderOutcome:
+    """Phase 2. Paper: no network, one transaction (roadmap v0.11 §4.2):
+    re-check local state, then the order, its fills, its final status, the
+    position change, the audit and (`on_commit`) the decision. A refusal raises
+    CommitRefusedError and writes nothing. Live: unchanged, the order is written
+    `submitting` before it is submitted."""
+    if p.req.paper:
+        return _commit_paper(db, p, recheck, on_commit)
+    return _commit_live(db, p)
+
+
+def _order_row(p: PreparedOrder, **extra: Any) -> dict[str, Any]:
+    m, req = p.req.market, p.req
+    return {
+        "market_id": m.id,
+        "slug": m.slug,
+        "question": m.question,
+        "category": m.category,
+        "event_id": m.event_id,
+        "asset_id": p.asset_id,
+        "side": req.side,
+        "action": req.action,
+        "order_type": p.order_type,
+        "requested_shares": req.shares,
+        "limit_price": req.limit_price,
+        "bound": p.bound,
+        "mode": p.mode,
+        "source": req.source,
+        "model_prob": p.model_prob,
+        "market_prob": req.market_prob,
+        # The fee schedule in force now: fills booked later use it too.
+        "fee_schedule": params_to_json(m.fee),
+        # What the book said: execution quality measures fills against it.
+        "pretrade": json.dumps(p.pretrade, sort_keys=True),
+        **extra,
+    }
+
+
+def paper_buy_limits_problem(db: sqlite3.Connection, p: PreparedOrder) -> str | None:
+    """The BUY limits re-read from the ledger inside the commit TX: the mandate
+    (kill switch, caps, daily loss), total exposure, cash, and for AI sources the
+    position and category counts of the risk gate."""
+    req, m = p.req, p.req.market
+    mandate = check_mandate(
+        db, action="buy", shares=req.shares, price=p.bound, paper=True
+    )
+    if not mandate.allowed:
+        return mandate.reason
+    added = req.shares * p.bound
+    total = paper_exposure(db).total
+    cap = num_setting("mandate.max_total_exposure")
+    if total + added > cap + 1e-9:
+        return f"total exposure ${total:.2f} + ${added:.2f} exceeds ${cap:.2f}"
+    cash = max(0.0, paper_balance(db).cash)
+    if added > cash + 1e-9:
+        return f"needs up to ${added:.2f}, ${cash:.2f} paper cash is free"
+    if req.source in AI_SOURCES and not find_open_position(db, m.id, req.side, True):
+        open_ = get_open_positions(db, True)
+        if len(open_) >= num_setting("risk.max_positions"):
+            return f"{len(open_)} open positions (max {num_setting('risk.max_positions'):g})"
+        if m.category:
+            same = sum(1 for x in open_ if x["category"] == m.category)
+            if same >= num_setting("risk.max_per_category"):
+                return f'category "{m.category}" has {same} open positions'
+    return None
+
+
+def _commit_paper(
+    db: sqlite3.Connection,
+    p: PreparedOrder,
+    recheck: CommitHook | None,
+    on_commit: DecisionHook | None,
+) -> OrderOutcome:
+    req, market, est = p.req, p.req.market, p.est
+    max_age = num_setting("risk.max_book_age_seconds")
+    if req.source == "runtime":
+        max_age = min(max_age, num_setting("autonomy.max_prepare_age_seconds"))
+    with atomic(db):
+        age = time.time() - p.fetched_at
+        if age > max_age:
+            raise CommitRefusedError(
+                "stale_prepare",
+                f"the prepared book is {age:.1f}s old (max {max_age:g}s)",
+            )
+        if req.action == "sell":
+            pos = find_open_position(db, market.id, req.side, True)
+            held = float(pos["shares"]) if pos else 0.0
+            if req.shares > held + 1e-9:
+                raise CommitRefusedError(
+                    "held_changed",
+                    f"the ledger holds {held:g} {req.side.upper()} shares now, not {req.shares:g}",
+                )
+        else:
+            problem = paper_buy_limits_problem(db, p)
+            if problem is None and recheck is not None:
+                problem = recheck(db)
+            if problem:
+                raise CommitRefusedError("limits_changed", problem)
+
+        # Paper fills walk the prepared book up to the bound (the limit, or
+        # touch ± slippage): the same walk analyze sizes with and review estimates
+        # with. What it cannot fill within the bound is not filled, and paper
         # orders never rest: the remainder is cancelled.
         filled_shares = math.floor(est.fillable_shares * 100 + 1e-6) / 100
         filled = filled_shares > 0 and est.gross_vwap is not None
         fill_price = (
             round_to(est.gross_vwap, 4)
             if filled and est.gross_vwap is not None
-            else (req.limit_price if req.limit_price is not None else bound)
+            else (req.limit_price if req.limit_price is not None else p.bound)
         )
         partial = filled and filled_shares + 1e-9 < req.shares
+        note = ""
         if not filled:
             filled_shares = 0.0
         elif partial:
-            paper_note = f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${bound:.3f})"
-        order_id: str | None = f"paper-{now_sec()}-{secrets.token_hex(3)}"
+            note = f" ({filled_shares:g} of {req.shares:g}: the book holds no more within ${p.bound:.3f})"
+        order_id = f"paper-{now_sec()}-{secrets.token_hex(3)}"
         status = ("partial" if partial else "matched") if filled else "unfilled"
-        update_order(db, ref, exchange_order_id=order_id)
+        ref = create_order(db, _order_row(p, exchange_order_id=order_id))
+        realized_pnl: float | None = None
         if filled:
+            intent_id = get_order_row(db, ref)["intent_id"]
             booked = record_fill(
                 db,
                 ref,
@@ -430,7 +627,19 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         update_order(
             db, ref, status=status_for(req.shares, filled_shares, resting=False)
         )
-    else:
+        out = _finish(db, p, ref, order_id, status, realized_pnl, note)
+        if on_commit is not None:
+            on_commit(db, out)
+    return out
+
+
+def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
+    req, market, est = p.req, p.req.market, p.est
+    asset_id, side, action, bound = p.asset_id, req.side, req.action, p.bound
+    ref = create_order(db, _order_row(p))
+    realized_pnl: float | None = None
+    note = ""
+    if True:
         try:
             if req.limit_price is not None:
                 result = place_limit_order(
@@ -521,14 +730,28 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
             fallback = "open" if settled else "unknown"
             if (
                 status == "matched"
-                and order_type == "market"
+                and p.order_type == "market"
                 and row["filled_shares"] > 0
             ):
                 fallback = "filled"  # FAK: what did not match was killed
             update_order(db, ref, status=fallback, note=f"read-back failed: {e}"[:300])
             if fallback == "unknown":
-                paper_note = " — fill not confirmed yet: run `pmbot sync`"
+                note = " — fill not confirmed yet: run `pmbot sync`"
 
+    return _finish(db, p, ref, order_id, status, realized_pnl, note)
+
+
+def _finish(
+    db: sqlite3.Connection,
+    p: PreparedOrder,
+    ref: int,
+    order_id: str | None,
+    status: str,
+    realized_pnl: float | None,
+    paper_note: str,
+) -> OrderOutcome:
+    req, market, bound = p.req, p.req.market, p.bound
+    side, action = req.side, req.action
     row = get_order_row(db, ref)
     filled_shares = row["filled_shares"]
     fills = fills_for(db, ref)
@@ -581,6 +804,11 @@ def execute_order(db: sqlite3.Connection, req: OrderRequest) -> OrderOutcome:
         fee=fee,
         fee_source=fee_source,
     )
+
+
+def _seconds(ts: float) -> float:
+    """A book timestamp in seconds (the CLOB reports milliseconds)."""
+    return ts / 1000 if ts > 1e11 else ts
 
 
 def _trim(
