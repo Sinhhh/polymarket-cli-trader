@@ -4,7 +4,7 @@
 A 429 that is a limit per minute or an overloaded provider, a 503, and
 Anthropic's 529 pass by themselves, but not within the second or two the SDKs
 retry for. So research clients have the SDK's retries off and send through
-`Patience.call`. A refused request did no work and ran no search.
+`Patience.call`. Only the LLM request is repeated: its searches already ran.
 
 One Patience is shared by all research of one scan, or of one runtime cycle: a
 wait told to one worker holds all of them, and once a run has waited for nothing

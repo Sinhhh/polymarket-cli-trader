@@ -28,6 +28,7 @@ from .role_prompts import (
     ADVERSARIAL_SYSTEM_PROMPT,
     RESOLUTION_JSON_SCHEMA,
     RESOLUTION_SYSTEM_PROMPT,
+    adversarial_queries,
     adversarial_user_prompt,
     resolution_user_prompt,
 )
@@ -283,6 +284,8 @@ def _run_role(
                 ADVERSARIAL_SYSTEM_PROMPT,
                 adversarial_user_prompt(subject, out),
                 ADVERSARIAL_JSON_SCHEMA,
+                search_queries=adversarial_queries(subject),
+                slugs=subject.slugs,
                 max_searches=searches,
             )
             review = _parse_role(call.text, AdversarialReview)

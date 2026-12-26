@@ -102,6 +102,11 @@ def adversarial_user_prompt(
     )
 
 
+def adversarial_queries(s: ResearchSubject) -> list[str]:
+    q = s.event_title or s.question
+    return [f"{q} evidence against", f"{s.question} unlikely reasons"]
+
+
 _STR: dict[str, Any] = {"type": "string"}
 
 RESOLUTION_JSON_SCHEMA: dict[str, Any] = {

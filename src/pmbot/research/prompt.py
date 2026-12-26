@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from ..llm.untrusted import RULE, block
 from .types import ResearchSubject
+from .web_search import WebResult
 
 RESEARCH_SYSTEM_PROMPT = (
     """You are a forecasting analyst producing calibrated probabilities for prediction-market questions.
@@ -63,4 +64,14 @@ def research_user_prompt(s: ResearchSubject, today: datetime | None = None) -> s
     )
 
 
-NO_SEARCH = "No web search results are available; rely on your own knowledge and grade evidence accordingly."
+def evidence_block(results: list[WebResult]) -> str:
+    """The search results a provider without a search tool of its own is given."""
+    if not results:
+        return "No web search results are available; rely on your own knowledge and grade evidence accordingly."
+    parts = []
+    for i, r in enumerate(results, 1):
+        date = f" ({r.published_date})" if r.published_date else ""
+        parts.append(f"[{i}] {r.title} — {r.url}{date}\n{r.content[:1200]}")
+    return "Web search results gathered for you (cite by URL):\n\n" + block(
+        "web_search", "\n\n".join(parts)
+    )

@@ -25,7 +25,7 @@ backtesting, and a conversational agent. Python 3.11+.
   `input.py` (slug/URL/ID parsing), `types.py`.
 - `src/pmbot/research/` — LLM research and the edge pipeline: `__init__.py`
   (provider choice, cache, daily budget), `anthropic_research.py`,
-  `openai_research.py`, `web_fetch.py` (page fetch for the agent), `prompt.py`,
+  `openai_research.py`, `web_search.py` (Tavily + page fetch), `prompt.py`,
   `parse.py` (normalizes the answer before validation), `types.py` (output model,
   range and method helpers, JSON Schema), `anchoring.py` (possible market-price
   anchoring), `edge.py`.
@@ -127,8 +127,8 @@ backtesting, and a conversational agent. Python 3.11+.
   balance) is the exception: refused before any work, charged nothing
   ('rejected'), and it stops research for the scan (RESEARCH_BLOCKED).
 - A provider's LLM request goes through `Patience.call` (research/busy.py) with the
-  SDK's own retries off: a busy provider is waited for,
-  and one Patience is shared per scan or runtime cycle. Its numbers are
+  SDK's own retries off: a busy provider is waited for, only that request is
+  repeated, and one Patience is shared per scan or runtime cycle. Its numbers are
   constants: a new guarded setting would end the running epoch. Never fall back to
   another model: two models in one epoch are two strategies.
 - A/B shadows (`research_reports.shadow = 1`, research/ab.py) are only
@@ -187,9 +187,9 @@ Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,
 `get_market`, `get_order_book`, `analyze_market`, `recent_edges`, `portfolio`,
 `review_positions` (read-only, cached reports only), `place_order` (always asks
 the user to approve). Claude uses Anthropic's
-server-side `web_search`/`web_fetch`; other providers get no search and a
-client-side `web_fetch`.
-The client-side `web_fetch` (`research/web_fetch.fetch_page_text`) fetches
+server-side `web_search`/`web_fetch`; other providers get the client-side
+`web_search` (only with `TAVILY_API_KEY`) and `web_fetch` tools instead.
+The client-side `web_fetch` (`research/web_search.fetch_page_text`) fetches
 URLs a model chose: it only fetches http(s) to hosts whose every resolved
 address is public (`is_global`, not multicast), follows redirects by hand and
 checks each hop, and reads at most `MAX_BODY_BYTES`. Keep any new fetch of a
@@ -447,7 +447,7 @@ around silently:
   blocks entries.
 - Exits touch only open paper positions with `source = 'runtime'`, for their
   ledger shares at the time of the sell.
-- Changing a guarded setting, the model, a prompt, the web search
+- Changing a guarded setting, the model, a prompt, the Tavily search
   (`versions.search_hash`) or `STRATEGY_VERSION` starts a
   new epoch at the next cycle (`autonomy/epochs.py`); the kill switch does not;
   P&L belongs to the epoch on `positions.epoch_id`.
@@ -459,8 +459,8 @@ around silently:
   `tests/data/replay_v4.json` to get green: that needs the user's approval, a
   `STRATEGY_VERSION` bump and a new epoch. The one exception: a new setting whose
   default changes nothing adds its own line to `guarded_defaults`, by hand.
-- Research searches block the known prediction markets and bookmakers
-  (`anthropic_research.CROWD_SITES`): the forecast must stay independent of the crowd.
+- Research search results never include pages that carry a market or bookmaker price
+  (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.
 - A V1 market trades its CTF token ID even when Gamma also lists position IDs for it
   (`normalize._outcome`); only a V2 market trades the position ID.
 - Text pmbot did not write (market fields, search results, another model's answer,
@@ -506,7 +506,7 @@ around silently:
   moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
 - LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
   `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`,
-  `OLLAMA_BASE_URL`. Web search is Claude's own tool; other models have none.
+  `OLLAMA_BASE_URL`. Search: `TAVILY_API_KEY`.
 - Loaded by `src/pmbot/utils/env.py` from a local `.env` (wins) or
   `~/.polymarket-bot/.env`. Never commit `.env` files or real credentials.
 

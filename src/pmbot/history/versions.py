@@ -37,14 +37,15 @@ def _h(text: str) -> str:
 def prompt_hash() -> str:
     from ..llm import untrusted
     from ..research.prompt import (
-        NO_SEARCH,
         RESEARCH_SYSTEM_PROMPT,
+        evidence_block,
         research_user_prompt,
     )
 
     try:
         template = "\n".join(
-            [inspect.getsource(research_user_prompt), NO_SEARCH, untrusted.source()]
+            [inspect.getsource(f) for f in (research_user_prompt, evidence_block)]
+            + [untrusted.source()]
         )
     except (OSError, TypeError):
         template = ""
@@ -53,11 +54,35 @@ def prompt_hash() -> str:
 
 @lru_cache(maxsize=1)
 def search_hash() -> str:
-    """The web search a forecast is made on: the tool, how often it may search and
-    which sites it leaves out. A change makes forecasts incomparable."""
-    from ..research import anthropic_research as ar
+    """What pmbot asks Tavily and which results it leaves out: the evidence a
+    forecast is made on, so a change makes forecasts incomparable."""
+    from ..research import anchoring
+    from ..research import web_search as ws
 
-    return _h(repr((ar.SEARCH_TOOL, ar.RESEARCH_MAX_SEARCHES, ar.CROWD_SITES)))
+    try:
+        src = "\n".join(
+            inspect.getsource(f)
+            for f in (
+                ws.tavily_search,
+                ws.research_queries,
+                ws.carries_crowd_price,
+                ws.gather,
+                anchoring._mentions,
+            )
+        )
+    except (OSError, TypeError):
+        src = ""
+    values = (
+        ws.CROWD_SITES,
+        ws.MIN_SLUG,
+        ws.LATEST,
+        ws.RESULTS_PER_QUERY,
+        ws.MAX_RESULTS,
+        anchoring._VENUES,
+        anchoring._DIRECT,
+        anchoring._PRICE_CUE.pattern,
+    )
+    return _h(f"{src}\n{values!r}")
 
 
 @lru_cache(maxsize=2)
@@ -67,7 +92,7 @@ def role_prompt_hash(role: str) -> str:
     researcher's user template, so its source is part of each hash."""
     from ..llm import untrusted
     from ..research import role_prompts as rp
-    from ..research.prompt import NO_SEARCH, research_user_prompt
+    from ..research.prompt import evidence_block, research_user_prompt
 
     parts: tuple[str, Any, dict[str, Any]]
     if role == "resolution":
@@ -87,9 +112,11 @@ def role_prompt_hash(role: str) -> str:
     system, template, schema = parts
     try:
         src = inspect.getsource(template) + inspect.getsource(research_user_prompt)
-        src += NO_SEARCH + untrusted.source()
+        src += inspect.getsource(evidence_block) + untrusted.source()
         if role == "adversarial":
-            src += inspect.getsource(rp._forecast_view)
+            src += inspect.getsource(rp._forecast_view) + inspect.getsource(
+                rp.adversarial_queries
+            )
     except (OSError, TypeError):
         src = ""
     return _h(f"{system}\n{src}\n{json.dumps(schema, sort_keys=True)}")

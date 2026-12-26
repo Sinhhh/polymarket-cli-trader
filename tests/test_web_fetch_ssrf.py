@@ -12,8 +12,8 @@ from typing import Any
 import httpx
 import pytest
 
-from pmbot.research import web_fetch
-from pmbot.research.web_fetch import BlockedUrlError, fetch_page_text
+from pmbot.research import web_search
+from pmbot.research.web_search import BlockedUrlError, fetch_page_text
 
 PUBLIC = "93.184.215.14"
 
@@ -35,7 +35,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
             for ip in table[host]
         ]
 
-    monkeypatch.setattr(web_fetch.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(web_search.socket, "getaddrinfo", getaddrinfo)
     return table
 
 
@@ -50,7 +50,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> dict[str, httpx.Response]:
         return routes[key]
 
     monkeypatch.setattr(
-        web_fetch,
+        web_search,
         "_client",
         lambda: httpx.Client(transport=httpx.MockTransport(handler)),
     )
@@ -126,7 +126,7 @@ def test_too_many_redirects(dns: Any, server: Any) -> None:
 
 def test_the_body_read_is_bounded(dns: Any, server: Any) -> None:
     server["https://example.com/big"] = httpx.Response(
-        200, text="a" * (web_fetch.MAX_BODY_BYTES * 2)
+        200, text="a" * (web_search.MAX_BODY_BYTES * 2)
     )
     out = fetch_page_text("https://example.com/big", max_chars=10**9)
-    assert len(out) <= web_fetch.MAX_BODY_BYTES
+    assert len(out) <= web_search.MAX_BODY_BYTES

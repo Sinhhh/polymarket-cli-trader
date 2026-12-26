@@ -45,6 +45,7 @@ def subject_from_market(m: PmMarket) -> ResearchSubject:
         end_date=m.end_date,
         resolution_source=m.resolution_source,
         category=m.category,
+        slugs=tuple(s for s in (m.slug, m.event_slug) if s),
     )
 
 

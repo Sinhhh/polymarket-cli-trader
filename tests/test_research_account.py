@@ -17,7 +17,7 @@ from conftest import make_market
 from pmbot.commands import run as run_mod
 from pmbot.commands import scan
 from pmbot.db import create_db
-from pmbot.research.account import account_problem
+from pmbot.research.account import ResearchBlocked, account_problem
 from pmbot.research.anthropic_research import AnthropicResearchProvider
 from test_research_roles import RolesProv
 
@@ -55,6 +55,7 @@ def test_account_errors_are_classified() -> None:
     assert account_problem(api_error(anthropic.RateLimitError, 429, "slow")) is None
     assert account_problem(TypeError("unrelated")) is None
     assert account_problem(RuntimeError("x")) is None
+    assert account_problem(ResearchBlocked("why")) == "why"
 
 
 def openai_error(status: int, msg: str, code: str | None = None) -> Any:

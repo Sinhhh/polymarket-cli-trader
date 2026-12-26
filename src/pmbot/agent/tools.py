@@ -5,6 +5,7 @@ place_order requires explicit user approval and still goes through execute_order
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from ..polymarket.public import (
 )
 from ..polymarket.trading import account_wallet
 from ..polymarket.types import PmMarket
-from ..research.web_fetch import fetch_page_text
+from ..research.web_search import fetch_page_text, tavily_search
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import mandate_status
 from ..trading.bankroll import get_bankroll
@@ -395,6 +396,14 @@ AGENT_TOOLS: list[AgentTool] = [
         _place_order,
     ),
     AgentTool(
+        "web_search",
+        "Search the web for recent news (Tavily).",
+        _obj({"query": {"type": "string"}}, ["query"]),
+        QueryIn,
+        lambda i, _ctx: tavily_search(i.query, 6),
+        client_side_web_only=True,
+    ),
+    AgentTool(
         "web_fetch",
         "Fetch the readable text of a web page.",
         _obj({"url": {"type": "string"}}, ["url"]),
@@ -406,6 +415,10 @@ AGENT_TOOLS: list[AgentTool] = [
 
 
 MAX_RESULT = 40_000  # characters of a tool result
+
+
+def client_web_tools_available() -> bool:
+    return bool(os.environ.get("TAVILY_API_KEY"))
 
 
 def run_tool(

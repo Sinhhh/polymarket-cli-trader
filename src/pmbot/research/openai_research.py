@@ -1,6 +1,5 @@
-"""Research provider for OpenAI-compatible models (OpenAI, Gemini, xAI, Ollama).
-These have no web search here: they answer from what they know, and the evidence
-grade never passes C."""
+"""Research provider for OpenAI-compatible models (OpenAI, Gemini, xAI, Ollama). These have no shared server-side search tool, so we gather evidence with
+Tavily first (when TAVILY_API_KEY is set) and pass it in."""
 
 from __future__ import annotations
 
@@ -13,13 +12,20 @@ from openai import DEFAULT_MAX_RETRIES, OpenAI
 from ..llm.providers import ResolvedProvider
 from .busy import Patience
 from .evidence import research_output
-from .prompt import NO_SEARCH, RESEARCH_SYSTEM_PROMPT, research_user_prompt
+from .prompt import RESEARCH_SYSTEM_PROMPT, evidence_block, research_user_prompt
 from .types import (
     RESEARCH_JSON_SCHEMA,
     JsonCall,
     ResearchOutput,
     ResearchSubject,
     Usage,
+)
+from .web_search import (
+    RESEARCH_QUERIES,
+    WebResult,
+    as_evidence,
+    gather,
+    research_queries,
 )
 
 
@@ -42,8 +48,11 @@ class OpenAiCompatibleResearchProvider:
         self.client = openai_client(provider, max_retries=0)  # Patience retries
         self.patience = Patience()
 
+    def _searching(self) -> bool:
+        return bool(os.environ.get("TAVILY_API_KEY"))
+
     def worst_case(self, max_searches: int) -> Usage:
-        return Usage(llm_calls=1)
+        return Usage(llm_calls=1, web_searches=max_searches if self._searching() else 0)
 
     def call_json(
         self,
@@ -51,11 +60,17 @@ class OpenAiCompatibleResearchProvider:
         user: str,
         schema: dict[str, Any],
         *,
+        search_queries: list[str] | None = None,
+        slugs: tuple[str, ...] = (),
         max_searches: int = 0,
     ) -> JsonCall:
-        """One structured answer. With max_searches > 0 the model is told that there
-        are no search results."""
+        """One structured answer. With max_searches > 0 and TAVILY_API_KEY set, the
+        first max_searches queries are searched and the results put in the prompt."""
         self.patience.check()
+        evidence: list[WebResult] = []
+        ran = 0
+        if max_searches and search_queries is not None and self._searching():
+            evidence, ran = gather(search_queries[:max_searches], slugs)
         # Strict JSON-schema mode is an OpenAI feature; other compatible endpoints
         # get plain JSON mode and the schema in the prompt.
         strict = self.provider.id == "openai"
@@ -74,7 +89,7 @@ class OpenAiCompatibleResearchProvider:
         )
         content = user
         if max_searches:
-            content += f"\n\n{NO_SEARCH}"
+            content += f"\n\n{evidence_block(evidence)}"
         completion, waited = self.patience.call(
             lambda: self.client.chat.completions.create(
                 model=self.model,
@@ -92,25 +107,28 @@ class OpenAiCompatibleResearchProvider:
         )
         usage = Usage(
             llm_calls=1,
+            web_searches=ran,
             input_tokens=pt if isinstance(pt, int) else None,
             output_tokens=ct if isinstance(ct, int) else None,
         ).add(waited)
         served = getattr(completion, "model", None)
         return JsonCall(
             text or "",
-            [],
+            as_evidence(evidence),
             usage,
             served if isinstance(served, str) else None,
         )
 
     def research_worst_case(self) -> Usage:
-        return self.worst_case(0)
+        return self.worst_case(RESEARCH_QUERIES)
 
     def research(self, subject: ResearchSubject) -> ResearchOutput:
         call = self.call_json(
             RESEARCH_SYSTEM_PROMPT,
             research_user_prompt(subject),
             RESEARCH_JSON_SCHEMA,
-            max_searches=1,
+            search_queries=research_queries(subject),
+            slugs=subject.slugs,
+            max_searches=RESEARCH_QUERIES,
         )
         return research_output(call)

@@ -18,9 +18,11 @@ from pmbot.research import (
     openai_research,
     store_research,
     subject_from_market,
+    web_search,
 )
 from pmbot.research.anthropic_research import AnthropicResearchProvider
 from pmbot.research.types import CounterItem, EvidenceItem
+from pmbot.research.web_search import WebResult
 from pmbot.utils.bot_config import set_bot_setting
 from test_autonomy import cycle, home, markets, on, prov  # noqa: F401
 from test_autonomy import db as trading_db  # noqa: F401
@@ -125,41 +127,36 @@ def test_claude_results_keep_what_is_readable() -> None:
     assert e["payload"]["served_model"] == "claude-y"
 
 
-def test_a_long_quote_is_kept_short_with_the_hash_of_the_whole() -> None:
-    long = "x" * 5000
-    url = "https://a.example/1"
-    quoted = NS(type="web_search_result_location", url=url, cited_text=long)
-    p = claude(
-        response(
-            [
-                *search(
-                    "t1", "q", result(url, "A"), result("https://b.example/2", "B")
-                ),
-                NS(type="text", text=json.dumps(ANSWER), citations=[quoted]),
-            ]
-        )
-    )
-    m = make_market()
-    db = create_db(":memory:")
-    r = store_research(db, m, p, p.research(subject_from_market(m)), 0.5)
-    a, b = rows(db, r.id)
-    assert a["snippet"] == long[:2000]
-    assert a["content_hash"] == hashlib.sha256(long.encode()).hexdigest()
-    assert b["snippet"] is None and b["content_hash"] is None
-
-
-def test_the_model_that_answered_is_kept_for_other_providers(
+def test_tavily_results_keep_a_short_snippet_and_the_hash_of_the_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    long = "x" * 5000
+    found = {
+        0: [WebResult("A", "https://a.example/1", long, "2026-01-02")],
+        1: [WebResult("B", "https://b.example/2", "")],
+    }
+    n = iter(range(2))
+    monkeypatch.setenv("TAVILY_API_KEY", "k")
+    monkeypatch.setattr(web_search, "tavily_search", lambda q, k, **_: found[next(n)])
     done = NS(
         choices=[NS(message=NS(content=json.dumps(ANSWER)))], usage=None, model="gpt-y"
     )
     client = NS(chat=NS(completions=NS(create=lambda **_: done)))
     monkeypatch.setattr(openai_research, "openai_client", lambda p, **_: client)
     p = openai_research.OpenAiCompatibleResearchProvider(
-        ResolvedProvider(id="openai", model="gpt-x", api_key_env=None, base_url=None)
+        ResolvedProvider(id="openai", model="gpt-x", api_key_env=None, base_url=None)  # type: ignore[call-arg]
     )
-    assert p.research(subject_from_market(make_market())).served_model == "gpt-y"
+    m = make_market()
+    db = create_db(":memory:")
+    r = store_research(db, m, p, p.research(subject_from_market(m)), 0.5)
+    a, b = rows(db, r.id)
+    assert a["query"] == m.question and a["published_at"] == "2026-01-02"
+    assert a["snippet"] == long[:2000]
+    assert a["content_hash"] == hashlib.sha256(long.encode()).hexdigest()
+    assert b["snippet"] is None and b["content_hash"] is None
+    assert db.execute("SELECT served_model FROM research_reports").fetchone()[0] == (
+        "gpt-y"
+    )
 
 
 def test_the_reviewers_results_are_kept_too() -> None:

@@ -14,6 +14,7 @@ AI-powered prediction market terminal for [Polymarket](https://polymarket.com). 
   ```
 - At least one **LLM provider**: Claude (default) via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI, Google, xAI, or a local Ollama
 - Optional: a **Polymarket** wallet private key for live trading (use a dedicated wallet with limited funds)
+- Optional: a **Tavily** key for web research with non-Claude models
 
 Searching, market data, research and paper trading need **no wallet**.
 
@@ -63,6 +64,7 @@ For development:
 | `PM_BOT_LIVE` | For live by default | `true` makes live trading the default (needs a valid private key); otherwise pass `--live` per command |
 | `PM_BOT_PAPER` | No | `true` forces the local paper ledger (no real money), even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | No | Data directory (default `~/.polymarket-bot`) |
+| `TAVILY_API_KEY` | No | Web search for non-Claude research and the agent |
 
 *Live trading is opt-in: every command, including the trade `analyze` offers, defaults to paper unless you pass `--live` or set `PM_BOT_LIVE=true`. With no key, a placeholder or a malformed key, live trading is disabled (with a warning) and `--live` is refused. Upgrading from a version that traded live whenever a key was set: add `PM_BOT_LIVE=true` (or re-run `pmbot init`) to keep live as the default.*
 
@@ -377,7 +379,7 @@ Places an order through the same chokepoint as `buy`/`sell` (mandate, kill switc
 
 ### web_search
 
-With Claude: Anthropic's server-side web search (up to 5 searches per turn, no extra key). Other providers have no web search.
+With Claude: Anthropic's server-side web search (up to 5 searches per turn, no extra key). With other providers: Tavily search, available only if `TAVILY_API_KEY` is set.
 
 ### web_fetch
 

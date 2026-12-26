@@ -82,6 +82,11 @@ def _texts(r: ResearchOutput) -> list[str]:
     return [_URL.sub(" ", t) for t in out if t]
 
 
+def quotes_market_price(text: str) -> bool:
+    """Whether a text, such as a page's title, names a market or bookmaker price."""
+    return bool(_mentions([_URL.sub(" ", text)]))
+
+
 def market_odds_mentions(r: ResearchOutput) -> list[str]:
     """Labels of market or bookmaker prices the report may refer to, in pattern order."""
     return _mentions(_texts(r))
