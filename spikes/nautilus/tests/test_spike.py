@@ -391,12 +391,36 @@ def test_resolutions_equal_false_missed_and_too_recent():
     r = [close(T0, 1.0, "a"), close(T0, 1.0, "b"), close(T0, 0.0, "c")]
     r += [close(T0, 0.5, "d"), close(T0 + 45 * ms, 1.0, "e"), close(T0, 0.5, "f")]
     got = [close(T0, 1.0, "a"), close(T0, 0.0, "b"), close(T0, 1.0, "d")]
+    r += rest_beats(T0 - 60_000, T0 + 60 * ms)
     out = compare.resolutions(r, got + beat)
     assert out["equal"] == ["a"]
     assert sorted(out["false"]) == ["b", "d"]
     assert out["missed"] == ["c"]
     assert out["too_recent"] == ["e"]
     assert out["split_unresolved"] == ["f"]
+
+
+def rest_beats(start, end):
+    return [
+        {"source": "rest", "kind": "heartbeat", "asset_id": None, "ts_recv_ms": t}
+        for t in range(start, end + 1, 60_000)
+    ]
+
+
+def test_a_market_resolved_before_the_session_counts_for_nobody():
+    hour = 3_600_000
+    rows = [close(T0, 1.0), *rest_beats(T0 + 100, T0 + hour)]
+    out = compare.resolutions(rows, beats(T0 - 1000, T0 + hour))
+    assert out["while_off"] == ["a"] and out["missed"] == []
+
+
+def test_a_later_session_does_not_move_a_resolution():
+    hour, day = 3_600_000, 86_400_000
+    seen = T0 + 60_100
+    rows = [*rest_beats(T0, T0 + hour), close(seen, 1.0)]
+    rows += [close(T0 + day, 1.0), *rest_beats(T0 + day + 100, T0 + day + hour)]
+    stream = beats(T0, T0 + hour) + beats(T0 + day, T0 + day + hour)
+    assert compare.resolutions(rows, stream)["missed"] == ["a"]
 
 
 def test_a_resolution_seen_while_the_stream_was_off_counts_for_nobody():

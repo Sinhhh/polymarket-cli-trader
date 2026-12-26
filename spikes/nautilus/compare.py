@@ -329,7 +329,11 @@ def recovery(
 
 
 def resolutions(rests: list[Row], stream: list[Row]) -> dict[str, list[str]]:
-    truth = {r["asset_id"]: r for r in rests if r["kind"] == "close"}
+    truth: dict[str, Row] = {}
+    for r in sorted(rests, key=lambda r: r["ts_recv_ms"]):
+        if r["kind"] == "close":  # each session reports it again: keep the first
+            truth.setdefault(r["asset_id"], r)
+    watching = sorted(r["ts_recv_ms"] for r in rests if r["kind"] == "heartbeat")
     got = {r["asset_id"]: r["payout"] for r in stream if r["kind"] == "close"}
     times = sorted(r["ts_recv_ms"] for r in stream)
     out: dict[str, list[str]] = {
@@ -346,7 +350,10 @@ def resolutions(rests: list[Row], stream: list[Row]) -> dict[str, list[str]]:
     for asset, r in truth.items():
         t = r["ts_recv_ms"]
         i = bisect_right(times, t)
-        running = bool(times) and any(
+        # Seen in the first look of a session: it resolved before that session.
+        k = bisect_right(watching, t)
+        watched = k > 0 and t - watching[k - 1] <= 90_000
+        running = watched and any(
             abs(times[k] - t) <= SILENT_MS for k in (i - 1, i) if 0 <= k < len(times)
         )
         if asset in got:
