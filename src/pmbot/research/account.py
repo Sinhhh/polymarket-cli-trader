@@ -50,7 +50,7 @@ _DAILY = re.compile(r"per[-_ ]?day", re.IGNORECASE)
 
 
 def _compatible_problem(err: openai.APIStatusError) -> str | None:
-    """The same for OpenAI-compatible providers (OpenAI, Gemini, OpenRouter, xAI),
+    """The same for OpenAI-compatible providers (OpenAI, Gemini, xAI),
     which share the status codes but not the wording."""
     msg, code = str(err), err.status_code
     low = msg.lower()
@@ -58,7 +58,7 @@ def _compatible_problem(err: openai.APIStatusError) -> str | None:
         return f"LLM API key rejected ({code})"
     if code == 402:
         return "LLM account has no credit for this model (402)"
-    # OpenRouter also answers 403 for one prompt its moderation refused.
+    # A 403 can also be one prompt that moderation refused.
     if code == 403 and "moderation" not in low and "flagged" not in low:
         return "LLM API key has no permission for this request (403)"
     if code == 404:

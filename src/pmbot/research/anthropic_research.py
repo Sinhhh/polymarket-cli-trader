@@ -22,6 +22,7 @@ import anthropic
 from ..db import now_sec
 from ..utils.bot_config import str_setting
 from .account import ResearchBlocked
+from .busy import Patience
 from .evidence import research_output
 from .prompt import RESEARCH_SYSTEM_PROMPT, evidence_block, research_user_prompt
 from .types import (
@@ -125,14 +126,15 @@ class AnthropicResearchProvider:
 
     def __init__(self, model: str, client: anthropic.Anthropic | None = None) -> None:
         self.model = model
-        self.client = client or anthropic.Anthropic()
+        self.client = client or anthropic.Anthropic(max_retries=0)  # Patience retries
+        self.patience = Patience()
 
     def preflight(self) -> None:
         """A free check that the credentials work and the model exists, before a
         scan starts research (an account error raises; see research.account)."""
         if uses_tavily():
             _need_tavily_key()
-        self.client.models.retrieve(self.model)
+        self.patience.call(lambda: self.client.models.retrieve(self.model))
 
     def worst_case(self, max_searches: int) -> Usage:
         """The most one call_json can use: server tools can pause the turn, and
@@ -158,6 +160,7 @@ class AnthropicResearchProvider:
         """One structured answer. With max_searches > 0 the server-side web search
         tool is available; with research.search = tavily the first max_searches
         search_queries are searched before the call instead."""
+        self.patience.check()
         results: list[EvidenceItem] = []  # what the searches returned
         usage = Usage()
         if max_searches and uses_tavily():
@@ -188,7 +191,8 @@ class AnthropicResearchProvider:
                 "betas": ["server-side-fallback-2026-07-01"],
                 "fallbacks": "default",
             }
-        for _ in range(MAX_CONTINUATIONS + 1):
+
+        def send() -> Any:
             with self.client.beta.messages.stream(
                 model=self.model,
                 max_tokens=32000,
@@ -198,8 +202,11 @@ class AnthropicResearchProvider:
                 messages=messages,  # type: ignore[arg-type]
                 **extra,
             ) as stream:
-                response = stream.get_final_message()
-            usage = usage.add(response_usage(response))
+                return stream.get_final_message()
+
+        for _ in range(MAX_CONTINUATIONS + 1):
+            response, waited = self.patience.call(send)
+            usage = usage.add(response_usage(response)).add(waited)
 
             if response.stop_reason == "refusal":
                 category = (

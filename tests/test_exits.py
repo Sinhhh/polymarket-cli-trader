@@ -165,11 +165,11 @@ class TestHeldRefresh:
     ) -> None:
         held(db, monkeypatch)
         off_scan(monkeypatch, quoted(0.30))
-        set_bot_setting("research.daily_limit", 1)  # used by the entry
+        set_bot_setting("research.max_llm_calls_per_day", 0)
         calls = prov.calls
         r = cycle(db)
         assert prov.calls == calls and len(runtime_positions(db)) == 1
-        assert "research.daily_limit" in (step(r, "held_refresh").warning or "")
+        assert "max_llm_calls_per_day" in (step(r, "held_refresh").warning or "")
 
     def test_it_never_runs_an_ab_shadow(
         self, db: Any, prov: Any, monkeypatch: Any

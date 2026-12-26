@@ -126,6 +126,11 @@ backtesting, and a conversational agent. Python 3.11+.
   An account error (research/account.py: no credentials, 401/403/404, credit
   balance) is the exception: refused before any work, charged nothing
   ('rejected'), and it stops research for the scan (RESEARCH_BLOCKED).
+- A provider's LLM request goes through `Patience.call` (research/busy.py) with the
+  SDK's own retries off: a busy provider is waited for, only that request is
+  repeated, and one Patience is shared per scan or runtime cycle. Its numbers are
+  constants: a new guarded setting would end the running epoch. Never fall back to
+  another model: two models in one epoch are two strategies.
 - A/B shadows (`research_reports.shadow = 1`, research/ab.py) are only
   evaluated: `latest_report`, `research_runs_today`, alerts, sizing, the forecast
   evaluation and memory never see them. The sampling draw is made before research
@@ -500,7 +505,7 @@ around silently:
   unless `--paper` is explicit; `PM_BOT_HOME`
   moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
 - LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
-  `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`,
+  `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`,
   `OLLAMA_BASE_URL`. Search: `TAVILY_API_KEY`.
 - Loaded by `src/pmbot/utils/env.py` from a local `.env` (wins) or
   `~/.polymarket-bot/.env`. Never commit `.env` files or real credentials.

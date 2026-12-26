@@ -12,7 +12,7 @@ AI-powered prediction market terminal for [Polymarket](https://polymarket.com). 
   ```bash
   python3 --version
   ```
-- At least one **LLM provider**: Claude (default) via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI, Google, xAI, OpenRouter, or a local Ollama
+- At least one **LLM provider**: Claude (default) via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI, Google, xAI, or a local Ollama
 - Optional: a **Polymarket** wallet private key for live trading (use a dedicated wallet with limited funds)
 - Optional: a **Tavily** key for web research with non-Claude models
 
@@ -56,7 +56,6 @@ For development:
 | `OPENAI_API_KEY` | One of these | OpenAI API key |
 | `GOOGLE_API_KEY` | One of these | Google (Gemini) API key |
 | `XAI_API_KEY` | One of these | xAI (Grok) API key |
-| `OPENROUTER_API_KEY` | One of these | OpenRouter API key |
 | `OLLAMA_BASE_URL` | No | Ollama endpoint (default `http://127.0.0.1:11434`) |
 | `DEFAULT_MODEL` | No | Model id; its prefix picks the provider (default `claude-sonnet-5-6`) |
 | `POLYMARKET_PRIVATE_KEY` | For live trading | Signer private key, `0x` + 64 hex characters |
@@ -84,7 +83,7 @@ Research also runs only **before the event**. Once a match has started (sports m
 
 ### Switching Models
 
-Pick the model with `pmbot config model <id>` (persists across sessions), `DEFAULT_MODEL` in `.env`, or `--model <id>` for one run. The prefix selects the provider: `claude-` Anthropic, `gemini-` Google, `grok-` xAI, `openrouter/` OpenRouter, `ollama:` local Ollama, anything else OpenAI. The REPL banner shows the active model.
+Pick the model with `pmbot config model <id>` (persists across sessions), `DEFAULT_MODEL` in `.env`, or `--model <id>` for one run. The prefix selects the provider: `claude-` Anthropic, `gemini-` Google, `grok-` xAI, `ollama:` local Ollama, anything else OpenAI. The REPL banner shows the active model.
 
 ---
 

@@ -22,6 +22,7 @@ from ..polymarket.fresh import fresh_market, fresh_markets
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
 from ..polymarket.types import PmMarket
+from ..research.busy import BUSY, Patience, ProviderBusy
 from ..research.eligibility import ALLOWED
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import kill_switch_on
@@ -82,6 +83,8 @@ class Cycle:
     epoch_id: int | None = None
     # Why a held market could not be researched this cycle, by market id.
     refresh_problems: dict[str, str] = field(default_factory=dict)
+    # What this cycle knows about a busy LLM provider: held refresh and scan share it.
+    patience: Patience = field(default_factory=lambda: Patience())
 
 
 _current: Cycle | None = None
@@ -287,14 +290,26 @@ def _held_queue(
 
 def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
     """Research what the runtime holds before it is reviewed (§5.1): normal runs,
-    inside every research cap and a daily cap of their own, with no A/B shadow."""
+    with no A/B shadow, inside the LLM-call and web-search caps and a daily cap of
+    their own. research.daily_limit is the scan's: it could use up the day before a
+    held position moved. Set to 0 it still means no research at all."""
     from .. import research
     from ..research.account import account_problem
     from ..research.eligibility import market_timing
-    from ..research.roles import record_blocked
+    from ..research.roles import (
+        affordable_runs,
+        record_blocked,
+        record_not_started,
+        research_mode,
+    )
 
     ctx = current()
-    counts: dict[str, Any] = {"needed": 0, "refreshed": 0, "failed": 0}
+    counts: dict[str, Any] = {
+        "needed": 0,
+        "refreshed": 0,
+        "failed": 0,
+        "not_started": 0,
+    }
     held = {
         p["market_id"] for p in get_open_positions(db, True) if p["source"] == "runtime"
     }
@@ -317,21 +332,29 @@ def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
         ).fetchone()[0]
         if stopped is None and used >= cap:
             stopped = f"autonomy.max_held_refreshes_per_day ({cap}) reached"
-        if stopped is None and not research.daily_room(db)[0]:
-            stopped = research.daily_room(db)[1]
+        if stopped is None and num_setting("research.daily_limit") <= 0:
+            stopped = "research.daily_limit is 0"
         if stopped is None:
             try:
                 if provider is None:
                     provider = research.create_research_provider()
+                    provider.patience = ctx.patience
                     if preflight := getattr(provider, "preflight", None):
                         preflight()
-                room, no_room = research.research_budget_problem(db, provider)
+                room, no_room = affordable_runs(db, provider, research_mode(), 1)
                 if not room:
                     stopped = no_room
             except sqlite3.Error:
                 raise
             except Exception as e:  # noqa: BLE001 — no research, whatever the reason
-                stopped = account_problem(e) or f"{type(e).__name__}: {e}"
+                stopped = (
+                    BUSY
+                    if isinstance(e, ProviderBusy)
+                    else account_problem(e) or f"{type(e).__name__}: {e}"
+                )
+        if stopped is None and ctx.patience.gave_up:
+            stopped = BUSY
+        counts["not_started"] += stopped == BUSY
         if stopped is not None:
             ctx.refresh_problems[m.id] = stopped
             continue
@@ -339,7 +362,7 @@ def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
         audit(db, "HELD_REFRESH", m.id, {"reason": why})
         try:
             report = research.run_and_store(
-                db, m, provider, market_probability(m), purpose="held_refresh"
+                db, m, provider, market_probability(m), purpose=research.HELD_REFRESH
             )
         except sqlite3.Error:
             raise
@@ -354,6 +377,8 @@ def step_held_refresh(db: sqlite3.Connection) -> dict[str, int]:
         now, _ = fresh_market(m.id)
         if now is not None:
             research.record_quote_after(db, report.id, market_probability(now))
+    if counts["not_started"] and provider is not None:
+        record_not_started(db, provider, counts["not_started"])
     if ctx.refresh_problems:
         n = len(ctx.refresh_problems)
         first = next(iter(ctx.refresh_problems.values()))

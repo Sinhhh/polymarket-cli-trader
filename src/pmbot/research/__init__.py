@@ -124,12 +124,17 @@ def latest_report(
     return _row_to_report(dict(r), True) if r else None
 
 
+HELD_REFRESH = "held_refresh"  # research_reports.purpose
+
+
 def research_runs_today(db: sqlite3.Connection) -> int:
     return int(
         db.execute(
-            # Markets researched: A/B shadows are not counted (the caps count them).
-            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND shadow = 0",
-            (start_of_utc_day(),),
+            # Markets researched: A/B shadows are not counted (the caps count
+            # them), nor what is already held, which has a daily cap of its own.
+            "SELECT COUNT(*) FROM research_reports WHERE created_at >= ? AND shadow = 0"
+            " AND COALESCE(purpose, '') != ?",
+            (start_of_utc_day(), HELD_REFRESH),
         ).fetchone()[0]
     )
 

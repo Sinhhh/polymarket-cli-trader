@@ -59,7 +59,7 @@ def test_account_errors_are_classified() -> None:
 
 
 def openai_error(status: int, msg: str, code: str | None = None) -> Any:
-    req = httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    req = httpx2.Request("POST", "https://llm.example/v1/chat/completions")
     body = {"message": msg, "code": code}
     return openai.APIStatusError(
         msg, response=httpx2.Response(status, request=req), body=body
@@ -75,7 +75,7 @@ def openai_error(status: int, msg: str, code: str | None = None) -> Any:
         (404, "No endpoints found matching your data policy", None),
         (400, "API key not valid. Please pass a valid API key.", None),
         (429, "You exceeded your current quota", "insufficient_quota"),
-        (429, "Rate limit exceeded: free-models-per-day", None),
+        (429, "Rate limit exceeded: requests-per-day", None),
         (429, "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel", None),
     ],
 )
@@ -89,7 +89,7 @@ def test_other_providers_account_errors_are_classified(
     "status, msg",
     [
         (429, "Provider returned error"),
-        (429, "Rate limit exceeded: free-models-per-min"),
+        (429, "Rate limit exceeded: requests-per-min"),
         (400, "bad schema"),
         (403, "Your input was flagged by moderation"),
         (503, "overloaded"),

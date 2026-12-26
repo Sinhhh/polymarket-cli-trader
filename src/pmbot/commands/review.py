@@ -33,6 +33,7 @@ from ..research import (
     get_research,
     research_budget_problem,
 )
+from ..research.busy import BUSY
 from ..research.eligibility import market_timing
 from ..research.types import ResearchReport
 from ..trading.liquidation import LiquidationEstimate, estimate_liquidation
@@ -390,12 +391,14 @@ def build_review(
         )
     if refresh and need:
         left, why = daily_room(db, len(need))
+        provider = None  # one for all: what it learns of a busy LLM holds for the rest
         try:  # the call and search caps need the provider's worst case
             from ..research import (
                 create_research_provider,
             )  # looked up now (tests patch it)
 
-            left, why2 = research_budget_problem(db, create_research_provider(), left)
+            provider = create_research_provider()
+            left, why2 = research_budget_problem(db, provider, left)
             why = why2 or why
         except (
             Exception
@@ -407,8 +410,14 @@ def build_review(
         )
         for mid in need:
             m = open_markets[mid]
+            patience = getattr(provider, "patience", None)
+            if patience is not None and patience.gave_up:
+                data.notes.append(f"Refresh stopped: {BUSY}. Try again later.")
+                break
             try:
-                reports[mid] = get_research(db, m, market_prob=market_probability(m))
+                reports[mid] = get_research(
+                    db, m, provider=provider, market_prob=market_probability(m)
+                )
             except ResearchBudgetExceededError:
                 data.notes.append(
                     f"Research budget used up before {m.slug or mid} could be researched."

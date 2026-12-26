@@ -29,9 +29,15 @@ from ..research import (
 from ..research.ab import draw_sample, run_pair, shadow_room, store_pair
 from ..research.account import account_problem
 from ..research.anchoring import market_odds_mentions
+from ..research.busy import BUSY, Patience, ProviderBusy
 from ..research.edge import alert_fee_class, compute_edge, record_edge
 from ..research.eligibility import market_timing
-from ..research.roles import record_blocked, record_failure, research_mode
+from ..research.roles import (
+    record_blocked,
+    record_failure,
+    record_not_started,
+    research_mode,
+)
 from ..research.types import ResearchReport
 from ..utils.bot_config import num_setting
 from ..utils.fmt import (
@@ -79,6 +85,7 @@ class ScanResult:
     budget_exhausted: bool = False
     # Why research stopped for this scan (an account error), or None.
     research_blocked: str | None = None
+    not_started: int = 0  # markets left alone because the provider was busy
     # The candidate markets by id, for the runtime's entries (roadmap v0.11).
     markets: dict[str, PmMarket] = field(
         default_factory=dict, repr=False, metadata={"json": False}
@@ -103,10 +110,13 @@ def run_scan(
     cache_only: bool = False,
     concurrency: int = 3,
     on_progress: Callable[[str], None] | None = None,
+    patience: Patience | None = None,
 ) -> ScanResult:
     """Scan the most active markets: research each (cache first), compute edge,
     persist it, and raise alerts above alerts.min_edge. Research runs are capped by
-    research.daily_limit — past the budget the scan uses cached reports only.
+    research.daily_limit — past the budget the scan uses cached reports only. A
+    busy provider is waited for; `patience` is what the runtime's cycle already
+    knows about it.
 
     Provider calls run on worker threads; every SQLite read/write stays on this thread.
     """
@@ -179,10 +189,13 @@ def run_scan(
     provider = create_research_provider() if budget else None
     if provider:
         budget, budget_why = research_budget_problem(db, provider, budget)
+    if provider is not None and patience is not None:
+        provider.patience = patience  # type: ignore[attr-defined]
+    patience = patience or getattr(provider, "patience", None) or Patience()
     # A free check before any research call: an account error blocks every run
     # alike, so none is started (other errors are left to the runs themselves).
     preflight = getattr(provider, "preflight", None)
-    if provider and budget and preflight:
+    if provider and budget and preflight and not patience.gave_up:
         try:
             preflight()
         except Exception as err:  # noqa: BLE001
@@ -193,8 +206,12 @@ def run_scan(
                 budget, budget_why = 0, f"research blocked: {reason}"
         if budget < len(to_research) and budget_why is None:
             budget_why = daily_room(db, len(to_research))[1]
+    if budget and patience.gave_up:
+        result.not_started, budget, budget_why = budget, 0, BUSY
     if len(to_research) > budget:
-        result.budget_exhausted = result.research_blocked is None
+        result.budget_exhausted = (
+            result.research_blocked is None and not result.not_started
+        )
         for m in to_research[budget:]:
             old = latest_report(db, m.id)
             if old:
@@ -223,8 +240,8 @@ def run_scan(
         stop = threading.Event()  # set by the first account error
 
         def research_one(m: PmMarket) -> Any:
-            if stop.is_set():
-                return None  # not started: research is blocked
+            if stop.is_set() or patience.gave_up:
+                return None  # not started: research is blocked, or the provider busy
             try:
                 return run_pair(provider, subject_from_market(m), mode, m.id in sampled)
             except Exception as err:
@@ -242,6 +259,9 @@ def run_scan(
                 except (
                     Exception
                 ) as err:  # noqa: BLE001 — one failed market must not sink the scan
+                    if isinstance(err, ProviderBusy) and not err.started:
+                        not_started.append(m)
+                        continue
                     why_blocked = record_failure(db, m.id, mode, provider, err)
                     result.skipped.append(
                         {"market": m.slug or m.id, "reason": str(err)[:120]}
@@ -259,13 +279,21 @@ def run_scan(
                 )
                 fresh_ids.add(m.id)
                 result.researched += 1
+        if result.research_blocked is None:
+            result.not_started = len(not_started)
         for m in not_started:
             result.skipped.append(
                 {
                     "market": m.slug or m.id,
-                    "reason": f"research blocked: {result.research_blocked}",
+                    "reason": (
+                        f"research blocked: {result.research_blocked}"
+                        if result.research_blocked
+                        else BUSY
+                    ),
                 }
             )
+    if result.not_started and provider:
+        record_not_started(db, provider, result.not_started)
 
     # Research takes minutes. What it found is priced on the market as it is now,
     # and without a new quote there is no edge, no alert and no entry (§3.1).
@@ -379,6 +407,13 @@ def render_scan(r: ScanResult) -> str:
             c.red(
                 f"Research blocked: {r.research_blocked}. No more research this scan; "
                 "markets used cached reports only."
+            )
+        )
+    if r.not_started:
+        lines.append(
+            c.yellow(
+                f"The LLM provider is busy: {r.not_started} market(s) not researched. "
+                "Try again later."
             )
         )
     if r.budget_exhausted:
