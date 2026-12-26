@@ -15,9 +15,10 @@ from typing import Any
 from ..utils.bot_config import DEFAULT_SETTINGS, get_bot_setting
 
 # Bump when decision logic changes (sizing, gates, review rules) in a way that
-# makes old decisions incomparable with new ones. v4.0 is the frozen version of
-# roadmap v0.11.1 §10.3: tests/test_replay.py holds its decisions.
-STRATEGY_VERSION = "v4.0"
+# makes old decisions incomparable with new ones. v4.1 reads categories and crypto
+# price markets from the tags (docs/roadmap/p3-evidence-plan-2.md §9); the rest is
+# v4.0, frozen in roadmap v0.11.1 §10.3. tests/test_replay.py holds the decisions of both.
+STRATEGY_VERSION = "v4.1"
 EVENT_SCHEMA_VERSION = 1
 
 # Settings that shape a sizing/gate decision, or a review action.

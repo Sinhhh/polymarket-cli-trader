@@ -29,6 +29,7 @@ from ..db.repo import (
     get_open_positions,
     snapshot_mode,
 )
+from ..polymarket.categories import OTHER, no_entry_reason
 from ..polymarket.fresh import fresh_market
 from ..polymarket.normalize import is_tradable, market_probability, num, round_to
 from ..polymarket.public import fetch_order_book
@@ -158,6 +159,24 @@ def market_buy_amount(est: ExecutionEstimate, shares: float, bound: float) -> fl
     )
 
 
+def manual_paper_problem(db: sqlite3.Connection, req: OrderRequest) -> str | None:
+    """An evidence epoch measures the paper account as a whole (its drawdown, its
+    cash), so nothing but the runtime trades in it. This asks for the epoch in the
+    ledger, not for the setting: turning autonomy off does not open a gap."""
+    from ..autonomy.epochs import evidence_plan, open_epoch
+
+    if not req.paper or req.source == "runtime":
+        return None
+    e = open_epoch(db)
+    if e is None or not evidence_plan(e["settings_json"]):
+        return None
+    return (
+        f"Manual paper orders are refused during evidence epoch {e['id']}, sells "
+        "included: they would change the account it measures. To end the epoch, which "
+        "makes it void: `pmbot config autonomy.paper false`, then `pmbot run --paper`"
+    )
+
+
 def autonomy_on() -> bool:
     """The standing approval of runtime orders (roadmap v0.11 §9.3)."""
     return bool_setting("autonomy.paper")
@@ -189,7 +208,7 @@ class PreparedOrder:
 class CommitRefusedError(OrderRejectedError):
     """commit_prepared re-checked local state and refused: nothing was written.
     `code` is stale_prepare, held_changed, limits_changed, timing, kill_switch,
-    settings_changed, lock_busy or db_busy."""
+    settings_changed, not_allowed, evidence_epoch, lock_busy or db_busy."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -214,6 +233,8 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
             raise OrderRejectedError(
                 "autonomy.paper is off: the runtime places no orders"
             )
+    if manual := manual_paper_problem(db, req):
+        raise OrderRejectedError(manual)
     if req.source in AI_SOURCES and req.action == "buy":
         # The caller's market is as old as its analysis. An AI BUY is judged and
         # booked on the market as it is now (roadmap v0.11.1 §3.2).
@@ -223,6 +244,11 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         req = replace(
             req, market=now_market, market_prob=market_probability(now_market)
         )
+        if why := no_entry_reason(now_market.asks_crypto_price):
+            unread = now_market.asks_crypto_price is None
+            raise (ReadFailedError if unread else OrderRejectedError)(
+                f"Not buying: {why}"
+            )
     market, side, action = req.market, req.side, req.action
     if req.source != "runtime" and req.paper and action == "buy" and autonomy_on():
         raise OrderRejectedError(
@@ -653,10 +679,10 @@ def paper_buy_limits_problem(db: sqlite3.Connection, p: PreparedOrder) -> str | 
         open_ = get_open_positions(db, True)
         if len(open_) >= num_setting("risk.max_positions"):
             return f"{len(open_)} open positions (max {num_setting('risk.max_positions'):g})"
-        if m.category:
-            same = sum(1 for x in open_ if x["category"] == m.category)
-            if same >= num_setting("risk.max_per_category"):
-                return f'category "{m.category}" has {same} open positions'
+        category = m.category or OTHER
+        same = sum(1 for x in open_ if (x["category"] or OTHER) == category)
+        if same >= num_setting("risk.max_per_category"):
+            return f'category "{category}" has {same} open positions'
     return None
 
 
@@ -677,6 +703,8 @@ def _commit_paper(
                 "stale_prepare",
                 f"the prepared book is {age:.1f}s old (max {max_age:g}s)",
             )
+        if manual := manual_paper_problem(db, req):
+            raise CommitRefusedError("evidence_epoch", manual)
         if req.action == "sell":
             pos = find_open_position(db, market.id, req.side, True)
             held = float(pos["shares"]) if pos else 0.0
@@ -692,6 +720,8 @@ def _commit_paper(
                     raise CommitRefusedError(
                         "timing", f"{timing.status}: {timing.reason}"
                     )
+                if why := no_entry_reason(market.asks_crypto_price):
+                    raise CommitRefusedError("not_allowed", why)
             problem = paper_buy_limits_problem(db, p)
             if problem is None and recheck is not None:
                 problem = recheck(db)

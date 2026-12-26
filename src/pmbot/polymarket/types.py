@@ -95,6 +95,9 @@ class PmMarket:
     # Trading-fee schedule; None = unknown (fees enabled without a schedule, or
     # no fee metadata at all). Never read as "no fees".
     fee: FeeParams | None = None
+    # Whether it asks for a crypto price (polymarket/categories.py). None = not
+    # known: never read as "no".
+    asks_crypto_price: bool | None = None
 
 
 @dataclass

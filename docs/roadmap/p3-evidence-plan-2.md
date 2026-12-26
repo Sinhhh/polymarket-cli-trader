@@ -1,6 +1,7 @@
 # P3 — Evidence plan, version 2
 
-Status: **DRAFT of 2026-12-26, not approved.** It starts nothing. Version 1
+Status: **DRAFT of 2026-12-26, not approved.** It starts nothing. Only the code of §9 was
+approved (2026-12-26), none of the values of §2 and no start of an epoch. Version 1
 (`p3-evidence-plan.md`) stays as it is, and no evidence epoch was started under it.
 On approval the points of §11 are settled, this file stops changing, and its SHA-256
 becomes the setting that starts the evidence epoch (§10).
@@ -58,7 +59,7 @@ Set before the start, and not changed after. What is not listed keeps its defaul
 | `runtime.scan_limit` | 20 | **100** | More events to choose from; it costs no research |
 | `runtime.closing_within_days` | 30 | 7 | Money is tied up for less time |
 | `paper.bankroll` | 1000 | 1500 | As in version 1 |
-| `mandate.max_notional_per_order` | 100 | 15 | 1% of the bankroll: larger orders reach the 20% limit even with a real edge |
+| `mandate.max_notional_per_order` | 100 | 15 | 1% of the bankroll, a little more of the equity at the start (reported): larger orders reach the 20% limit even with a real edge |
 | `risk.max_positions`, `autonomy.max_open_positions` | 10 | 30 | More events at once |
 | `risk.max_per_category` | 3 | 8 | It starts to work with §9 A |
 | `autonomy.max_entries_per_day` | 5 | 10 | Same |
@@ -95,13 +96,19 @@ the credits are used up research stops, and with it the entries. Two ways:
 ## 3. The start: account and high-water mark
 
 1. **The mark starts again with an evidence epoch,** at the account's equity at that
-   moment (cash plus what the bids would pay), not at $1,500. The day's loss is
-   measured anew too. Needs §9 C.
+   moment, not at $1,500. Equity is cash plus what the bids would pay after fees;
+   with nothing open it is the cash. The day's loss is measured anew too. Both happen
+   in the transaction that starts the epoch, or not at all.
 2. **No position is open at the start.** Stop entries with `pmbot kill`, let positions
    settle or sell them, then start. What that costs lowers the equity before the mark
    is set, so it does not count.
-3. The report gives the equity at the start and says whether anything was open.
+3. The report gives the equity, the cash and the number of open positions at the
+   start, and the $15 as a share of that equity.
 4. A second evidence epoch, after a void one, starts the same way.
+5. **Nobody trades by hand on paper during the epoch,** sells included. pmbot refuses
+   it: such a trade would change the equity and the drawdown the epoch is judged by.
+   In an emergency, turning autonomy off ends the epoch as void, and then selling
+   works again.
 
 Why not carry it over? The limit should judge the epoch, not the test before it. The
 effect is small for a small drawdown and grows with it (`p3_carried_drawdown.py`,
@@ -196,6 +203,7 @@ cut-off**, and the result names the refusal.
 | Fee unknown, or an open anomaly of the position, its order or its market | Minus the whole cost, if it cannot be repaired from recorded data before the read |
 | An anomaly that belongs to no position | The read is refused; decided under §8 |
 | Decided on, but not filled | Not in the sample. Counted and reported |
+| A manual paper order in the epoch | Refused by pmbot. If one is there all the same, it is counted and reported |
 | Days without a run | Allowed. Counted and reported |
 
 Nothing is left out for any other reason.
@@ -218,6 +226,7 @@ every one, void ones included.
 ## 9. What has to be built first
 
 All of it before the second rehearsal, so that this runs what the epoch will run.
+Approved in principle on 2026-12-26 and built in 0.11.9.
 
 | | Change | Effect |
 |---|---|---|
@@ -225,9 +234,32 @@ All of it before the second rehearsal, so that this runs what the epoch will run
 | B | Leave out markets tagged `Crypto Prices` in the scan and in entries | No forecast where the deciding number is missing |
 | C | The high-water mark and the day's loss start again with an evidence epoch | §3 |
 | D | The read reports the equity and the open positions at the start | §3 |
+| E | No manual paper order during an evidence epoch | §3 |
+
+How A and B are read from the tags (`polymarket/categories.py`):
+
+- Every read of a market asks for its tags. Whole tags count, never a word inside one.
+- With tags of several categories the first of this list counts: Sports (also Esports,
+  NFL, …), Crypto, Economy, Finance (also Business), Geopolitics, Politics (also
+  Elections), Tech (also AI), Science, Weather, Culture, World. Otherwise `Other`, which
+  has the same limit. On 2,500 open markets of 2026-12-26 none was without tags.
+- A crypto price market has the tag `Crypto Prices`, or `Crypto` together with a tag of
+  the price series (`Hit Price`, `Up or Down`, `Multi Strikes`, `Recurring`, `Price
+  Milestone`, `Price Comparison`) in case the first is dropped or renamed. Of the 2,500
+  markets 223 had the first tag. The second rule alone finds all of them, and none of
+  the 43 other crypto markets. If all these tags changed at once, nothing would tell.
+- No tags, or one that cannot be read: not researched and not bought. The cycle warns.
+- The tags are read again right before each BUY, and checked and counted once more in
+  the transaction that books it.
+
+What this does to the numbers: of 63 markets closing within 7 days that could be
+researched (one moment, 2026-12-26), 17 ask for a crypto price. Of the 46 left, 29 are
+Sports and 11 Geopolitics. With 8 places per category the two are full at 16 positions,
+so the limit can slow the epoch down. The second rehearsal counts how often it does.
 
 A and B change which positions are opened, so the strategy becomes **v4.1** and
-`tests/data/replay_v4.json` is made again. Both need the approval of this draft.
+a new replay file is made (`tests/data/replay_v4_1.json`). The old one stays as it is:
+on its inputs v4.1 decides exactly as v4.0 did.
 
 B is decided because of what the model cannot see, not because of a result. The other
 way is to give it the live price. That is a new kind of evidence for the forecast and a
@@ -236,16 +268,22 @@ larger change; it can come after this epoch.
 ## 10. Before the start
 
 1. The first rehearsal is reviewed around 2027-01-01: stability only.
-2. §9 is built and released (0.11.9), and installed with the settings of §2. No
+2. §9 is built, reviewed and released (0.11.9). Only after step 1 it is installed, with
+   the settings of §2 as a trial. That approves none of them. No
    `autonomy.evidence_plan` yet.
 3. **Second rehearsal, at least 7 days:** no anomaly, no unexplained refusal, the count
-   of §4, the measured cost of a run, and the Tavily credits used.
-4. This plan is approved with the figures of step 3. Its hash goes into the plan table
+   of §4, the measured cost of a run, the Tavily credits used, and how many entries the
+   category limit refused.
+4. Model, research budget and the other open points of §11 are decided with the figures
+   of step 3, and this plan is approved as a whole. Its hash goes into the plan table
    (`PLANS`) with a small release.
 5. No position is open (§3).
 6. `pmbot config autonomy.evidence_plan <hash>`; the epoch starts at the next cycle.
 
 ## 11. Decisions to approve
+
+The code for 1, 2, 5, 6 and 6a was approved on 2026-12-26. The values, and every other
+point, wait for the second rehearsal.
 
 | # | Decision | Proposal | Alternative |
 |---|---|---|---|
@@ -255,5 +293,6 @@ larger change; it can come after this epoch.
 | 4 | Markets a day | 16, Tavily may bill what goes over | 10: free, slower |
 | 5 | Crypto price markets | Left out | Kept: more events, forecasts without the price |
 | 6 | Categories | From the tags, limit 8 | Left as it is: no limit on one kind of market |
+| 6a | Manual paper orders in the epoch | Refused | Allowed, with the epoch's equity kept apart: more code, and a second account to explain |
 | 7 | Go or no-go | 2.5 events a day over 7 days | 1.7 a day: 365 days, past the date Haiku is promised for |
 | 8 | Conditions, sample, interval, holdout | As in version 1 | — |

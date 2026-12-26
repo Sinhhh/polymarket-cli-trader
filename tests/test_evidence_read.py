@@ -31,6 +31,7 @@ T0 = 1_800_000_000 // DAY * DAY + 10 * 3600  # an epoch start at 10:00 UTC
 MIDNIGHT = T0 - 10 * 3600
 HASH = "c" * 64
 SMALL = ev.Plan(
+    strategy="v4.1",
     events=3,
     min_days=2,
     max_days=10,
@@ -217,6 +218,7 @@ class TestPlan:
         file = ROOT / "docs/roadmap/p3-evidence-plan.md"
         plan = ev.PLANS[hashlib.sha256(file.read_bytes()).hexdigest()]
         assert plan == ev.Plan(
+            strategy="v4.0",
             events=600,
             min_days=90,
             max_days=365,

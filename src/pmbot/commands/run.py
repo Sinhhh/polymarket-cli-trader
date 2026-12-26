@@ -295,6 +295,11 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
                 else []
             )
             + ([f"first: {failed[0]}"] if failed else [])
+            + (
+                [f"{r.untagged} market(s) without usable tags left out"]
+                if r.untagged
+                else []
+            )
         )
     )
     return {
@@ -310,6 +315,7 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         "research_failed": len(failed),
         "research_blocked": int(r.research_blocked is not None),
         "not_started": r.not_started,
+        "untagged": r.untagged,
         **({"warning": warning} if warning else {}),  # type: ignore[dict-item]
     }
 

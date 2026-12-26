@@ -13,7 +13,7 @@ from ..db.repo import baseline_snapshot, get_latest_snapshot
 from ..risk.circuit_breaker import paper_epoch_start
 from ..utils.bot_config import bool_setting, num_setting
 from ..utils.fmt import c
-from .epochs import EpochPnl, epoch_pnl, open_epoch
+from .epochs import EpochPnl, epoch_pnl, open_epoch, start_line, start_problem
 from .reconcile import Anomaly, find_anomalies
 from .steps import Unreviewed, unreviewed
 
@@ -39,6 +39,8 @@ class AutonomyStatus:
     baseline_at: int | None = None
     # Open runtime positions the last review had no usable view of (v0.11.1 §5.2).
     unreviewed: list[Unreviewed] = field(default_factory=list)
+    # Why the evidence epoch whose plan is set cannot start yet.
+    waiting: str | None = None
 
 
 def _marks(db: sqlite3.Connection) -> dict[int, float]:
@@ -134,6 +136,7 @@ def autonomy_status(
         account=account,
         baseline_at=_baseline_at(db, account),
         unreviewed=unreviewed(db),
+        waiting=start_problem(db),
     )
 
 
@@ -170,7 +173,9 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
             else ""
         )
         epoch = (
-            f"epoch {s.epoch_id}{since}" if s.epoch_id else "no epoch yet (next cycle)"
+            f"epoch {s.epoch_id}{since}"
+            if s.epoch_id
+            else f"no epoch yet ({'waiting' if s.waiting else 'next cycle'})"
         )
         current = next((e for e in s.epochs if e.epoch_id == s.epoch_id), None)
         if current is not None:
@@ -181,6 +186,12 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
         )
         if current is not None and current.evidence_plan:
             lines.append(f"  Evidence plan  {current.evidence_plan[:12]}…")
+        if current is not None and current.start:
+            lines.append(f"  Epoch start    {start_line(current.start)}")
+        if s.waiting:
+            lines.append(
+                c.yellow(f"  ⚠ The evidence epoch has not started: {s.waiting}")
+            )
     lines += _account_lines(s)
     for u in s.unreviewed:
         lines.append(

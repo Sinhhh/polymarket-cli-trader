@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from pmbot.autonomy import evidence as ev
 from pmbot.autonomy.epochs import epoch_pnl, sync_epoch
 from pmbot.autonomy.status import autonomy_status, render_autonomy
 from pmbot.history.versions import STRATEGY_VERSION
@@ -14,6 +16,13 @@ from pmbot.utils.bot_config import change_setting, config_problem, set_bot_setti
 from test_autonomy import db, home, on, prov  # noqa: F401
 
 PLAN, OTHER = "a" * 64, "b" * 64
+
+
+@pytest.fixture(autouse=True)
+def plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two plans this pmbot knows, for the strategy it has."""
+    for h in (PLAN, OTHER):
+        monkeypatch.setitem(ev.PLANS, h, replace(ev.P3, strategy=STRATEGY_VERSION))
 
 
 def kinds(db: Any) -> list[str]:  # noqa: F811
@@ -43,7 +52,7 @@ def test_only_an_epoch_with_a_plan_is_evidence(db: Any) -> None:  # noqa: F811
 
 
 def test_an_epoch_before_v4_is_never_evidence(db: Any) -> None:  # noqa: F811
-    assert STRATEGY_VERSION == "v4.0"
+    assert STRATEGY_VERSION == "v4.1"
     on(autonomy__evidence_plan=PLAN)
     sync_epoch(db)
     row = json.loads(
