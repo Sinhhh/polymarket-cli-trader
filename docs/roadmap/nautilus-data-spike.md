@@ -1,6 +1,6 @@
 # Spike: is NautilusTrader worth adding as the data and execution platform?
 
-Status: **draft 2, waiting for approval.** Nothing here is built. Draft 2 changes
+Status: **approved 2026-12-26 (draft 2).** Stage 1 is being built in `spikes/nautilus/`. Draft 2 changes
 the start-up checks (§7), the clock used to match samples (§4), the statement
 on credentials (§1.1) and the rules for missing resolutions (§5, §8). This is a
 time-limited experiment, not a release: it changes no `src/pmbot` code, no
