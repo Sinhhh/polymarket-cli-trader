@@ -455,6 +455,15 @@ around silently:
 - An epoch is evidence only with `autonomy.evidence_plan` set and a strategy version
   of v4 or later; otherwise it is a rehearsal. The plan file is hashed: never edit an
   approved `docs/roadmap/p3-evidence-plan.md`.
+- An evidence epoch starts only with no paper position open and a plan of the current
+  strategy version (`epochs.start_problem`). Its row, the account it starts with, and
+  the new high-water mark and daily baseline are one transaction. Nothing else may
+  reset them.
+- During an evidence epoch only the runtime trades on paper
+  (`orders.manual_paper_problem`, checked at prepare and again in the commit).
+- `polymarket/categories.py` is the only reader of tags. Every market read asks for
+  them (`include_tag=True`): without it `asks_crypto_price` is None, and None is never
+  read as "no". Whole tags only, no substring. A change there changes decisions.
 - `autonomy/evidence.py` holds each plan's numbers under the hash of its file
   (`PLANS`). Do not change its rules while an evidence epoch runs. Progress output
   never holds a return, P&L or win rate, and nothing of a closed holdout is shown.
@@ -463,8 +472,10 @@ around silently:
   The agent does not get it as a tool.
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate
-  `tests/data/replay_v4.json` to get green: that needs the user's approval, a
-  `STRATEGY_VERSION` bump and a new epoch. The one exception: a new setting whose
+  `tests/data/replay_v4_1.json` to get green: that needs the user's approval, a
+  `STRATEGY_VERSION` bump, a new epoch, and a stated reason for every decision that
+  changed (`CHANGED` in the test). `replay_v4.json` holds what v4.0 decided and is
+  never written again. The one exception: a new setting whose
   default changes nothing adds its own line to `guarded_defaults`, by hand.
 - Research search results never include pages that carry a market or bookmaker price
   (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.

@@ -39,7 +39,7 @@ from ..trading.orders import (
     prepare_order,
 )
 from ..utils.bot_config import bool_setting, num_setting
-from .epochs import sync_epoch
+from .epochs import start_problem, sync_epoch
 from .reconcile import ReconcileResult, find_anomalies, reconcile
 
 # Counted toward the entry quotas (§6.1); the rest never use quota.
@@ -259,8 +259,13 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
     r = reconcile(db)
     ctx.reconcile, ctx.reconcile_failed = r, False
     out: dict[str, Any] = {"repaired": r.repaired, "anomalies": len(r.anomalies)}
+    warnings = []
+    if waits := start_problem(db):
+        warnings.append(f"the evidence epoch has not started: {waits}")
     if r.anomalies:
-        out["warning"] = f"{len(r.anomalies)} anomaly(ies): {r.anomalies[0].detail}"
+        warnings.append(f"{len(r.anomalies)} anomaly(ies): {r.anomalies[0].detail}")
+    if warnings:
+        out["warning"] = "; ".join(warnings)
     return out
 
 
@@ -837,6 +842,8 @@ def _account_block(db: sqlite3.Connection, ctx: Cycle) -> str | None:
 
     if kill_switch_on():
         return "kill switch is on"
+    if waits := start_problem(db):
+        return f"the evidence epoch has not started: {waits}"
     if (reason := degraded_reason(db, ctx)) is not None:
         return f"degraded: {reason}"
     if realized_pnl_today(db, True) <= -num_setting("mandate.max_daily_loss"):

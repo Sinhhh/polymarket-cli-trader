@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..db import now_sec
-from ..db.repo import audit, get_open_positions
+from ..db.repo import audit, fees_paid_since, get_open_positions
 from ..utils.bot_config import (
     RESEARCH_BUDGET,
     bool_setting,
@@ -40,9 +40,40 @@ def epoch_values() -> dict[str, Any]:
 
 
 def epoch_is_current(db: sqlite3.Connection) -> bool:
-    """Whether the epoch in progress, if any, was started under what is set now."""
+    """Whether the epoch in progress, if any, was started under what is set now.
+    With an evidence plan set there has to be one: while its epoch waits to start,
+    nothing is bought."""
     e = open_epoch(db)
-    return e is None or e["settings_hash"] == settings_hash(epoch_values())
+    if e is None:
+        return not get_bot_setting("autonomy.evidence_plan")
+    return e["settings_hash"] == settings_hash(epoch_values())
+
+
+def start_problem(db: sqlite3.Connection) -> str | None:
+    """Why an evidence epoch cannot start now. None also when there is none to start:
+    no plan is set, or the epoch in progress is current."""
+    from ..history.versions import STRATEGY_VERSION
+    from ..trading.bankroll import paper_balance
+    from .evidence import PLANS
+    from .reconcile import find_anomalies
+
+    hash_ = get_bot_setting("autonomy.evidence_plan")
+    if not hash_ or not bool_setting("autonomy.paper"):
+        return None
+    if open_epoch(db) is not None and epoch_is_current(db):
+        return None
+    plan = PLANS.get(str(hash_))
+    if plan is None:
+        return f"this pmbot does not know the plan {str(hash_)[:12]}…"
+    if plan.strategy != STRATEGY_VERSION:
+        return f"the plan {str(hash_)[:12]}… is for strategy {plan.strategy}, this is {STRATEGY_VERSION}"
+    if n := len(get_open_positions(db, True)):
+        return f"{n} paper position(s) still open: wait until they settle, or sell them"
+    if stuck := [a for a in find_anomalies(db) if a.blocks_entries]:
+        return f"an open anomaly: {stuck[0].detail}"
+    if paper_balance(db).cash <= 0:
+        return "the paper account has no cash"
+    return None
 
 
 EVIDENCE_FROM = 4  # epochs of an older strategy version are never evidence
@@ -143,6 +174,9 @@ def _start(db: sqlite3.Connection, values: dict[str, Any]) -> int:
         ),
     )
     epoch_id = int(cur.lastrowid or 0)
+    account = (
+        {"account": _start_account(db)} if values.get("autonomy.evidence_plan") else {}
+    )
     audit(
         db,
         "AUTONOMY_EPOCH_STARTED",
@@ -151,14 +185,61 @@ def _start(db: sqlite3.Connection, values: dict[str, Any]) -> int:
             "epoch_id": epoch_id,
             "evidence_plan": values.get("autonomy.evidence_plan") or None,
             "research_budget": {k: get_bot_setting(k) for k in RESEARCH_BUDGET},
+            **account,
         },
     )
     return epoch_id
 
 
+def _start_account(db: sqlite3.Connection) -> dict[str, Any]:
+    """Start the high-water mark and the day's loss again at what the account is worth,
+    and say what that is. Nothing is open (start_problem), so its worth is its cash and
+    no book has to be read. Part of the transaction that starts the epoch: either all
+    of it is there, or none."""
+    from ..risk.circuit_breaker import restart_paper_marks, take_snapshot
+    from ..trading.bankroll import paper_balance
+
+    b = paper_balance(db)
+    restart_paper_marks(db)
+    snapshot = take_snapshot(db, b, "paper")
+    order = float(get_bot_setting("mandate.max_notional_per_order"))
+    return {
+        "equity": b.portfolio_value,
+        "cash": b.cash,
+        "open_positions": b.open_positions,
+        "fees_unknown": fees_paid_since(db, 0, True).unknown,
+        "bankroll": float(get_bot_setting("paper.bankroll")),
+        "max_order": order,
+        "max_order_share": order / b.portfolio_value,
+        "snapshot_id": snapshot["id"],
+    }
+
+
+def start_account(db: sqlite3.Connection, epoch_id: int) -> dict[str, Any] | None:
+    """What an evidence epoch started with; None for a rehearsal."""
+    for (payload,) in db.execute(
+        "SELECT payload FROM audit_log WHERE type = 'AUTONOMY_EPOCH_STARTED'"
+    ):
+        p = json.loads(payload)
+        if p["epoch_id"] == epoch_id:
+            return p.get("account")
+    return None
+
+
+def start_line(a: dict[str, Any]) -> str:
+    text = (
+        f"${a['equity']:,.2f} equity, ${a['cash']:,.2f} cash, {a['open_positions']} open "
+        f"position(s) · an order of ${a['max_order']:g} is {a['max_order_share']:.2%} of it"
+    )
+    if a["fees_unknown"]:
+        text += f" · without the unknown fees of {a['fees_unknown']} earlier fill(s)"
+    return text
+
+
 def sync_epoch(db: sqlite3.Connection) -> int | None:
     """Start, rotate or end the epoch to match the settings now. Returns the
-    epoch in progress (None while autonomy is off)."""
+    epoch in progress. None while autonomy is off, and while an evidence epoch cannot
+    start yet (start_problem says why)."""
     from ..trading.ledger import atomic
 
     with atomic(db):
@@ -173,6 +254,8 @@ def sync_epoch(db: sqlite3.Connection) -> int | None:
         else:
             if current is not None:
                 _end(db, int(current["id"]), "settings changed")
+            if start_problem(db):
+                return None
             epoch_id = _start(db, values)
         _note_budget(db, epoch_id)
         return epoch_id
@@ -189,6 +272,7 @@ class EpochPnl:
     end_reason: str | None
     kind: str = "rehearsal"  # or "evidence"
     evidence_plan: str | None = None
+    start: dict[str, Any] | None = None  # the account then (evidence only)
     budget_changes: int = 0  # research budgets changed while it ran
     positions: int = 0
     open_positions: int = 0
@@ -228,6 +312,7 @@ def epoch_pnl(
             e["end_reason"],
             kind="evidence" if plan else "rehearsal",
             evidence_plan=plan,
+            start=start_account(db, e["id"]) if plan else None,
             budget_changes=budget.get(e["id"], 0),
         )
         for p in db.execute(

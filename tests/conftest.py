@@ -59,6 +59,7 @@ def make_market(**over: Any) -> PmMarket:
         "resolution_source": None,
         # A known zero fee: tests that need an unknown schedule pass fee=None.
         "fee": NO_FEES,
+        "asks_crypto_price": False,
     }
     base.update(over)
     m = PmMarket(**base)

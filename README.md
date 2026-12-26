@@ -337,7 +337,7 @@ Every AI-originated trade (`analyze`, the chat agent) must pass all six checks i
    - **Uncertain estimates:** the multiplier drops to `risk.kelly_multiplier_uncertain` (0.25) when the report has low confidence, evidence grade C/D, possible market-price anchoring, a plausible range wider than `research.max_range_width` or no range at all, or method estimates that disagree or are missing. `kelly.multiplier_reasons` says which.
    - `kelly.conservative_edge` (the edge at the unfavourable end of the range) only raises a warning.
 2. **Liquidity** — spread ≤ `risk.max_spread`, 24h volume ≥ `risk.min_volume_24h`.
-3. **Correlation** — ≤ `risk.max_per_category` per category; at most one leg per neg-risk event.
+3. **Correlation** — ≤ `risk.max_per_category` per category; at most one leg per neg-risk event. The category is one of Sports, Crypto, Economy, Finance, Geopolitics, Politics, Tech, Science, Weather, Culture, World, read from Polymarket's tags; with tags of several, the first in this list counts, and with none of them it is `Other`, which has the same limit.
 4. **Concentration** — ≤ `risk.max_positions` open positions.
 5. **Drawdown** — latest snapshot below `risk.max_drawdown`.
 6. **Sanity** — the market is not near-certain (outside `risk.min_market_prob`–`risk.max_market_prob`), and the model's gap to the market is not above `risk.max_edge` (usually a model error, such as a probability for the wrong side).
@@ -348,6 +348,7 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 
 ### Known Limitations
 
+- Markets that ask for a crypto price (tag `Crypto Prices`) are left out of `scan` and refused for AI buys, because pmbot does not see that price. So is a market whose tags are missing or cannot be read. Other crypto markets are not affected, and `analyze` still reports on any market. Should Polymarket drop or rename that tag, `Crypto` together with a tag of the price series (`Hit Price`, `Up or Down`, `Multi Strikes`, `Recurring`, `Price Milestone`, `Price Comparison`) still gives such a market away; if all of them changed at once, nothing would.
 - Manual `buy`/`sell` do not run the six risk gates (they have no forecast to check). The mandate applies to every order, the kill switch and the circuit breaker to every buy.
 - The kill switch refuses buys only: sells and cancels still work, so you can wind down. Buy orders already resting on the exchange can still fill — run `pmbot cancel --all` after `pmbot kill`.
 - The kill switch is a file, `~/.polymarket-bot/KILL`, so no settings write can clear it. `kill` writes it first, even when the database cannot be opened, then waits up to 15 s for a BUY that had already passed its check. **Confirmed** means that no BUY commits or is sent after `kill` returns. **Not confirmed** means that one BUY may still complete; the switch is on either way, and running `kill` again confirms it. `resume` takes the same lock. A file that cannot be read counts as on.
@@ -622,8 +623,9 @@ pmbot config autonomy.paper false    # ends the epoch; open positions stay (sell
 - **Account value:** equity is cash plus what the bids would pay for every open position now, net of the taker fee; the drawdown and the breaker's daily loss use it. A position whose book cannot be read makes the value unknown: no snapshot is written and entries wait, exits still run. A new position therefore starts with a small loss, the spread and the exit fee.
 - **Epochs:** an epoch starts when autonomy is turned on, and again whenever `paper.bankroll`, `autonomy.evidence_plan`, a `risk.*`, `mandate.*`, `autonomy.*`, `orders.*` or `review.*` setting, a `research.*` setting other than the budgets and A/B sampling, the model, the prompts or the strategy version changes. The kill switch does not start one. A position's P&L belongs to the epoch that opened it, wherever it closes. Positions with an unknown fee or an anomaly are counted and left out of the P&L.
 - **Rehearsal or evidence:** an epoch is a **rehearsal** until `autonomy.evidence_plan` holds the SHA-256 of the [approved plan](docs/roadmap/p3-evidence-plan.md); no result from a rehearsal counts, and neither does an epoch from before strategy v4.0. Setting or changing the hash starts a new epoch. A research budget changed while an epoch runs is recorded and shown with it. The P&L in `run --status` is "monitoring, not a read".
+- **Start of an evidence epoch:** it waits until no paper position is open, and buys nothing until then; `run --status` says what it waits for. It does not start with a plan this pmbot does not know, or one approved for another strategy version. In one transaction it records the epoch, the account's equity, cash and open positions, and starts the high-water mark and the day's loss again at that equity. `run --status` and `pmbot evidence` show them, with the largest order as a share of the equity. A rehearsal epoch resets nothing.
 - **Frozen strategy:** `tests/test_replay.py` compares the decisions made from fixed inputs, the prompt hashes and the default settings with a stored file, so a change to any of them is noticed.
-- **Manual paper BUYs are refused** while autonomy is on; manual sells still work.
+- **Manual paper BUYs are refused** while autonomy is on; manual sells still work. **During an evidence epoch manual paper sells are refused too**, also after `autonomy.paper` was turned off, until the next cycle has ended the epoch: they would change the account it measures.
 
 Check the ledger at any time (invariant 10, no rows = consistent):
 

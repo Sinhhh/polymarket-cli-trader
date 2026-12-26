@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..autonomy import evidence as ev
-from ..autonomy.epochs import evidence_plan
+from ..autonomy.epochs import evidence_plan, start_account, start_line
 from ..cli.parse_args import ParsedArgs
 from ..db import now_sec, start_of_utc_day
 from ..db.repo import audit
@@ -34,6 +34,7 @@ READ = "EVIDENCE_READ"
 @dataclass
 class Progress:
     state: ev.State | None = None  # None: no evidence epoch
+    start: dict[str, Any] | None = None  # the account when the epoch started
     days: int = 0
     days_without_run: int = 0
     budget_changes: list[dict[str, Any]] = field(default_factory=list)
@@ -302,6 +303,7 @@ def handle_evidence(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     epochs = _epochs(db, now)
     p = Progress(
         state=state,
+        start=start_account(db, state.epoch_id),
         days=(until - state.started_at) // ev.DAY,
         days_without_run=ev.days_without_run(
             db, state.started_at, start_of_utc_day(until)
@@ -342,6 +344,7 @@ def render_progress(p: Progress) -> list[str]:
     lines = [
         c.bold(f"Evidence epoch {s.epoch_id}") + f" · plan {s.plan[:12]}…",
         f"  Started        {_utc(s.started_at)} ({p.days} days)",
+        *([f"  Account then   {start_line(p.start)}"] if p.start else []),
         f"  Events entered {s.events} of {s.events_needed}, {s.open_events} still open",
         f"  Days without a cycle {p.days_without_run} · research budget changed {len(p.budget_changes)} time(s)",
     ]
@@ -377,6 +380,8 @@ def render_result(r: dict[str, Any]) -> list[str]:
         c.bold(f"Evidence epoch {r['epoch_id']}: ") + paint(r["verdict"]),
         c.dim(f"  Counted up to {_utc(r['cutoff'])}, read on {_utc(r['read_at'])}"),
     ]
+    if r["start"]:
+        lines.append(f"  Started with   {start_line(r['start'])}")
     if r["reason"]:
         lines.append(f"  Because {r['reason']}")
     lines += _refusal_lines(r["refusals"])
@@ -433,6 +438,11 @@ def render_result(r: dict[str, Any]) -> list[str]:
         f"  Days without a cycle {r['days_without_run']} · research budget changed {len(r['budget_changes'])} time(s)",
         f"  Research       {q['failed']} runs failed, {q['failed_provider_busy']} of them because the provider was busy;"
         f" {q['not_started']} not started",
+        *(
+            [f"  Manual orders  {r['manual_orders']} filled in the paper account"]
+            if r["manual_orders"]
+            else []
+        ),
         "",
         "Every evidence epoch:",
         *_epoch_lines(

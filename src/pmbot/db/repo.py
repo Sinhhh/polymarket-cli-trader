@@ -181,6 +181,16 @@ def fees_paid_since(db: sqlite3.Connection, since: int, paper: bool) -> FeesPaid
     return out
 
 
+DAY_START = "paper_day_start"  # meta key: when an evidence epoch last started
+
+
+def paper_day_start(db: sqlite3.Connection) -> int:
+    """What the paper account lost before an evidence epoch started is not a loss of
+    the epoch's first day (docs/roadmap/p3-evidence-plan-2.md §3)."""
+    r = db.execute("SELECT value FROM meta WHERE key = ?", (DAY_START,)).fetchone()
+    return int(r[0]) if r else 0
+
+
 def realized_pnl_today(
     db: sqlite3.Connection, paper: bool = False, *, net: bool = True
 ) -> float:
@@ -188,6 +198,8 @@ def realized_pnl_today(
     loss. Net (default) subtracts the known fees of today's fills: a fee is an
     expense on the day it is paid, buys included (docs/architecture/fees.md)."""
     since = start_of_utc_day()
+    if paper:
+        since = max(since, paper_day_start(db))
     p = 1 if paper else 0
     trades = db.execute(
         "SELECT COALESCE(SUM(realized_pnl), 0) FROM trades WHERE timestamp >= ? AND paper = ? AND realized_pnl IS NOT NULL",

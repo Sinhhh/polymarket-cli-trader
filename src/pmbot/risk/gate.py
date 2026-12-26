@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from ..db.repo import get_latest_snapshot, get_open_positions, snapshot_mode
+from ..polymarket.categories import OTHER
 from ..polymarket.normalize import market_probability
 from ..polymarket.types import PmMarket
 from ..utils.bot_config import num_setting
@@ -130,11 +131,8 @@ def risk_gate(
     checks.append(RiskCheck("liquidity", spread_ok and vol_ok, reason))
 
     open_ = get_open_positions(db, paper)
-    same_category = (
-        sum(1 for p in open_ if p["category"] == market.category)
-        if market.category
-        else 0
-    )
+    category = market.category or OTHER
+    same_category = sum(1 for p in open_ if (p["category"] or OTHER) == category)
     same_event = (
         sum(
             1
@@ -151,7 +149,7 @@ def risk_gate(
     if neg_risk_clash:
         reason = "Already holding another outcome of this mutually-exclusive event"
     elif correlated:
-        reason = f'Category "{market.category}" already has {same_category} open positions (max {cfg.max_per_category:g})'
+        reason = f'Category "{category}" already has {same_category} open positions (max {cfg.max_per_category:g})'
     else:
         reason = f"Category concentration {same_category}/{cfg.max_per_category:g}"
     checks.append(RiskCheck("correlation", not correlated, reason))

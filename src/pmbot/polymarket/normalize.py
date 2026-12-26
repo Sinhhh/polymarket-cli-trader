@@ -8,6 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from .categories import asks_crypto_price, category_of
 from .types import (
     NO_FEES,
     BookLevel,
@@ -83,7 +84,7 @@ def _outcome(o: Any, fallback_label: str, version: int | None) -> PmOutcome:
 
 def _labels(tags: Any) -> list[str]:
     out: list[str] = []
-    for t in tags or ():
+    for t in tags if isinstance(tags, list | tuple) else ():
         label = _get(t, "label") or _get(t, "slug")
         if label:
             out.append(str(label))
@@ -95,10 +96,12 @@ def _protocol_version(v: Any) -> int | None:
     return 2 if s in ("v2", "2") else 1 if s in ("v1", "1") else None
 
 
-def normalize_market(m: Any) -> PmMarket:
+def normalize_market(m: Any, event_tags: Any = None) -> PmMarket:
+    """`event_tags`: of the event a market came in, which has none of its own then."""
     events = _get(m, "events") or ()
     ev = events[0] if events else None
-    tags = _labels(_get(m, "tags"))
+    raw_tags = _get(m, "tags") or event_tags
+    tags = _labels(raw_tags)
     mid = str(_get(m, "id"))
     version = _protocol_version(_get(m, "version"))
     return PmMarket(
@@ -110,7 +113,7 @@ def normalize_market(m: Any) -> PmMarket:
         or _get(m, "slug")
         or mid,
         description=_get(m, "description"),
-        category=_get(m, "category") or (tags[0] if tags else None),
+        category=category_of(raw_tags),
         tags=tags,
         event_id=_str(_get(ev, "id")) if ev is not None else None,
         event_slug=_get(ev, "slug"),
@@ -142,6 +145,7 @@ def normalize_market(m: Any) -> PmMarket:
         uma_resolution_status=_enum_str(_get(m, "resolution", "uma_resolution_status")),
         event_start=_iso(_get(m, "sports", "game_start_time")),
         fee=fee_params(_get(m, "trading")),
+        asks_crypto_price=asks_crypto_price(raw_tags),
     )
 
 
@@ -173,14 +177,16 @@ def normalize_event(e: Any) -> PmEvent:
         slug=_get(e, "slug"),
         title=_get(e, "title") or _get(e, "slug") or eid,
         description=_get(e, "description"),
-        category=_get(e, "category") or (tags[0] if tags else None),
+        category=category_of(_get(e, "tags")),
         end_date=_iso(_get(e, "schedule", "end_date")),
         active=bool(_get(e, "state", "active")),
         closed=bool(_get(e, "state", "closed")),
         volume=_num0(_get(e, "metrics", "volume")),
         volume_24h=_num0(_get(e, "metrics", "volume_24hr")),
         liquidity=_num0(_get(e, "metrics", "liquidity")),
-        markets=[normalize_market(m) for m in (_get(e, "markets") or ())],
+        markets=[
+            normalize_market(m, _get(e, "tags")) for m in (_get(e, "markets") or ())
+        ],
         tags=tags,
         neg_risk=_opt_bool(_get(e, "trading", "neg_risk")),
         neg_risk_augmented=_opt_bool(_get(e, "trading", "neg_risk_augmented")),

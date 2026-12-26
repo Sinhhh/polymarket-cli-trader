@@ -149,19 +149,19 @@ def resolve_market(user_input: str) -> PmMarket:
 
     if ref.kind == "url":
         if ref.market_slug:
-            m = attempt(lambda: pc.get_market(slug=ref.market_slug))
+            m = attempt(lambda: pc.get_market(slug=ref.market_slug, include_tag=True))
             if m is not None:
                 return normalize_market(m)
         pick = _event_pick(attempt(lambda: pc.get_event(url=ref.url)))
         if pick:
             return pick
-        m = attempt(lambda: pc.get_market(url=ref.url))
+        m = attempt(lambda: pc.get_market(url=ref.url, include_tag=True))
         if m is not None:
             return normalize_market(m)
         raise attempt.not_found(user_input)
 
     if ref.kind == "id":
-        m = attempt(lambda: pc.get_market(id=ref.value))
+        m = attempt(lambda: pc.get_market(id=ref.value, include_tag=True))
         if m is not None:
             return normalize_market(m)
         pick = _event_pick(attempt(lambda: pc.get_event(id=ref.value)))
@@ -171,13 +171,15 @@ def resolve_market(user_input: str) -> PmMarket:
 
     if ref.kind == "conditionId":
         page = attempt(
-            lambda: pc.list_markets(condition_ids=[ref.value], page_size=1).first_page()
+            lambda: pc.list_markets(
+                condition_ids=[ref.value], page_size=1, include_tag=True
+            ).first_page()
         )
         if page is not None and page.items:
             return normalize_market(page.items[0])
         raise attempt.not_found(user_input)
 
-    m = attempt(lambda: pc.get_market(slug=ref.value))
+    m = attempt(lambda: pc.get_market(slug=ref.value, include_tag=True))
     if m is not None:
         return normalize_market(m)
     pick = _event_pick(attempt(lambda: pc.get_event(slug=ref.value)))
@@ -274,6 +276,7 @@ def list_top_markets(
         "order": order,
         "ascending": order == "endDate",
         "page_size": min(limit, 500),
+        "include_tag": True,
     }
     if min_liquidity is not None:
         req["liquidity_num_min"] = min_liquidity
@@ -341,7 +344,9 @@ def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:
                 chunk = numeric[i : i + 50]
                 page = (
                     public_client()
-                    .list_markets(ids=chunk, closed=state, page_size=len(chunk))
+                    .list_markets(
+                        ids=chunk, closed=state, page_size=len(chunk), include_tag=True
+                    )
                     .first_page()
                 )
                 for raw in page.items:

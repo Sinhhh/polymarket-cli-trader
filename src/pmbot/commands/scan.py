@@ -13,6 +13,7 @@ from ..db import now_sec
 from ..db.repo import insert_alert, latest_edges
 from ..history.events import record_scan_signal
 from ..history.store import history_enabled
+from ..polymarket.categories import no_entry_reason
 from ..polymarket.fresh import fresh_markets
 from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import list_top_markets
@@ -85,7 +86,10 @@ class ScanResult:
     budget_exhausted: bool = False
     # Why research stopped for this scan (an account error), or None.
     research_blocked: str | None = None
-    not_started: int = 0  # markets left alone because the provider was busy
+    not_started: int = 0
+    untagged: int = (
+        0  # markets left out because their tags could not be read  # markets left alone because the provider was busy
+    )
     # The candidate markets by id, for the runtime's entries (roadmap v0.11).
     markets: dict[str, PmMarket] = field(
         default_factory=dict, repr=False, metadata={"json": False}
@@ -130,6 +134,7 @@ def run_scan(
     )
     candidates = []
     blocked: list[dict[str, str]] = []
+    untagged = 0
     gate_now = now_sec()
     for m in list_top_markets(
         limit=limit * 2, min_liquidity=min_liquidity, end_date_max=end_max
@@ -153,6 +158,11 @@ def run_scan(
                     }
                 )
                 continue
+            # Before research, so that it costs nothing and takes no place.
+            if why := no_entry_reason(m.asks_crypto_price):
+                untagged += m.asks_crypto_price is None
+                blocked.append({"market": m.slug or m.id, "reason": why})
+                continue
             candidates.append(m)
     candidates = candidates[:limit]
     observed_by = now_sec()  # the quotes below were fetched by now
@@ -160,6 +170,7 @@ def run_scan(
     result = ScanResult(
         scanned=len(candidates),
         skipped=blocked,
+        untagged=untagged,
         markets={m.id: m for m in candidates},
     )
 
@@ -414,6 +425,12 @@ def render_scan(r: ScanResult) -> str:
             c.yellow(
                 f"The LLM provider is busy: {r.not_started} market(s) not researched. "
                 "Try again later."
+            )
+        )
+    if r.untagged:
+        lines.append(
+            c.yellow(
+                f"{r.untagged} market(s) left out: Polymarket gave no usable tags."
             )
         )
     if r.budget_exhausted:

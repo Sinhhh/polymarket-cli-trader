@@ -13,6 +13,7 @@ from typing import Any
 
 from ..db import now_sec
 from ..db.repo import (
+    DAY_START,
     SnapshotMode,
     baseline_snapshot,
     get_latest_snapshot,
@@ -101,6 +102,22 @@ def paper_epoch_start(db: sqlite3.Connection) -> int:
         [("paper_epoch_bankroll", bankroll), ("paper_epoch_after_id", str(after_id))],
     )
     return after_id
+
+
+def restart_paper_marks(db: sqlite3.Connection) -> None:
+    """Measure the paper account's high-water mark and daily P&L from now on. Only
+    the start of an evidence epoch does this, in its own transaction."""
+    last = db.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM risk_snapshots WHERE mode = 'paper'"
+    ).fetchone()[0]
+    for key, value in (
+        ("paper_epoch_bankroll", str(num_setting("paper.bankroll"))),
+        ("paper_epoch_after_id", str(last)),
+        (DAY_START, str(now_sec())),
+    ):
+        db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value)
+        )
 
 
 def take_snapshot(

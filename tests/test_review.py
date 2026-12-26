@@ -409,7 +409,9 @@ class TestFetchMarketsByIds:
         seen: list[Any] = []
         data = {False: [make_market(id="1")], True: [make_market(id="2", closed=True)]}
 
-        def list_markets(*, ids: list[int], closed: bool | None, page_size: int) -> Any:
+        def list_markets(
+            *, ids: list[int], closed: bool | None, page_size: int, **_: Any
+        ) -> Any:
             seen.append(closed)
             return NS(first_page=lambda: NS(items=data[bool(closed)]))
 

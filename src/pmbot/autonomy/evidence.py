@@ -21,7 +21,7 @@ from ..eval.brier import Forecast, brier_score, skill_score
 from ..eval.clusters import bootstrap_interval, cluster_key
 from ..eval.settle import conflicted_markets
 from ..history.store import RESOLUTION, events
-from .epochs import evidence_plan
+from .epochs import evidence_plan, start_account
 from .reconcile import PNL_EPS, find_anomalies
 
 DAY = 86_400
@@ -32,6 +32,7 @@ _DUST = 1e-5  # shares; the ledger closes a position with less than 1e-6 left
 class Plan:
     """The numbers of an approved plan (§B2)."""
 
+    strategy: str  # the version it was approved for: no epoch starts under another
     events: int
     min_days: int
     max_days: int
@@ -46,6 +47,7 @@ class Plan:
 
 
 P3 = Plan(
+    strategy="v4.0",
     events=600,
     min_days=90,
     max_days=365,
@@ -199,14 +201,20 @@ def _per_day(settings_json: str) -> float:
         return 1.0
 
 
+def _first_snapshot(db: sqlite3.Connection, epoch_id: int) -> int:
+    """The id of the snapshot the epoch started with. One taken in the same second
+    before it belongs to the account as it was (0: an epoch without that record)."""
+    return int((start_account(db, epoch_id) or {}).get("snapshot_id", 0))
+
+
 def _drawdown_at(
-    db: sqlite3.Connection, start: int, end: int, plan: Plan
+    db: sqlite3.Connection, first: int, start: int, end: int, plan: Plan
 ) -> int | None:
     """When the account first stood at the limit (rule 7)."""
     r = db.execute(
         """SELECT MIN(timestamp) FROM risk_snapshots WHERE mode = 'paper' AND valuation IS NOT NULL
-             AND timestamp >= ? AND timestamp < ? AND drawdown_current >= ?""",
-        (start, end, plan.max_drawdown),
+             AND id >= ? AND timestamp >= ? AND timestamp < ? AND drawdown_current >= ?""",
+        (first, start, end, plan.max_drawdown),
     ).fetchone()
     return None if r[0] is None else int(r[0])
 
@@ -252,7 +260,7 @@ def assess(db: sqlite3.Connection, epoch: sqlite3.Row, plan: Plan, now: int) -> 
         if s.earliest > limit:  # too few events can still be entered
             s.earliest = s.latest = limit
     until = min(cutoff or now + 1, ended if ended is not None else now + 1)
-    hit = _drawdown_at(db, start, until, plan)
+    hit = _drawdown_at(db, _first_snapshot(db, s.epoch_id), start, until, plan)
     if hit is not None:
         s.status, s.verdict, cutoff = "due", "not passed", hit
         s.reason = f"the drawdown limit of {plan.max_drawdown:.0%} was reached"
@@ -560,6 +568,13 @@ def _operations(db: sqlite3.Connection, s: State, cut: int) -> dict[str, Any]:
         refused["blocked" if d["blocked"] else d["status"]] += 1
     return {
         "not_filled": dict(refused),
+        # Refused since v4.1; one here comes from another pmbot or an edited ledger.
+        "manual_orders": n(
+            "COUNT(*)",
+            "orders",
+            "mode = 'paper' AND source != 'runtime' AND filled_shares > 0",
+            "created_at",
+        ),
         "days_without_run": days_without_run(db, s.started_at, cut),
         "budget_changes": budget_changes(db, s.epoch_id, cut),
         "research": {
@@ -583,8 +598,14 @@ def compute(db: sqlite3.Connection, s: State, plan: Plan) -> dict[str, Any]:
     drawdown = float(
         db.execute(
             """SELECT MAX(drawdown_current) FROM risk_snapshots WHERE mode = 'paper'
-                 AND valuation IS NOT NULL AND timestamp >= ? AND (timestamp < ? OR (? AND timestamp = ?))""",
-            (s.started_at, cut, s.verdict == "not passed", cut),
+                 AND valuation IS NOT NULL AND id >= ? AND timestamp >= ? AND (timestamp < ? OR (? AND timestamp = ?))""",
+            (
+                _first_snapshot(db, s.epoch_id),
+                s.started_at,
+                cut,
+                s.verdict == "not passed",
+                cut,
+            ),
         ).fetchone()[0]
         or 0
     )
@@ -614,6 +635,7 @@ def compute(db: sqlite3.Connection, s: State, plan: Plan) -> dict[str, Any]:
         "reason": s.reason,
         "cutoff": cut,
         "events": s.events,
+        "start": start_account(db, s.epoch_id),
         **result,
         **_operations(db, s, cut),
     }

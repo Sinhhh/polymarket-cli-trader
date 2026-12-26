@@ -1,0 +1,589 @@
+{
+ "source": "gamma-api.polymarket.com, list_markets(include_tag=True), open markets by 24 h volume, read on 2026-12-26. Real slugs, questions and tags, in Polymarket's order; nothing else of the market is kept.",
+ "markets": [
+  {
+   "slug": "will-bitcoin-reach-52pt5k-in-december-2026",
+   "question": "Will Bitcoin reach $52,500 in December?",
+   "tags": [
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Bitcoin",
+     "slug": "bitcoin"
+    },
+    {
+     "label": "Crypto Prices",
+     "slug": "crypto-prices"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    },
+    {
+     "label": "Hit Price",
+     "slug": "hit-price"
+    },
+    {
+     "label": "Monthly",
+     "slug": "monthly"
+    },
+    {
+     "label": "Ends Dec 31",
+     "slug": "ends-dec-31-2026"
+    }
+   ]
+  },
+  {
+   "slug": "btc-updown-1d-1798218000",
+   "question": "Bitcoin Up or Down on December 26?",
+   "tags": [
+    {
+     "label": "Up or Down",
+     "slug": "up-or-down"
+    },
+    {
+     "label": "Crypto Prices",
+     "slug": "crypto-prices"
+    },
+    {
+     "label": "Hide From New",
+     "slug": "hide-from-new"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    },
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Bitcoin",
+     "slug": "bitcoin"
+    },
+    {
+     "label": "Today 🚀",
+     "slug": "today"
+    },
+    {
+     "label": "Daily",
+     "slug": "daily"
+    },
+    {
+     "label": "Daily-Close",
+     "slug": "daily-close"
+    }
+   ]
+  },
+  {
+   "slug": "will-satoshi-move-any-bitcoin-in-2026",
+   "question": "Will Satoshi move any Bitcoin in 2026?",
+   "tags": [
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Bitcoin",
+     "slug": "bitcoin"
+    },
+    {
+     "label": "Satoshi",
+     "slug": "satoshi"
+    },
+    {
+     "label": "Cryptography",
+     "slug": "cryptography"
+    },
+    {
+     "label": "Crypto Culture",
+     "slug": "crypto-culture"
+    }
+   ]
+  },
+  {
+   "slug": "clarity-act-signed-into-law-in-2026",
+   "question": "Clarity Act (H.R.3633) signed into law in 2026?",
+   "tags": [
+    {
+     "label": "Clarity Act",
+     "slug": "clarity-act"
+    },
+    {
+     "label": "Politics",
+     "slug": "politics"
+    },
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Trump",
+     "slug": "trump"
+    },
+    {
+     "label": "Ends Dec 31",
+     "slug": "ends-dec-31-2026"
+    },
+    {
+     "label": "us law",
+     "slug": "us-law"
+    },
+    {
+     "label": "Crypto Legal",
+     "slug": "crypto-legal"
+    }
+   ]
+  },
+  {
+   "slug": "will-variational-launch-a-token-by-december-31-2026-577-621",
+   "question": "Will Variational launch a token by December 31, 2026?",
+   "tags": [
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Pre-Market",
+     "slug": "pre-market"
+    },
+    {
+     "label": "Variational",
+     "slug": "variational"
+    },
+    {
+     "label": "token launch",
+     "slug": "token-launch"
+    }
+   ]
+  },
+  {
+   "slug": "will-josh-allen-win-the-2026-nfl-mvp",
+   "question": "Will Josh Allen win the 2026 NFL MVP?",
+   "tags": [
+    {
+     "label": "NFL",
+     "slug": "nfl"
+    },
+    {
+     "label": "mvp",
+     "slug": "mvp"
+    },
+    {
+     "label": "football",
+     "slug": "football"
+    },
+    {
+     "label": "Awards",
+     "slug": "awards"
+    },
+    {
+     "label": "Football Awards",
+     "slug": "nfl-awards"
+    }
+   ]
+  },
+  {
+   "slug": "us-strike-on-cuba-by-december-31",
+   "question": "US strike on Cuba by December 31?",
+   "tags": [
+    {
+     "label": "Venezuela",
+     "slug": "venezuela"
+    },
+    {
+     "label": "Geopolitics",
+     "slug": "geopolitics"
+    },
+    {
+     "label": "Cuba",
+     "slug": "cuba"
+    }
+   ]
+  },
+  {
+   "slug": "will-openai-rename-itself-to-opensi",
+   "question": "Will OpenAI rename itself to OpenSI?",
+   "tags": [
+    {
+     "label": "AI",
+     "slug": "ai"
+    },
+    {
+     "label": "All",
+     "slug": "all"
+    },
+    {
+     "label": "OpenAI",
+     "slug": "openai"
+    },
+    {
+     "label": "renaming",
+     "slug": "renaming"
+    },
+    {
+     "label": "chat bots",
+     "slug": "chat-bots"
+    },
+    {
+     "label": "technology",
+     "slug": "technology"
+    },
+    {
+     "label": "artificial intelligence",
+     "slug": "artificial-intelligence"
+    }
+   ]
+  },
+  {
+   "slug": "epl-tot-bou-2026-12-26-total-2pt5",
+   "question": "Tottenham Hotspur FC vs. AFC Bournemouth: O/U 2.5",
+   "tags": [
+    {
+     "label": "Sports",
+     "slug": "sports"
+    },
+    {
+     "label": "Premier League",
+     "slug": "premier-league"
+    },
+    {
+     "label": "EPL",
+     "slug": "EPL"
+    },
+    {
+     "label": "Soccer",
+     "slug": "soccer"
+    },
+    {
+     "label": "Games",
+     "slug": "games"
+    }
+   ]
+  },
+  {
+   "slug": "will-there-be-at-least-10000-measles-cases-in-the-us-in-2026-418-668-617-245-787-217",
+   "question": "Will there be at least 10000 measles cases in the U.S. in 2026?",
+   "tags": [
+    {
+     "label": "Science",
+     "slug": "science"
+    },
+    {
+     "label": "Pandemics",
+     "slug": "pandemics"
+    },
+    {
+     "label": "Measles",
+     "slug": "measles"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    },
+    {
+     "label": "Rewards 20, 4.5, 50",
+     "slug": "rewards-20-4pt5-50"
+    },
+    {
+     "label": "Climate & Science",
+     "slug": "climate-science"
+    },
+    {
+     "label": "Weather",
+     "slug": "weather"
+    }
+   ]
+  },
+  {
+   "slug": "will-the-fed-increase-interest-rates-by-25-bps-after-the-january-2027-meeting-20260729233815506",
+   "question": "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+   "tags": [
+    {
+     "label": "Fed",
+     "slug": "fed"
+    },
+    {
+     "label": "fomc",
+     "slug": "fomc"
+    },
+    {
+     "label": "Trump",
+     "slug": "trump"
+    },
+    {
+     "label": "Economy",
+     "slug": "economy"
+    },
+    {
+     "label": "Fed Rates",
+     "slug": "fed-rates"
+    },
+    {
+     "label": "Kevin Warsh",
+     "slug": "kevin-warsh"
+    },
+    {
+     "label": "Global Rates",
+     "slug": "Global-Rates"
+    },
+    {
+     "label": "Economic Policy",
+     "slug": "economic-policy"
+    },
+    {
+     "label": "Macro Indicators",
+     "slug": "macro-indicators"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    }
+   ]
+  },
+  {
+   "slug": "elon-musk-of-tweets-december-24-december-26-2026-115-139",
+   "question": "Will Elon Musk post 115-139 tweets from December 24 to December 26, 2026?",
+   "tags": [
+    {
+     "label": "Culture",
+     "slug": "pop-culture"
+    },
+    {
+     "label": "Politics",
+     "slug": "politics"
+    },
+    {
+     "label": "Tweet Markets",
+     "slug": "tweets-markets"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    }
+   ]
+  },
+  {
+   "slug": "h200-average-rental-price-in-december-2026-above-5pt50",
+   "question": "Will the average Ornn H200 rental price in December 2026 be above $5.50?",
+   "tags": [
+    {
+     "label": "AI",
+     "slug": "ai"
+    },
+    {
+     "label": "H200",
+     "slug": "h200"
+    },
+    {
+     "label": "Ornn",
+     "slug": "ornn"
+    },
+    {
+     "label": "Tech",
+     "slug": "tech"
+    },
+    {
+     "label": "NVIDIA",
+     "slug": "nvidia"
+    },
+    {
+     "label": "Compute",
+     "slug": "compute"
+    },
+    {
+     "label": "Finance",
+     "slug": "finance"
+    },
+    {
+     "label": "Business",
+     "slug": "business"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    },
+    {
+     "label": "Earn 5%",
+     "slug": "earn-4"
+    },
+    {
+     "label": "GPU Prices",
+     "slug": "gpu-prices"
+    }
+   ]
+  },
+  {
+   "slug": "avengers-doomsday-2nd-weekend-box-office-threshold-54",
+   "question": "Will \"Avengers: Doomsday\" gross at least $135M on its 2nd weekend?",
+   "tags": [
+    {
+     "label": "Box Office",
+     "slug": "box-office"
+    },
+    {
+     "label": "Movies",
+     "slug": "movies"
+    },
+    {
+     "label": "Culture",
+     "slug": "pop-culture"
+    },
+    {
+     "label": "Avengers: Doomsday",
+     "slug": "avengers-doomsday"
+    }
+   ]
+  },
+  {
+   "slug": "will-john-mcentee-win-the-2028-us-presidential-election",
+   "question": "Will John McEntee win the 2028 US Presidential Election?",
+   "tags": [
+    {
+     "label": "President",
+     "slug": "president"
+    },
+    {
+     "label": "Parent For Derivative",
+     "slug": "parent-for-derivative"
+    },
+    {
+     "label": "2028 Election",
+     "slug": "2028-election"
+    },
+    {
+     "label": "John McEntee",
+     "slug": "john-mcentee"
+    },
+    {
+     "label": "United States",
+     "slug": "united-states"
+    },
+    {
+     "label": "Politics",
+     "slug": "politics"
+    },
+    {
+     "label": "Elections",
+     "slug": "elections"
+    },
+    {
+     "label": "US Election",
+     "slug": "us-presidential-election"
+    },
+    {
+     "label": "World Elections",
+     "slug": "world-elections"
+    },
+    {
+     "label": "Global Elections",
+     "slug": "global-elections"
+    },
+    {
+     "label": "Earn 5%",
+     "slug": "earn-4"
+    },
+    {
+     "label": "Main Election",
+     "slug": "main-election"
+    }
+   ]
+  },
+  {
+   "slug": "dota2-z10-spirit1-2026-12-26-game2",
+   "question": "Dota 2: Zero Tenacity vs Spirit Academy - Game 2 Winner",
+   "tags": [
+    {
+     "label": "Esports",
+     "slug": "esports"
+    },
+    {
+     "label": "Dota 2",
+     "slug": "dota-2"
+    },
+    {
+     "label": "Games",
+     "slug": "games"
+    },
+    {
+     "label": "Sports",
+     "slug": "sports"
+    }
+   ]
+  },
+  {
+   "slug": "will-wti-dip-to-75-in-december-2026",
+   "question": "Will WTI Crude Oil (WTI) hit (LOW) $75 in December?",
+   "tags": [
+    {
+     "label": "Finance",
+     "slug": "finance"
+    },
+    {
+     "label": "Oil",
+     "slug": "oil"
+    },
+    {
+     "label": "Commodities",
+     "slug": "commodities"
+    },
+    {
+     "label": "Hit Price",
+     "slug": "hit-price"
+    },
+    {
+     "label": "Monthly",
+     "slug": "monthly"
+    },
+    {
+     "label": "Hide From New",
+     "slug": "hide-from-new"
+    },
+    {
+     "label": "Finance Updown",
+     "slug": "finance-updown"
+    },
+    {
+     "label": "Pyth Finance",
+     "slug": "pyth-finance"
+    }
+   ]
+  },
+  {
+   "slug": "bitcoin-above-50k-on-december-26-2026",
+   "question": "Will the price of Bitcoin be above $50,000 on December 26?",
+   "tags": [
+    {
+     "label": "Bitcoin",
+     "slug": "bitcoin"
+    },
+    {
+     "label": "Weekly",
+     "slug": "weekly"
+    },
+    {
+     "label": "Multi Strikes",
+     "slug": "multi-strikes"
+    },
+    {
+     "label": "Crypto",
+     "slug": "crypto"
+    },
+    {
+     "label": "Crypto Prices",
+     "slug": "crypto-prices"
+    },
+    {
+     "label": "Recurring",
+     "slug": "recurring"
+    },
+    {
+     "label": "Hide From New",
+     "slug": "hide-from-new"
+    }
+   ]
+  }
+ ]
+}
