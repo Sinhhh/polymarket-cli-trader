@@ -236,6 +236,14 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "would not fit what is left today; research.daily_limit counts markets, whatever the mode. A busy LLM\n"
         "provider (429, 503) is waited for, at most 5 minutes per scan; then no more markets are started.",
     ),
+    "evidence": (
+        "evidence [--read]",
+        "Progress of the evidence epoch, and the one read of the approved plan (docs/roadmap/p3-evidence-plan.md).",
+        "Without --read: events entered, days, and the possible read dates. Never a result.\n"
+        "--read makes the read once it is due, on a copy of the database kept in ~/.polymarket-bot/evidence/,\n"
+        "and records it. It is made once: a second --read shows the same result again. It needs the runtime\n"
+        "to be idle. No network call, no LLM.",
+    ),
     "chat": (
         "chat   (or run with no command)",
         "Conversational agent with market, research, portfolio and (approval-gated) trading tools.",
@@ -252,7 +260,7 @@ GROUPS = [
     ),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
-    ("Learn", ["settle", "calibration", "memory", "backtest", "run"]),
+    ("Learn", ["settle", "calibration", "memory", "backtest", "run", "evidence"]),
     ("Other", ["chat", "init"]),
 ]
 

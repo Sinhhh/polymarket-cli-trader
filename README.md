@@ -184,6 +184,7 @@ Prices are an order-book snapshot; `review` also shows a Net column, the sale pr
 | `memory [market]` | Point-in-time forecast memory: how pmbot's own resolved research forecasts scored (Brier, skill vs the market at the time, bias), in one category (`--category`, or the market's own), as of a time (`--as-of`, default now). Read-only. See [Forecast Memory](#forecast-memory) |
 | `backtest` | Score this bot's own records. Default `--mode signals`: recorded edges, resolved vs. outcome (open ones marked to market, reported apart). `--mode forecast`: each research report as a forecast — Brier, log loss, model vs. market, calibration. `--mode kelly`: sizing policies replayed on the recorded decisions and books. `--mode exits`: exit rules vs. holding, on recorded review observations. `--mode ab`: `research.mode` roles vs. single on paired forecasts (see [Research roles](#research-roles)) |
 | `run` | The paper runtime: `run --paper` runs one cycle (reconcile, settle, held refresh, review --record, exits, scan, entries) and exits, for cron or a systemd timer. With `autonomy.paper` on it also opens and closes **paper** positions (exits, entries); it never places a live order. `run --status` shows its heartbeat (see [Paper runtime](#paper-runtime)) |
+| `evidence` | Progress of the evidence epoch: events entered, days, possible read dates; never a result. `--read` makes the one read of the approved plan once it is due, and shows the same result after that. See [Reading the evidence](#reading-the-evidence) |
 | `mandate` / `kill [reason]` / `resume` | Hard trading caps (per-order shares/notional, daily realized loss, total exposure) enforced at order placement, plus a kill switch that refuses new exposure (buys) while sells and cancels still work. `kill` says whether it is confirmed (`confirmed` in `--json`) |
 | `config [key] [value]` | List, read or change runtime settings. Every numeric setting has a valid range (fractions in (0, 1], counts as whole numbers, money and times positive): an out-of-range value is refused |
 | `chat` | Conversational agent with market, research, portfolio and approval-gated trading tools (also the default with no command; alias `ask`) |
@@ -210,6 +211,7 @@ pmbot backtest --mode ab                   # research roles vs. single on paired
 pmbot backtest --mode ab --record          # the monthly fixed read (only these count, §9.7)
 pmbot run --paper                          # one paper-runtime cycle (cron it); paper orders only with autonomy.paper on
 pmbot run --status                         # last runs, missed or crashed ones, research used today
+pmbot evidence                             # progress of the evidence epoch, no result
 pmbot review --paper --record            # shadow review: record hold/exit observations, no orders
 pmbot review --shadow --record           # the same for every gate-passing analyze signal
 ```
@@ -235,6 +237,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--record` | Record one shadow observation per position (review); keep this run as a fixed read (`backtest --mode ab`) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--status` | Show the paper runtime's heartbeat; start nothing (run) |
+| `--read` | Make the one read of the evidence plan, or show it again (evidence) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30), or minutes between cycles (run --paper, at least 15) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest, memory) |
@@ -724,6 +727,19 @@ pmbot resume
 | anything else, or a price is missing | waits; after 72 h a `SETTLEMENT_UNCLEAR` audit entry is written |
 
 A market that is closed but not verified, or is disputed, waits too. A split counts in P&L, cash and the daily loss, and in no forecast score. Each position is settled once, in one transaction. If a settled market later shows another payout, nothing is changed: `run --status` shows it and runtime entries stop. pmbot sees that only while it still fetches the market, for an open position or an unscored forecast.
+
+### Reading the evidence
+
+`pmbot evidence` answers the question of the [approved plan](docs/roadmap/p3-evidence-plan.md) once, by the rules written before any evidence existed ([details](docs/roadmap/v0.11.7-rate-limits-and-evidence-read.md)).
+
+- **Before the date** it shows the events entered of 600, how many are still open, the days so far, and the earliest and latest possible read date. It shows no return, P&L or win rate. The date is the end of the first UTC day on which 90 days are over and no event of the sample is open, at the latest 45 days after the 600th event.
+- **`pmbot evidence --read`** is refused until then. It needs the runtime to be idle, copies the database to `~/.polymarket-bot/evidence/epoch-<N>.db`, calculates on the copy, and writes the result to `epoch-<N>.json` and the audit log. A second `--read` shows the stored result; after a crash it goes on with the same copy.
+- **Counted at the cut-off,** from fills and settlements, whenever the command is run. An event still open is a loss of what was not sold. A position with an unknown fee or an open anomaly loses its whole cost.
+- **Refused, without using up the read,** when a position's P&L differs from its fills, or an anomaly belongs to no position. The message names it.
+- **The result** is `passed`, `not passed` or `not enough data`, with the four conditions. The holdout is opened only when the first three hold. An epoch that a changed setting ended early is `void` and is never read; one that reached the drawdown limit is `not passed`.
+- A pass turns nothing on. A fail means "not shown", not "no edge".
+
+Each plan is known by its SHA-256. A plan that is approved again needs a pmbot release that holds its hash.
 
 ### Upgrading to 0.11.1
 

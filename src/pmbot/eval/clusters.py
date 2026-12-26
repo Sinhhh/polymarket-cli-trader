@@ -47,8 +47,9 @@ def bootstrap_interval(
     total: bool = False,
     iterations: int = BOOTSTRAP_ITERATIONS,
     seed: int = BOOTSTRAP_SEED,
+    level: float = 0.95,
 ) -> tuple[float, float] | None:
-    """95% percentile interval of Σa / Σb (of Σa when `total`), resampling whole
+    """Percentile interval (95% by default) of Σa / Σb (of Σa when `total`), resampling whole
     clusters. Each row is (cluster, a, b): b = 1 for a mean. None below
     MIN_EVENTS clusters."""
     sums: dict[str, tuple[float, float]] = {}
@@ -70,7 +71,8 @@ def bootstrap_interval(
     if len(vals) < iterations // 2:
         return None
     vals.sort()
+    tail = round((1 - level) / 2, 9)  # 0.025 exactly, not 0.02500000000000002
     return (
-        vals[int(0.025 * len(vals))],
-        vals[min(len(vals) - 1, int(0.975 * len(vals)))],
+        vals[int(tail * len(vals))],
+        vals[min(len(vals) - 1, int(round(1 - tail, 9) * len(vals)))],
     )
