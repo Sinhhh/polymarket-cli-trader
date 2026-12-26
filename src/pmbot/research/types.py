@@ -406,6 +406,9 @@ class Usage:
     web_searches: int = 0
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Waits for a busy provider (research.busy): how many, and their seconds.
+    waits: int = 0
+    waited_seconds: int = 0
 
     def add(self, o: Usage) -> Usage:
         def tok(a: int | None, b: int | None) -> int | None:
@@ -416,6 +419,8 @@ class Usage:
             self.web_searches + o.web_searches,
             tok(self.input_tokens, o.input_tokens),
             tok(self.output_tokens, o.output_tokens),
+            self.waits + o.waits,
+            self.waited_seconds + o.waited_seconds,
         )
 
     def to_dict(self) -> dict[str, int | None]:
@@ -424,7 +429,11 @@ class Usage:
             "web_searches": self.web_searches,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
-        }
+        } | (
+            {"waits": self.waits, "waited_seconds": self.waited_seconds}
+            if self.waits or self.waited_seconds
+            else {}
+        )
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> Usage:
@@ -434,6 +443,8 @@ class Usage:
             int(d.get("web_searches") or 0),
             d.get("input_tokens"),
             d.get("output_tokens"),
+            int(d.get("waits") or 0),
+            int(d.get("waited_seconds") or 0),
         )
 
 

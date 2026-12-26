@@ -142,7 +142,7 @@ def test_tavily_results_keep_a_short_snippet_and_the_hash_of_the_whole(
         choices=[NS(message=NS(content=json.dumps(ANSWER)))], usage=None, model="gpt-y"
     )
     client = NS(chat=NS(completions=NS(create=lambda **_: done)))
-    monkeypatch.setattr(openai_research, "openai_client", lambda p: client)
+    monkeypatch.setattr(openai_research, "openai_client", lambda p, **_: client)
     p = openai_research.OpenAiCompatibleResearchProvider(
         ResolvedProvider(id="openai", model="gpt-x", api_key_env=None, base_url=None)  # type: ignore[call-arg]
     )

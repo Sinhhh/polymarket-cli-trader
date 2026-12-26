@@ -172,7 +172,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "and web-search caps; research.ab_fraction samples A/B pairs as in `scan`. A failed step is\n"
         "recorded and the next one still runs; the next cycle retries. A config problem blocks the\n"
         "cycle. One runtime at a time (an OS lock in the app home). With autonomy.paper on it also\n"
-        "researches the markets it holds (autonomy.max_held_refreshes_per_day) and opens and closes\n"
+        "researches the markets it holds (autonomy.max_held_refreshes_per_day, on top of\n"
+        "research.daily_limit) and opens and closes\n"
         "paper positions. It never places a live order and needs no wallet key. --interval MIN (≥15) loops in the process instead of exiting; the first\n"
         "Ctrl+C or SIGTERM stops after the step in progress. Exit codes: 0 ok, 1 a step failed,\n"
         "2 blocked (config), 3 another run holds the lock, 4 database error, 130/143 interrupted.\n"
@@ -232,7 +233,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "research.ab_fraction (0 = off) samples research runs for a shadow run in the other mode,\n"
         "scored by `backtest --mode ab`; a shadow is never cached, sized or alerted on.\n"
         "research.max_llm_calls_per_day / research.max_web_searches_per_day refuse a run whose worst case\n"
-        "would not fit what is left today; research.daily_limit counts markets, whatever the mode.",
+        "would not fit what is left today; research.daily_limit counts markets, whatever the mode. A busy LLM\n"
+        "provider (429, 503) is waited for, at most 5 minutes per scan; then no more markets are started.",
     ),
     "chat": (
         "chat   (or run with no command)",

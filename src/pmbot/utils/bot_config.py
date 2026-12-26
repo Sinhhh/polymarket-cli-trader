@@ -51,7 +51,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "mandate.max_total_exposure": 500,  # dollars in open positions + open buy orders, per account
     "research.max_age_hours": 24,  # default cache TTL ceiling
     "research.effort": "high",
-    "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend)
+    "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend); held refreshes come on top, 0 = no research at all
     "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
     "research.search": "provider",  # Claude only: provider = Anthropic's web search tool (paid per search); tavily = Tavily results in the prompt
     "research.tavily_depth": "advanced",  # advanced (2 Tavily credits a search) or basic (1)
@@ -81,7 +81,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.paper": False,  # pmbot run --paper places and closes paper positions on its own (roadmap v0.11)
     "autonomy.max_entries_per_cycle": 2,  # new runtime positions per cycle
     "autonomy.max_entries_per_day": 5,  # new runtime positions per UTC day
-    "autonomy.max_held_refreshes_per_day": 6,  # research runs per UTC day on positions already held
+    "autonomy.max_held_refreshes_per_day": 6,  # research runs per UTC day on positions already held, on top of research.daily_limit
     "autonomy.max_open_positions": 10,  # open runtime positions (also bounded by risk.max_positions)
     "autonomy.min_net_edge": 0.05,  # net edge at the walked price to open (never below risk.min_edge_threshold)
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused

@@ -260,7 +260,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
 def step_scan(db: sqlite3.Connection) -> dict[str, int]:
     from .scan import run_scan
 
-    t0 = now_sec()
+    t0, ctx = now_sec(), _cycle()
     days = num_setting("runtime.closing_within_days")
     r = run_scan(
         db,
@@ -269,8 +269,8 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         min_liquidity=num_setting("scan.min_liquidity"),
         closing_within_days=days if days > 0 else None,
         cache_only=False,
+        patience=ctx.patience,
     )
-    ctx = _cycle()
     ctx.scan, ctx.researched, ctx.research_blocked = (
         r,
         r.researched,
@@ -287,10 +287,14 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
     warning = (
         f"research blocked: {r.research_blocked}"
         if r.research_blocked
-        else (
-            f"{len(failed)} research run(s) failed; first: {failed[0]}"
-            if failed
-            else None
+        else "; ".join(
+            ([f"{len(failed)} research run(s) failed"] if failed else [])
+            + (
+                [f"provider busy, {r.not_started} market(s) not started"]
+                if r.not_started
+                else []
+            )
+            + ([f"first: {failed[0]}"] if failed else [])
         )
     )
     return {
@@ -305,6 +309,7 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         "budget_exhausted": int(r.budget_exhausted),
         "research_failed": len(failed),
         "research_blocked": int(r.research_blocked is not None),
+        "not_started": r.not_started,
         **({"warning": warning} if warning else {}),  # type: ignore[dict-item]
     }
 
@@ -543,6 +548,68 @@ def research_blocked(db: sqlite3.Connection) -> dict[str, Any] | None:
     return {"since": int(row[0]), "reason": str(json.loads(row[1]).get("reason"))}
 
 
+BUSY_LIMIT = 0.1  # share of research runs ended by a busy provider
+
+
+def research_runs(db: sqlite3.Connection) -> dict[str, int]:
+    """Today's research runs by how they ended, and the last 7 days' share that
+    a busy provider ended (roadmap v0.11.7 §A6)."""
+    from ..research import HELD_REFRESH
+
+    today = start_of_utc_day()
+    busy = "error LIKE 'ProviderBusy:%'"
+
+    def n(sql: str, *args: Any) -> int:
+        return int(db.execute(sql, args).fetchone()[0] or 0)
+
+    reports = (
+        "SELECT COUNT(*) FROM research_reports WHERE shadow = 0 AND created_at >= ?"
+    )
+    usage = (
+        "SELECT COUNT(*) FROM research_usage WHERE created_at >= ?"
+        " AND charged != 'rejected'"
+    )
+    return {
+        "reports_today": n(reports, today),
+        "held_today": n(reports + " AND purpose = ?", today, HELD_REFRESH),
+        "failed_today": n(
+            "SELECT COUNT(*) FROM research_usage WHERE created_at >= ? AND error IS NOT NULL",
+            today,
+        ),
+        "busy_today": n(f"{usage} AND {busy}", today),
+        "not_started_today": n(
+            "SELECT SUM(json_extract(payload, '$.not_started')) FROM audit_log"
+            " WHERE type = 'PROVIDER_BUSY' AND timestamp >= ?",
+            today,
+        ),
+        "runs_7d": n(usage, now_sec() - 7 * 86_400),
+        "busy_7d": n(f"{usage} AND {busy}", now_sec() - 7 * 86_400),
+    }
+
+
+def _runs_lines(r: dict[str, Any]) -> list[str]:
+    parts = [f"{r['reports_today']} reports"]
+    if r["held_today"]:
+        parts[0] += f" ({r['held_today']} for held positions)"
+    if r["failed_today"]:
+        parts.append(
+            f"{r['failed_today']} failed ({r['busy_today']} provider busy)"
+            if r["busy_today"]
+            else f"{r['failed_today']} failed"
+        )
+    if r["not_started_today"]:
+        parts.append(f"{r['not_started_today']} not started")
+    lines = ["  Runs today     " + " · ".join(parts)]
+    if r["busy_7d"] > BUSY_LIMIT * r["runs_7d"]:
+        lines.append(
+            c.yellow(
+                f"  ⚠ {r['busy_7d']} of {r['runs_7d']} research runs in 7 days ended with a "
+                "busy provider: this model is not fit for an evidence epoch."
+            )
+        )
+    return lines
+
+
 def _autonomy_status(db: sqlite3.Connection, last: RunRecord | None) -> Any:
     from ..autonomy.status import autonomy_status
 
@@ -600,6 +667,7 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
             "max_web_searches_per_day": int(
                 num_setting("research.max_web_searches_per_day")
             ),
+            **research_runs(db),
         },
         failures_today=[
             dict(r)
@@ -758,6 +826,7 @@ def render_status(s: RuntimeStatus) -> str:
         f"{r['llm_calls_today']}/{r['max_llm_calls_per_day']} LLM calls · "
         f"{r['web_searches_today']}/{r['max_web_searches_per_day']} web searches"
     )
+    lines += _runs_lines(r)
     if s.progress is not None:
         lines += _progress_lines(s.progress)
     if s.runs:

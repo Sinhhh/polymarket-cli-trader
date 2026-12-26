@@ -132,6 +132,19 @@ def record_usage(
             error,
         ),
     )
+    if usage.waits or usage.waited_seconds:
+        from ..db.repo import audit
+
+        audit(
+            db,
+            "RESEARCH_WAITED",
+            market_id,
+            {
+                "report_id": report_id,
+                "waits": usage.waits,
+                "waited_seconds": usage.waited_seconds,
+            },
+        )
 
 
 def failure_text(err: BaseException | str) -> str:
@@ -155,13 +168,16 @@ def record_failure(
 
     An account error (research.account) was refused before any work: it is
     charged nothing ('rejected') and its short reason is returned, so the
-    caller can stop research; otherwise None."""
+    caller can stop research; otherwise None. A run that never started because
+    the provider was known to be busy is charged nothing either."""
     from ..db.repo import audit
     from .account import account_problem
+    from .busy import ProviderBusy
 
     blocked = account_problem(err) if isinstance(err, BaseException) else None
     why = failure_text(err)
-    if blocked:
+    busy = err if isinstance(err, ProviderBusy) else None
+    if blocked or (busy and not busy.started):
         record_usage(db, market_id, mode, Usage(), None, "rejected", why)
     else:
         record_usage(
@@ -178,9 +194,24 @@ def record_failure(
             "model": provider.model,
             "error": why,
             "blocked": blocked,
-        },
+        }
+        | ({"waits": busy.waits, "waited_seconds": busy.waited} if busy else {}),
     )
     return blocked
+
+
+def record_not_started(
+    db: sqlite3.Connection, provider: ResearchProvider, markets: int
+) -> None:
+    """Markets left alone because the provider was busy (`run --status`)."""
+    from ..db.repo import audit
+
+    audit(
+        db,
+        "PROVIDER_BUSY",
+        None,
+        {"provider": provider.name, "model": provider.model, "not_started": markets},
+    )
 
 
 def record_blocked(

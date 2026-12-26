@@ -592,7 +592,7 @@ Paper is the default: orders go to the local paper ledger unless you pass `--liv
 
 0. **Reconcile**: finalises paper orders an older version left in `submitting` (from their fills, never re-booked) and checks the ledger for anomalies. An anomaly is audited, shown in red by `run --status`, and blocks entries until it is resolved. If reconcile fails, exits and entries are skipped.
 1. Records resolved outcomes (`settle`).
-2. **Held refresh** (autonomy only): researches markets the runtime holds before judging them. First those with no report or a price move above `research.max_price_move`, then those whose report expired and is over 24 h old; largest move first. Each is one normal research run, without an A/B shadow, inside every research cap and at most `autonomy.max_held_refreshes_per_day`.
+2. **Held refresh** (autonomy only): researches markets the runtime holds before judging them. First those with no report or a price move above `research.max_price_move`, then those whose report expired and is over 24 h old; largest move first. Each is one normal research run, without an A/B shadow, inside the LLM-call and web-search caps and at most `autonomy.max_held_refreshes_per_day`. It does not count towards `research.daily_limit`, which the scan could otherwise use up first; so a day can hold that many runs more. With `research.daily_limit` at 0 there is no research at all.
 3. Records review observations of paper and shadow positions (`review --record`, cache only).
 4. **Exits** (autonomy only): an `EXIT` verdict on a position the runtime opened becomes a paper sell of its current ledger shares. Manual positions are never touched.
 5. Runs the edge scan (`runtime.scan_limit` markets closing within `runtime.closing_within_days`) within `research.daily_limit` and the LLM-call and web-search caps. `research.ab_fraction` samples A/B pairs as in `scan`.
@@ -673,10 +673,10 @@ Exit codes:
 - the last runs;
 - a **missed** run: no ok run within 2 × `runtime.expected_interval_min`. With `runtime.active_hours` (for example `8-17`, local time, both hours included, may wrap midnight) only time inside those hours counts, so a machine that runs 8 to 10 hours a day is not flagged every morning;
 - a **crashed** one: a cycle whose process died;
-- research used today against the caps;
+- research used today against the caps, and how today's runs ended: reports, failed, ended by a busy provider, not started. It warns when a busy provider ended more than 10% of the runs of the last 7 days: such a model is not fit for an evidence epoch;
 - data progress, as counts only (no score, so looking does not count as a read): resolved markets in the active research mode against the minimum sample (30), how many await resolution, A/B pairs sampled and scored, and when the next recorded read (`backtest --mode ab --record`) is due.
 
-Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails, for example because the provider rate-limits parallel requests, is charged its worst case. An account error (no credentials, a rejected key, no credit) stops research for the scan instead and is charged nothing. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
+Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails is charged its worst case. An account error (no credentials, a rejected key, no credit) stops research for the scan instead and is charged nothing. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
 
 ## Scripting & Parallel Use
 
@@ -828,6 +828,8 @@ Without `TAVILY_API_KEY`, OpenAI-compatible research has no web results, so it n
 
 Two more caps count what research actually costs: `research.max_llm_calls_per_day` (250) and `research.max_web_searches_per_day` (400). Before a run starts, pmbot checks that its worst case fits what is left today (a Claude research call can continue up to 4 times and search up to 8 times); a run that might not fit is refused, never cut off midway. What each run used is recorded. A failed run is charged its worst case, because what it used is unknown, and its reason is kept: `research_usage.error` and a `RESEARCH_FAILED` audit. `pmbot run --status` lists today's failures, so a cron run that fails leaves more than a spent budget. `research.daily_limit` keeps counting markets.
 
+A **busy provider** (429 per minute or from an overloaded provider, 503, Anthropic's 529) is waited for: the LLM request is sent again after 15, 30 and 60 seconds, or after the provider's own `Retry-After` up to 120. The web searches are not repeated. All parallel runs share the wait, and all waits of one scan or runtime cycle together take at most 5 minutes. When that was not enough, the run fails and no further market is started in that scan or cycle, so it costs no more searches. `RESEARCH_WAITED` and `RESEARCH_FAILED` audits say how often and how long a run waited. pmbot never switches to another model by itself.
+
 An **account error** is different: missing credentials, a rejected key (401/403), an unknown model (404) or a spent credit balance fail every run alike. The API refused the request before doing any work, so such a run is charged nothing (`charged = 'rejected'`). A scan stops research at the first one and uses cached reports for the rest. Before any research call, a free check (`models.retrieve`) catches most of these up front. A `RESEARCH_BLOCKED` audit is written, and `pmbot run --status` shows `⛔ Research blocked: <reason>` until a research run succeeds again. With Claude Opus/Sonnet 5.6, a response whose output never matched the JSON schema (`schema_enforcement_failed`) is discarded and sent again once.
 
 ### Research roles
@@ -880,7 +882,7 @@ Two commands can write different settings at the same time and both changes are 
 | `research.effort` | `high` | Claude effort level (`low` … `max`) |
 | `research.search` | `provider` | Where Claude's web results come from. `provider`: Anthropic's web search tool, paid per search. `tavily`: two Tavily searches put in the prompt (needs `TAVILY_API_KEY`), much cheaper with a small model. Other models always use Tavily |
 | `research.tavily_depth` | `advanced` | Tavily search depth: `advanced` (2 credits a search) or `basic` (1). A market takes two searches |
-| `research.daily_limit` | `50` | Markets researched per UTC day, whatever `research.mode` |
+| `research.daily_limit` | `50` | Markets researched per UTC day, whatever `research.mode`. Held refreshes of the runtime are not counted; 0 = no research at all |
 | `research.mode` | `single` | `single` (one research call) or `roles` (researcher + resolution analyst + adversarial reviewer; see [Research roles](#research-roles)) |
 | `research.max_llm_calls_per_day` | `250` | Provider calls per UTC day, continuations included; a run is refused before it starts if its worst case would not fit |
 | `research.max_web_searches_per_day` | `400` | Web searches per UTC day (Claude `web_search` uses, Tavily queries), same rule |
@@ -919,7 +921,7 @@ Two commands can write different settings at the same time and both changes are 
 | `autonomy.max_entries_per_cycle` | `2` | Entries per cycle (filled, partial or pending) |
 | `autonomy.max_entries_per_day` | `5` | Entries per UTC day |
 | `autonomy.max_open_positions` | `10` | Open positions the runtime opened |
-| `autonomy.max_held_refreshes_per_day` | `6` | Research runs per UTC day on markets the runtime holds |
+| `autonomy.max_held_refreshes_per_day` | `6` | Research runs per UTC day on markets the runtime holds, on top of `research.daily_limit` |
 | `autonomy.max_entry_slippage` | `0.02` | How far above its first limit price an entry may be sized again when the book moves |
 | `autonomy.min_net_edge` | `0.05` | Minimum net edge at the walked VWAP for an entry (the larger of this and `risk.min_edge_threshold`) |
 | `autonomy.max_prepare_age_seconds` | `5` | A runtime order whose book is older than this at commit is refused and prepared once more |
