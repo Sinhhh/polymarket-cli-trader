@@ -512,3 +512,38 @@ def test_the_fault_plan_is_parsed():
     ]
     with pytest.raises(ValueError):
         run.parse_plan("boom@3")
+
+
+def test_the_fault_proxy_works_without_an_upstream_proxy():
+    import asyncio
+
+    from fault_proxy import FaultProxy
+
+    async def go():
+        async def echo(r, w):
+            while data := await r.read(100):
+                w.write(data)
+            w.close()
+
+        far = await asyncio.start_server(echo, "127.0.0.1", 0)
+        port = far.sockets[0].getsockname()[1]
+        proxy = FaultProxy(None)
+        await proxy.start()
+        r, w = await asyncio.open_connection("127.0.0.1", proxy.port)
+        w.write(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n".encode())
+        assert b" 200 " in await r.readuntil(b"\r\n\r\n")
+        w.write(b"a")
+        assert await asyncio.wait_for(r.read(10), 2) == b"a"
+        proxy.freeze()
+        w.write(b"b")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.shield(held := asyncio.create_task(r.read(10))), 0.2
+            )
+        proxy.thaw()
+        assert await asyncio.wait_for(held, 2) == b"b"
+        assert proxy.cut() == 2
+        with pytest.raises((ConnectionError, asyncio.IncompleteReadError)):
+            await asyncio.wait_for(r.readexactly(1), 2)
+
+    asyncio.run(go())

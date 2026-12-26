@@ -4,7 +4,11 @@ Read-only, throwaway code. Rules, thresholds and safety limits are in
 [`docs/roadmap/nautilus-data-spike.md`](../../docs/roadmap/nautilus-data-spike.md).
 No key, order or LLM call; `src/pmbot` is not changed.
 
-**Stage 2 waits for the review of the paper rehearsal (around 2027-01-01).**
+**Stage 2 was planned for after the review of the paper rehearsal (around
+2027-01-01). On 2026-12-26 the user chose to start it on 2026-12-27, beside the
+rehearsal.** If a rehearsal cycle turns slow or rate-limited in those hours,
+suspect the spike first. Run it from a separate worktree, so that the checkout
+cron uses stays on its branch.
 
 | File | Runs in | Does |
 |---|---|---|
