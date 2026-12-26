@@ -505,7 +505,7 @@ around silently:
   unless `--paper` is explicit; `PM_BOT_HOME`
   moves the data directory; `PM_BOT_MODEL` (set by `--model`) overrides the model.
 - LLM: `DEFAULT_MODEL`, `ANTHROPIC_API_KEY` (or `ant auth login`),
-  `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`,
+  `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`,
   `OLLAMA_BASE_URL`. Search: `TAVILY_API_KEY`.
 - Loaded by `src/pmbot/utils/env.py` from a local `.env` (wins) or
   `~/.polymarket-bot/.env`. Never commit `.env` files or real credentials.

@@ -14,7 +14,7 @@ Research runs on the LLM you choose: Claude (default `claude-sonnet-5-6`) with A
   ```bash
   python3 --version
   ```
-- One **LLM provider**: Claude via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI / Google / xAI / OpenRouter / Ollama. The setup wizard collects these on first run.
+- One **LLM provider**: Claude via `ant auth login` or `ANTHROPIC_API_KEY`, or OpenAI / Google / xAI / Ollama. The setup wizard collects these on first run.
 - Optional, for live trading: a **Polymarket** wallet private key (use a dedicated wallet with limited funds).
 - Optional: a **Tavily** key for web research with non-Claude models.
 
@@ -808,7 +808,6 @@ chmod 600 ~/.polymarket-bot/.env
 | `OPENAI_API_KEY` | OpenAI |
 | `GOOGLE_API_KEY` | Google (Gemini) |
 | `XAI_API_KEY` | xAI (Grok) |
-| `OPENROUTER_API_KEY` | OpenRouter (multi-model) |
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
 | `TAVILY_API_KEY` | Tavily web search for non-Claude research, for Claude with `research.search tavily`, and for the agent |
 
@@ -950,7 +949,6 @@ Default model is `claude-sonnet-5-6` (half Opus's price per token). Changing the
 | `gpt-` / other | OpenAI |
 | `gemini-` | Google |
 | `grok-` | xAI |
-| `openrouter/` | OpenRouter |
 | `ollama:` | Ollama (local) |
 
 ### Development

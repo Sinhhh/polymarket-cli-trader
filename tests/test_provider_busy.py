@@ -120,7 +120,7 @@ def clock() -> Clock:
 
 
 def compatible(server: Server, clock: Clock) -> OpenAiCompatibleResearchProvider:
-    p = OpenAiCompatibleResearchProvider(resolve_provider("openrouter/x/y:free"))
+    p = OpenAiCompatibleResearchProvider(resolve_provider("gemini-2.5-flash"))
     p.client = p.client.with_options(http_client=server.client())
     p.patience = patience(clock)
     return p
@@ -128,7 +128,7 @@ def compatible(server: Server, clock: Clock) -> OpenAiCompatibleResearchProvider
 
 @pytest.fixture(autouse=True)
 def keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("GOOGLE_API_KEY", "k")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
 
 
@@ -215,10 +215,10 @@ class TestWaiting:
     def test_a_used_up_quota_is_an_account_error_without_a_wait(
         self, searches: list[str], clock: Clock
     ) -> None:
-        msg = "Rate limit exceeded: free-models-per-day"
+        msg = "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel"
         srv = Server((429, {"error": {"code": 429, "message": msg}}, {}))
         p = compatible(srv, clock)
-        with pytest.raises(Exception, match="per-day") as e:
+        with pytest.raises(Exception, match="PerDay") as e:
             ask(p)
         assert account_problem(e.value) == "LLM quota used up (429)"
         assert srv.sent == 1 and clock.slept == [] and not p.patience.gave_up
@@ -255,18 +255,18 @@ class TestWaiting:
 
     def test_the_sdks_do_not_retry_on_their_own(self) -> None:
         assert AnthropicResearchProvider("claude-haiku-5-5").client.max_retries == 0
-        p = OpenAiCompatibleResearchProvider(resolve_provider("openrouter/x/y:free"))
+        p = OpenAiCompatibleResearchProvider(resolve_provider("gemini-2.5-flash"))
         assert p.client.max_retries == 0
 
     def test_the_agent_keeps_the_sdks_retries(self) -> None:
-        c = openai_mod.openai_client(resolve_provider("openrouter/x/y:free"))
+        c = openai_mod.openai_client(resolve_provider("gemini-2.5-flash"))
         assert c.max_retries == 2
 
 
 def busy_error() -> Exception:
     import openai
 
-    req = httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    req = httpx2.Request("POST", "https://llm.example/v1/chat/completions")
     return openai.RateLimitError(
         "Provider returned error", response=httpx2.Response(429, request=req), body=None
     )

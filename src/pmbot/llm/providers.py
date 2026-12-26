@@ -9,7 +9,7 @@ from typing import Literal
 
 from ..utils.bot_config import str_setting
 
-ProviderId = Literal["anthropic", "openai", "google", "xai", "openrouter", "ollama"]
+ProviderId = Literal["anthropic", "openai", "google", "xai", "ollama"]
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 
@@ -35,13 +35,6 @@ def current_model() -> str:
 def resolve_provider(model: str) -> ResolvedProvider:
     if model.startswith("claude-"):
         return ResolvedProvider("anthropic", model, "ANTHROPIC_API_KEY")
-    if model.startswith("openrouter/"):
-        return ResolvedProvider(
-            "openrouter",
-            model[len("openrouter/") :],
-            "OPENROUTER_API_KEY",
-            "https://openrouter.ai/api/v1",
-        )
     if model.startswith("ollama:"):
         base = (os.environ.get("OLLAMA_BASE_URL") or "http://127.0.0.1:11434").rstrip(
             "/"
@@ -69,6 +62,11 @@ def provider_configured(p: ResolvedProvider) -> bool:
 
 
 def assert_provider_configured(model: str) -> ResolvedProvider:
+    if model.startswith("openrouter/"):  # else it would be taken for an OpenAI model
+        raise RuntimeError(
+            f"OpenRouter support was removed ({model}): choose another model, for "
+            f"example `pmbot config model {DEFAULT_MODEL}`."
+        )
     p = resolve_provider(model)
     if not provider_configured(p):
         raise RuntimeError(

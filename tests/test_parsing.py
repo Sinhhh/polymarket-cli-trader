@@ -13,7 +13,7 @@ from pmbot.cli.parse_args import (
     parse_price_input,
     parse_trade_args,
 )
-from pmbot.llm.providers import resolve_provider
+from pmbot.llm.providers import assert_provider_configured, resolve_provider
 from pmbot.polymarket.input import MarketRef, looks_like_market_ref, parse_market_ref
 from pmbot.polymarket.normalize import market_probability, normalize_book
 from pmbot.research.parse import parse_research_json
@@ -221,8 +221,16 @@ def test_provider_routing() -> None:
     assert resolve_provider("gpt-5.4").id == "openai"
     assert resolve_provider("gemini-2.5-pro").id == "google"
     assert resolve_provider("grok-4").id == "xai"
-    assert resolve_provider("openrouter/meta/llama").model == "meta/llama"
     assert resolve_provider("ollama:qwen3").model == "qwen3"
+
+
+def test_a_model_of_the_removed_openrouter_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never sent to OpenAI, which takes every name without a known prefix."""
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    with pytest.raises(RuntimeError, match="OpenRouter .*pmbot config model"):
+        assert_provider_configured("openrouter/meta/llama")
 
 
 class TestLookupFailures:

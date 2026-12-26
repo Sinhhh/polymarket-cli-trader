@@ -25,8 +25,6 @@ def _key_env_for(model: str) -> str | None:
         return "GOOGLE_API_KEY"
     if model.startswith("grok-"):
         return "XAI_API_KEY"
-    if model.startswith("openrouter/"):
-        return "OPENROUTER_API_KEY"
     if model.startswith("ollama:"):
         return None
     return "OPENAI_API_KEY"

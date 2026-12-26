@@ -1,5 +1,4 @@
-"""Research provider for OpenAI-compatible models (OpenAI, Gemini, xAI, OpenRouter,
-Ollama). These have no shared server-side search tool, so we gather evidence with
+"""Research provider for OpenAI-compatible models (OpenAI, Gemini, xAI, Ollama). These have no shared server-side search tool, so we gather evidence with
 Tavily first (when TAVILY_API_KEY is set) and pass it in."""
 
 from __future__ import annotations
