@@ -112,8 +112,6 @@ class RolesProv(Prov):
         user: str,
         schema: Any,
         *,
-        search_queries: Any = None,
-        slugs: Any = (),
         max_searches: int = 0,
     ) -> JsonCall:
         self.role_calls += 1

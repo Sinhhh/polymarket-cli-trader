@@ -1,5 +1,5 @@
 """A busy LLM provider (429, 503, 529; roadmap v0.11.7 part A): the request waits
-and is sent again, the searches are not, and one busy provider stops the cycle's
+and is sent again, and one busy provider stops the cycle's
 research instead of failing market after market."""
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import anthropic
 import httpx2
 import pytest
 
-import pmbot.research.anthropic_research as anthropic_mod
 import pmbot.research.openai_research as openai_mod
 from conftest import make_market
 from pmbot.commands import run as run_mod
@@ -101,20 +100,6 @@ class Server:
 
 
 @pytest.fixture
-def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    ran: list[str] = []
-
-    def gather(queries: list[str], slugs: Any = ()) -> tuple[list[Any], int]:
-        ran.extend(queries)
-        return [], len(queries)
-
-    monkeypatch.setenv("TAVILY_API_KEY", "t")
-    monkeypatch.setattr(openai_mod, "gather", gather)
-    monkeypatch.setattr(anthropic_mod, "gather", gather)
-    return ran
-
-
-@pytest.fixture
 def clock() -> Clock:
     return Clock()
 
@@ -133,23 +118,19 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def ask(p: Any) -> Any:
-    return p.call_json("s", "u", {}, search_queries=["a", "b"], max_searches=2)
+    return p.call_json("s", "u", {}, max_searches=2)
 
 
 class TestWaiting:
-    def test_only_the_llm_request_is_sent_again(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_a_busy_answer_is_waited_for_and_sent_again(self, clock: Clock) -> None:
         srv = Server(BUSY, BUSY, ANSWER)
         call = ask(compatible(srv, clock))
         assert call.text == '{"a": 1}' and srv.sent == 3
-        assert searches == ["a", "b"] and clock.slept == [15, 30]
-        assert (call.usage.llm_calls, call.usage.web_searches) == (1, 2)
+        assert clock.slept == [15, 30]
+        assert (call.usage.llm_calls, call.usage.web_searches) == (1, 0)
         assert (call.usage.waits, call.usage.waited_seconds) == (2, 45)
 
-    def test_it_gives_up_after_three_waits(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_it_gives_up_after_three_waits(self, clock: Clock) -> None:
         srv = Server(BUSY)
         p = compatible(srv, clock)
         with pytest.raises(ProviderBusy, match="Provider returned error") as e:
@@ -158,15 +139,13 @@ class TestWaiting:
         assert e.value.started and (e.value.waits, e.value.waited) == (3, 105)
         assert account_problem(e.value) is None
         assert p.patience.gave_up
-        # The next run asks nobody and searches nothing.
+        # The next run asks nobody.
         with pytest.raises(ProviderBusy) as e:
             ask(p)
-        assert not e.value.started and srv.sent == 4 and len(searches) == 2
+        assert not e.value.started and srv.sent == 4
 
     @pytest.mark.parametrize("status", [503, 529])
-    def test_overloaded_is_busy_too(
-        self, searches: list[str], clock: Clock, status: int
-    ) -> None:
+    def test_overloaded_is_busy_too(self, clock: Clock, status: int) -> None:
         srv = Server((status, {"error": {"message": "overloaded"}}, {}), ANSWER)
         ask(compatible(srv, clock))
         assert clock.slept == [15]
@@ -184,7 +163,6 @@ class TestWaiting:
     )
     def test_retry_after_replaces_the_next_wait(
         self,
-        searches: list[str],
         clock: Clock,
         headers: dict[str, str],
         slept: list[float],
@@ -194,7 +172,7 @@ class TestWaiting:
         assert clock.slept == slept
 
     def test_a_retry_after_date(
-        self, searches: list[str], clock: Clock, monkeypatch: pytest.MonkeyPatch
+        self, clock: Clock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import pmbot.research.busy as busy
 
@@ -203,9 +181,7 @@ class TestWaiting:
         ask(compatible(Server((*BUSY[:2], {"retry-after": when}), ANSWER), clock))
         assert clock.slept == [50]
 
-    def test_a_long_retry_after_ends_the_run_at_once(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_a_long_retry_after_ends_the_run_at_once(self, clock: Clock) -> None:
         srv = Server((*BUSY[:2], {"retry-after": "600"}), ANSWER)
         p = compatible(srv, clock)
         with pytest.raises(ProviderBusy):
@@ -213,7 +189,7 @@ class TestWaiting:
         assert srv.sent == 1 and clock.slept == [] and p.patience.gave_up
 
     def test_a_used_up_quota_is_an_account_error_without_a_wait(
-        self, searches: list[str], clock: Clock
+        self, clock: Clock
     ) -> None:
         msg = "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel"
         srv = Server((429, {"error": {"code": 429, "message": msg}}, {}))
@@ -223,27 +199,20 @@ class TestWaiting:
         assert account_problem(e.value) == "LLM quota used up (429)"
         assert srv.sent == 1 and clock.slept == [] and not p.patience.gave_up
 
-    def test_a_server_error_keeps_two_quick_retries(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_a_server_error_keeps_two_quick_retries(self, clock: Clock) -> None:
         srv = Server((500, {"error": {"message": "oops"}}, {}))
         p = compatible(srv, clock)
         with pytest.raises(Exception, match="oops"):
             ask(p)
         assert srv.sent == 3 and sum(clock.slept) < 3 and not p.patience.gave_up
 
-    def test_a_refused_request_is_not_repeated(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_a_refused_request_is_not_repeated(self, clock: Clock) -> None:
         srv = Server((400, {"error": {"message": "bad schema"}}, {}))
         with pytest.raises(Exception, match="bad schema"):
             ask(compatible(srv, clock))
         assert srv.sent == 1 and clock.slept == []
 
-    def test_anthropic_waits_the_same_way(
-        self, searches: list[str], clock: Clock
-    ) -> None:
-        set_bot_setting("research.search", "tavily")
+    def test_anthropic_waits_the_same_way(self, clock: Clock) -> None:
         srv = Server((529, {"error": {"type": "overloaded_error"}}, {}))
         client = anthropic.Anthropic(max_retries=0, http_client=srv.client())
         p = AnthropicResearchProvider("claude-haiku-5-5", client=client)
@@ -251,7 +220,6 @@ class TestWaiting:
         with pytest.raises(ProviderBusy):
             ask(p)
         assert srv.sent == 4 and clock.slept == [15, 30, 60]
-        assert searches == ["a", "b"]
 
     def test_the_sdks_do_not_retry_on_their_own(self) -> None:
         assert AnthropicResearchProvider("claude-haiku-5-5").client.max_retries == 0
@@ -401,9 +369,7 @@ class TestStoppingTheCycle:
         record_failure(conn, "1", "single", p, ProviderBusy("x", started=False))
         assert used(conn)[0][:2] == (0, "rejected")
 
-    def test_a_role_run_shares_one_wait(
-        self, searches: list[str], clock: Clock
-    ) -> None:
+    def test_a_role_run_shares_one_wait(self, clock: Clock) -> None:
         from pmbot.research import subject_from_market
 
         srv = Server(BUSY)
@@ -412,7 +378,6 @@ class TestStoppingTheCycle:
             run_research(p, subject_from_market(make_market()), "roles")
         assert srv.sent <= 8  # the researcher and one role, four requests each
         assert p.patience.spent <= CYCLE_WAIT
-        assert len(searches) == 2  # the reviewer never started
 
     def test_held_refresh_tells_the_scan(
         self, db: Any, monkeypatch: pytest.MonkeyPatch, clock: Clock
@@ -570,7 +535,7 @@ class TestStatus:
         assert ("evidence epoch" in text) is warns
 
     def test_the_audit_says_how_long_a_run_waited(
-        self, monkeypatch: pytest.MonkeyPatch, clock: Clock, searches: list[str]
+        self, monkeypatch: pytest.MonkeyPatch, clock: Clock
     ) -> None:
         answer = json.dumps(output().model_dump(), default=str)
         body = json.loads(json.dumps(ANSWER[1]))

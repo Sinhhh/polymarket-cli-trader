@@ -58,11 +58,6 @@ def run_setup_wizard() -> None:
             k = ask(f"{key_name} (Enter to keep current): ", mask=True)
             if k:
                 env[key_name] = k
-        t = ask(
-            "TAVILY_API_KEY for web research (optional, Enter to skip): ", mask=True
-        )
-        if t:
-            env["TAVILY_API_KEY"] = t
 
     print(c.bold("\nPolymarket wallet"))
     print(

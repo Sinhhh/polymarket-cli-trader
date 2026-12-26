@@ -15,18 +15,8 @@ import anthropic
 import openai
 
 
-class ResearchBlocked(RuntimeError):
-    """Research cannot run on this account until the user fixes it."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-
-
 def account_problem(err: BaseException) -> str | None:
     """A short reason when `err` is an account error, else None."""
-    if isinstance(err, ResearchBlocked):
-        return err.reason
     msg = str(err)
     if isinstance(err, TypeError) and "authentication method" in msg:
         # Raised by the SDK before any request when no credential resolves.

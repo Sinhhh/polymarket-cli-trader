@@ -53,8 +53,6 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "research.effort": "high",
     "research.daily_limit": 50,  # markets researched per UTC day, whatever research.mode (each run = LLM + web search spend); held refreshes come on top, 0 = no research at all
     "research.mode": "single",  # single: one research call; roles: researcher + resolution analyst + adversarial reviewer
-    "research.search": "provider",  # Claude only: provider = Anthropic's web search tool (paid per search); tavily = Tavily results in the prompt
-    "research.tavily_depth": "advanced",  # advanced (2 Tavily credits a search) or basic (1)
     "research.ab_fraction": 0,  # share of research runs also run in the other mode as a shadow, for the A/B comparison (0 = off)
     "research.ab_read_every_days": 30,  # backtest --mode ab --record: at most one recorded read per this many days (roadmap v0.9 §9.7)
     "runtime.scan_limit": 20,  # pmbot run --paper: markets per scan
@@ -62,7 +60,7 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "runtime.expected_interval_min": 60,  # pmbot run --status: how often the runtime is scheduled (flags a missed run)
     "runtime.active_hours": "",  # pmbot run --status: local hours the runtime is scheduled, e.g. "8-17" (empty = every hour); a missed run is only flagged inside them
     "research.max_llm_calls_per_day": 250,  # provider calls per UTC day, continuations included (single at daily_limit fits)
-    "research.max_web_searches_per_day": 400,  # web searches per UTC day (Claude web_search uses, Tavily queries)
+    "research.max_web_searches_per_day": 400,  # web searches per UTC day (Claude web_search uses)
     "research.max_price_move": 0.05,  # 5pp — a cached report is stale once the market moved this far since it was made
     "research.max_method_spread": 0.25,  # methods further apart than this → "methods disagree" (heuristic)
     "research.max_range_width": 0.2,  # plausible range wider than this → uncertain estimate (heuristic)
@@ -328,8 +326,6 @@ def pinned_settings() -> Iterator[None]:
 # Text settings that only take one of a few values.
 SETTING_CHOICES: dict[str, tuple[str, ...]] = {
     "research.mode": ("single", "roles"),
-    "research.search": ("provider", "tavily"),
-    "research.tavily_depth": ("basic", "advanced"),
 }
 
 

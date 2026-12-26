@@ -7,7 +7,6 @@ server-side refusal fallbacks. Other providers: OpenAI SDK function calling."""
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -164,13 +163,7 @@ class OpenAiAgent:
         self.model = provider.model
         self.ctx = ctx
         self.client = openai_client(provider)
-        self.tools = [
-            t
-            for t in AGENT_TOOLS
-            if not t.client_side_web_only
-            or os.environ.get("TAVILY_API_KEY")
-            or t.name == "web_fetch"
-        ]
+        self.tools = AGENT_TOOLS
         self.messages: list[Any] = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}]
 
     def send(self, user_text: str, on_event: OnEvent = None) -> str:
