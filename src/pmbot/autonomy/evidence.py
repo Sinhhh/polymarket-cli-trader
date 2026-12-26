@@ -342,6 +342,26 @@ def problem(db: sqlite3.Connection, s: State, plan: Plan) -> str | None:
     return None
 
 
+def records_hash(db: sqlite3.Connection, s: State) -> str:
+    """The fills and settlements before the cut-off that the epoch rests on, to tell
+    whether a repair changed them or only what is derived from them."""
+    out = [
+        (
+            p.id,
+            p.event,
+            [tuple(f) for f in p.fills if f["timestamp"] < (s.cutoff or 0)],
+            (
+                (p.settled_at, p.payout_yes)
+                if p.settled_at is not None and p.settled_at < (s.cutoff or 0)
+                else None
+            ),
+        )
+        for p in _positions(db, s.epoch_id)
+        if any(f["timestamp"] < (s.cutoff or 0) for f in p.fills)
+    ]
+    return hashlib.sha256(json.dumps(out).encode()).hexdigest()
+
+
 # --- the calculation -----------------------------------------------------------------
 
 

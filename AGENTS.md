@@ -458,7 +458,8 @@ around silently:
 - `autonomy/evidence.py` holds each plan's numbers under the hash of its file
   (`PLANS`). Do not change its rules while an evidence epoch runs. Progress output
   never holds a return, P&L or win rate, and nothing of a closed holdout is shown.
-  It writes nothing; `commands/evidence.py` records the read, once, on a copy.
+  It writes nothing; `commands/evidence.py` records the read, once, on a snapshot.
+  A second snapshot needs an `EVIDENCE_READ_REFUSED` on record, and keeps the cut-off.
   The agent does not get it as a tool.
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate

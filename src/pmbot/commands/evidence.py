@@ -1,6 +1,7 @@
 """`pmbot evidence`: progress of the evidence epoch, and `--read`, its one read
 (roadmap v0.11.7 part B). Progress never shows a result. The read is made once, on
-a copy of the database, and shown again after that."""
+a snapshot of the database, and shown again after that. A crash at any step goes on
+with that snapshot; only a refusal on record allows another one."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from .run import runtime_lock
 from .types import CommandResult
 
 STARTED = "EVIDENCE_READ_STARTED"
+REFUSED = "EVIDENCE_READ_REFUSED"
 READ = "EVIDENCE_READ"
 
 
@@ -38,6 +40,7 @@ class Progress:
     read_at: int | None = None
     verdict: str | None = None  # of a read already made
     epochs: list[dict[str, Any]] = field(default_factory=list)
+    refusals: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -58,16 +61,14 @@ def _record(db: sqlite3.Connection, type_: str, epoch_id: int) -> dict[str, Any]
     return None
 
 
-def _epochs(
-    db: sqlite3.Connection, now: int, record: sqlite3.Connection
-) -> list[dict[str, Any]]:
+def _epochs(db: sqlite3.Connection, now: int) -> list[dict[str, Any]]:
     """Every evidence epoch, void ones included (plan §8)."""
     out = []
     for e in ev.evidence_epochs(db):
         hash_ = evidence_plan(e["settings_json"]) or ""
         plan = ev.PLANS.get(hash_)
         s = ev.assess(db, e, plan, now) if plan else None
-        done = _record(record, READ, e["id"])
+        done = _record(db, READ, e["id"])
         out.append(
             {
                 "id": e["id"],
@@ -106,19 +107,30 @@ def _open_copy(path: Path) -> sqlite3.Connection:
     return d
 
 
+_AT = "evidence_read_at"  # meta key inside a snapshot: when it was made
+
+
 def _make_copy(db: sqlite3.Connection, path: Path) -> None:
+    """Under its name only when it is complete, so a snapshot that exists is the
+    one to use, whatever happened after it was made."""
     ensure_app_home()
     path.parent.mkdir(mode=0o700, exist_ok=True)
-    path.unlink(missing_ok=True)  # of a read that crashed before it was recorded
-    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    dest = sqlite3.connect(path)
+    part = path.with_suffix(".part")  # what a crash left of one never finished
+    part.unlink(missing_ok=True)
+    os.close(os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    dest = sqlite3.connect(part, isolation_level=None)
     try:
         db.backup(dest)
         dest.execute("PRAGMA journal_mode = DELETE")  # one file, no WAL beside it
+        dest.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (_AT, str(now_sec())),
+        )
     finally:
         dest.close()
-    with open(path, "rb") as f:
+    with open(part, "rb") as f:
         os.fsync(f.fileno())
+    os.replace(part, path)
     sync_dir(path.parent)
 
 
@@ -127,54 +139,100 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _start(
-    db: sqlite3.Connection, row: sqlite3.Row, plan: ev.Plan, path: Path
-) -> dict[str, Any]:
-    """Copy the database, check the copy and record it. A copy that cannot be read
-    is dropped, so that the read is still there after the repair."""
-    now = now_sec()
-    _make_copy(db, path)
-    try:
-        copy = _open_copy(path)
-        try:
-            why = ev.problem(copy, ev.assess(copy, row, plan, now), plan)
-        finally:
-            copy.close()
-        if why:
-            raise RuntimeError(
-                f"The read was not made: {why}. Repair it from recorded data, or "
-                "decide it under §8 of the plan."
-            )
-        payload = {
-            "epoch_id": row["id"],
-            "at": now,
-            "copy": str(path),
-            "sha256": _sha256(path),
-        }
-        audit(db, STARTED, None, payload)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-    return payload
+def _refusals(db: sqlite3.Connection, epoch_id: int) -> list[dict[str, Any]]:
+    return [
+        dict(e["payload"])
+        for e in events(db, REFUSED)
+        if e["payload"].get("epoch_id") == epoch_id
+    ]
 
 
-def _read(db: sqlite3.Connection, row: sqlite3.Row, plan: ev.Plan) -> dict[str, Any]:
-    epoch_id = int(row["id"])
-    folder = app_path("evidence")
+@dataclass
+class _Attempt:
+    """The try in progress: a new one, with a new snapshot, begins only after a
+    refusal is on record."""
+
+    path: Path
+    started: dict[str, Any] | None
+
+    @property
+    def begun(self) -> bool:
+        return self.started is not None or self.path.exists()
+
+
+def _attempt(db: sqlite3.Connection, epoch_id: int) -> _Attempt:
+    n = len(_refusals(db, epoch_id)) + 1
+    path = app_path("evidence", f"epoch-{epoch_id}{f'-{n}' if n > 1 else ''}.db")
+    started = [
+        dict(e["payload"])
+        for e in events(db, STARTED)
+        if e["payload"].get("epoch_id") == epoch_id and e["payload"]["attempt"] == n
+    ]
+    return _Attempt(path, started[0] if started else None)
+
+
+def _why_not(
+    copy: sqlite3.Connection,
+    state: ev.State,
+    plan: ev.Plan,
+    refusals: list[dict[str, Any]],
+) -> str | None:
+    if refusals and state.cutoff != refusals[0]["cutoff"]:
+        return f"the repair moved the cut-off of the first try, {_utc(refusals[0]['cutoff'])}"
+    return ev.problem(copy, state, plan)
+
+
+def _read(db: sqlite3.Connection, epoch_id: int, plan: ev.Plan) -> dict[str, Any]:
     with runtime_lock():
         if done := _record(db, READ, epoch_id):  # another process, meanwhile
             return done
-        path = folder / f"epoch-{epoch_id}.db"
-        started = _record(db, STARTED, epoch_id) or _start(db, row, plan, path)
+        attempt, refusals = _attempt(db, epoch_id), _refusals(db, epoch_id)
+        path, started = attempt.path, attempt.started
+        if started is None:
+            if not path.exists():
+                _make_copy(db, path)
+            started = {
+                "epoch_id": epoch_id,
+                "attempt": len(refusals) + 1,
+                "copy": str(path),
+                "sha256": _sha256(path),
+            }
+            audit(db, STARTED, None, started)
         if not path.exists() or _sha256(path) != started["sha256"]:
             raise RuntimeError(
                 f"{path} is not the copy this read was started on: it is missing or "
                 "was changed. Restore it; the read is never made on newer data."
             )
+        # From here on everything comes from the copy.
         copy = _open_copy(path)
         try:
-            at = int(started["at"])
+            at = int(
+                copy.execute("SELECT value FROM meta WHERE key = ?", (_AT,)).fetchone()[
+                    0
+                ]
+            )
+            row = copy.execute(
+                "SELECT * FROM autonomy_epochs WHERE id = ?", (epoch_id,)
+            ).fetchone()
             state = ev.assess(copy, row, plan, at)
+            if state.status != "due":
+                raise RuntimeError(f"{path} was made before the read was due.")
+            records = ev.records_hash(copy, state)
+            if why := _why_not(copy, state, plan, refusals):
+                refused = {
+                    "epoch_id": epoch_id,
+                    "at": at,
+                    "reason": why,
+                    "cutoff": refusals[0]["cutoff"] if refusals else state.cutoff,
+                    "copy": str(path),
+                    "sha256": started["sha256"],
+                    "records": records,
+                }
+                audit(db, REFUSED, None, refused)
+                raise RuntimeError(
+                    f"The read was not made and is not used up: {why}. Repair it from "
+                    "recorded data and run it again, or decide it under §8 of the plan."
+                )
             result = {
                 "epoch_id": epoch_id,
                 "plan": state.plan,
@@ -182,12 +240,14 @@ def _read(db: sqlite3.Connection, row: sqlite3.Row, plan: ev.Plan) -> dict[str, 
                 "read_at": at,
                 "copy_sha256": started["sha256"],
                 **ev.compute(copy, state, plan),
-                "epochs": _epochs(copy, at, db),
+                "refusals": refusals,
+                "records_changed": any(r["records"] != records for r in refusals),
+                "epochs": _epochs(copy, at),
             }
         finally:
             copy.close()
         text = json.dumps(result, indent=2, ensure_ascii=False)
-        write_atomic(folder / f"epoch-{epoch_id}.json", text + "\n")
+        write_atomic(app_path("evidence", f"epoch-{epoch_id}.json"), text + "\n")
         audit(db, READ, None, result)
         return dict(json.loads(text))
 
@@ -215,7 +275,10 @@ def handle_evidence(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
             if (
                 known
                 and not _record(db, READ, r["id"])
-                and ev.assess(db, r, known, now).status == "due"
+                and (
+                    _attempt(db, r["id"]).begun
+                    or ev.assess(db, r, known, now).status == "due"
+                )
             ):
                 row = r
                 break
@@ -225,18 +288,18 @@ def handle_evidence(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
     state = ev.assess(db, row, plan, now)
     if a.read:
         # A read that was started goes on, whatever the ledger says by now.
-        if not _record(db, STARTED, row["id"]):
+        if not _attempt(db, row["id"]).begun:
             if state.status == "void":
                 raise RuntimeError(
                     f"Epoch {row['id']} is void and is not read: {state.reason}."
                 )
             if state.status == "not due":
                 raise RuntimeError(f"The read is not due: {_not_due(state)}.")
-        result = _read(db, row, plan)
+        result = _read(db, int(row["id"]), plan)
         return CommandResult(result, "\n".join(render_result(result)))
     done = _record(db, READ, row["id"])
     until = min(x for x in (now, state.cutoff, state.ended_at) if x is not None)
-    epochs = _epochs(db, now, db)
+    epochs = _epochs(db, now)
     p = Progress(
         state=state,
         days=(until - state.started_at) // ev.DAY,
@@ -247,6 +310,7 @@ def handle_evidence(a: ParsedArgs, db: sqlite3.Connection) -> CommandResult:
         read_at=done["read_at"] if done else None,
         verdict=done["verdict"] if done else None,
         epochs=epochs,
+        refusals=_refusals(db, row["id"]),
         warnings=_warnings(epochs),
     )
     return CommandResult(p, "\n".join(render_progress(p)))
@@ -263,6 +327,13 @@ def _epoch_lines(epochs: list[dict[str, Any]]) -> list[str]:
         text += e["verdict"] or e["status"]
         out.append(text + (f" ({e['reason']})" if e["reason"] else ""))
     return out
+
+
+def _refusal_lines(refusals: list[dict[str, Any]]) -> list[str]:
+    return [
+        c.yellow(f"  ⚠ A read was refused on {_utc(x['at'])}: {x['reason']}")
+        for x in refusals
+    ]
 
 
 def render_progress(p: Progress) -> list[str]:
@@ -285,6 +356,7 @@ def render_progress(p: Progress) -> list[str]:
         lines.append(f"  Read           due: `pmbot evidence --read`{why}")
     else:
         lines.append(f"  Read           not due: {_not_due(s)}")
+    lines += _refusal_lines(p.refusals)
     lines += [c.yellow(f"  ⚠ {w}") for w in p.warnings]
     if len(p.epochs) > 1:
         lines += ["", "Every evidence epoch:", *_epoch_lines(p.epochs)]
@@ -307,6 +379,13 @@ def render_result(r: dict[str, Any]) -> list[str]:
     ]
     if r["reason"]:
         lines.append(f"  Because {r['reason']}")
+    lines += _refusal_lines(r["refusals"])
+    if r["records_changed"]:
+        lines.append(
+            c.yellow(
+                "  ⚠ Recorded fills or settlements were changed between that and this read"
+            )
+        )
     lines.append("")
     for x in r["conditions"]:
         mark = {True: c.green("✓"), False: c.red("✗"), None: "–"}[x["ok"]]

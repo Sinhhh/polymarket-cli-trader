@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import random
+import re
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -23,6 +24,7 @@ from pmbot.commands.run import LockHeldError, runtime_lock
 from pmbot.db import create_db
 from pmbot.db.repo import audit
 from pmbot.eval.clusters import bootstrap_interval
+from pmbot.trading.bankroll import paper_balance
 
 DAY = 86_400
 T0 = 1_800_000_000 // DAY * DAY + 10 * 3600  # an epoch start at 10:00 UTC
@@ -295,6 +297,31 @@ class TestWhen:
         assert assess(db, 3.5).status == "not due"
         s = assess(db, 3.6)
         assert (s.status, s.cutoff) == ("due", MIDNIGHT + 4 * DAY)
+
+    @pytest.mark.parametrize(("second", "counts"), [(-1, True), (0, False)])
+    @pytest.mark.parametrize("by", ["settlement", "sale"])
+    def test_what_closes_at_the_45_day_limit(
+        self, db: Any, second: int, counts: bool, by: str
+    ) -> None:
+        """Open at the limit: read at that moment, the open part a total loss."""
+        epoch(db)
+        a, b, c_ = ids(3, False)
+        bet(db, a, **won(0.1))
+        bet(db, b, **won(0.1))
+        limit = MIDNIGHT + 4 * DAY
+        day = (limit + second - T0) / DAY + 1e-9
+        buy = [(0.1, 10, 0.5, 0.1)]
+        part = (0.5, 4, 0.5, 0.1)  # sold early, counts in any case
+        if by == "sale":
+            bet(db, c_, buy, [part, (day, 6, 1.0, 0.0)])
+        else:
+            bet(db, c_, buy, [part], settle=(day, 1))
+        s = assess(db, 9)
+        assert (s.status, s.cutoff) == ("due", limit)
+        r = ev.compute(db, s, SMALL)
+        assert r["unresolved_events"] == (0 if counts else 1)
+        open_part = 6.0 if counts else 0.0
+        assert r["main"]["net_pnl"] == pytest.approx(9.8 + 2 - 5.2 + open_part)
 
     def test_only_events_of_the_sample_hold_it(self, db: Any) -> None:
         three(db)
@@ -583,11 +610,83 @@ class TestVerdict:
         self.fill(db, 0.02, 0.0777)
         r = self.result(db)
         assert r["holdout"] is None and r["verdict"] == "not passed"
-        text = "\n".join(cmd.render_result({**r, "epoch_id": 1, "read_at": T0}))
+        text = "\n".join(
+            cmd.render_result(
+                {
+                    **r,
+                    "epoch_id": 1,
+                    "read_at": T0,
+                    "refusals": [],
+                    "records_changed": False,
+                }
+            )
+        )
         assert (
             "stays closed" in text and "7.8" not in text and "0.077" not in to_json(r)
         )
         assert sum(x["events"] for x in r["categories"]) == 40
+
+
+STEPS = [
+    "copying",
+    "before recording the start",
+    "after recording the start",
+    "checking",
+    "calculating",
+    "before the file",
+    "after the file",
+    "after recording the result",
+]
+
+
+def killed_at(step: str, path: str) -> None:
+    """Make the read in another process that dies at `step` as `kill -9` would:
+    nothing after it runs, no cleanup either."""
+    pid = os.fork()
+    if pid:
+        assert os.waitpid(pid, 0)[1] >> 8 == 9
+        return
+
+    def die(*a: Any, **k: Any) -> Any:
+        os._exit(9)
+
+    def at(name: str, real: Any, before: str, after: str, only: str = "") -> None:
+        def run(*a: Any, **k: Any) -> Any:
+            mine = not only or only in a
+            if mine and step == before:
+                die()
+            out = real(*a, **k)
+            if mine and step == after:
+                die()
+            return out
+
+        setattr(cmd, name, run)
+
+    if step == "copying":
+        cmd.os.replace = die
+    elif step == "checking":
+        ev.problem = die
+    elif step == "calculating":
+        ev.compute = die
+    elif "file" in step:
+        at("write_atomic", cmd.write_atomic, "before the file", "after the file")
+    else:
+        word, kind = (
+            ("result", "EVIDENCE_READ")
+            if "result" in step
+            else ("start", "EVIDENCE_READ_STARTED")
+        )
+        at(
+            "audit",
+            cmd.audit,
+            f"before recording the {word}",
+            f"after recording the {word}",
+            kind,
+        )
+    try:
+        read(create_db(path))
+    finally:
+        os._exit(1)
 
 
 class TestCommand:
@@ -655,27 +754,36 @@ class TestCommand:
         assert read(db).data == first.data
         assert "read on" in progress(db).human
 
-    def test_after_a_crash_it_uses_the_same_copy(
-        self, db: Any, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("step", STEPS)
+    def test_killed_at_any_step_it_uses_the_first_snapshot(
+        self, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, step: str
     ) -> None:
         three(db)
         clock(monkeypatch, T0 + 5 * DAY)
-        real = ev.compute
-
-        def crash(*a: Any) -> Any:
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(ev, "compute", crash)
-        with pytest.raises(KeyboardInterrupt):
-            read(db)
-        monkeypatch.setattr(ev, "compute", real)
-        # Would change the result if it got in.
-        db.execute("UPDATE fills SET price = 0.9")
+        killed_at(step, str(tmp_path / "polymarket-bot.db"))
+        made = [p for p in tmp_path.glob("evidence/*.db")]
+        assert bool(made) == (step != "copying")
+        before = [p.read_bytes() for p in made]
+        # Everything that could get in from the live database.
+        db.execute("UPDATE fills SET price = 0.9 WHERE position_id = 1")
+        db.execute("DELETE FROM settlements WHERE position_id = 2")
+        db.execute(
+            "UPDATE autonomy_epochs SET ended_at = ?, end_reason = 'x'", (T0 + DAY,)
+        )
+        snapshot(db, 1, 0.9)
         clock(monkeypatch, T0 + 9 * DAY)
+        if step == "copying":  # there was no snapshot yet, and nothing was seen
+            with pytest.raises(RuntimeError, match="void"):
+                read(db)
+            return
         r = read(db).data
         assert r["main"]["net_pnl"] == pytest.approx(14.7)
-        n = "SELECT COUNT(*) FROM audit_log WHERE type = 'EVIDENCE_READ_STARTED'"
-        assert db.execute(n).fetchone()[0] == 1
+        assert (r["read_at"], r["cutoff"]) == (T0 + 5 * DAY, MIDNIGHT + 3 * DAY)
+        assert r["epochs"][0]["ended_at"] is None
+        assert [p.read_bytes() for p in tmp_path.glob("evidence/*.db")] == before
+        n = "SELECT COUNT(*) FROM audit_log WHERE type = ?"
+        for kind in ("EVIDENCE_READ_STARTED", "EVIDENCE_READ"):
+            assert db.execute(n, (kind,)).fetchone()[0] == 1
 
     def test_a_changed_copy_is_refused(
         self, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -690,18 +798,110 @@ class TestCommand:
         with pytest.raises(RuntimeError, match="is not the copy"):
             read(db)
 
-    def test_a_problem_leaves_the_read_unused(
+    def test_a_refused_read_can_be_made_after_the_repair(
         self, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         three(db)
         clock(monkeypatch, T0 + 5 * DAY)
-        db.execute("UPDATE positions SET realized_pnl = realized_pnl + 1 WHERE id = 2")
+        off = "UPDATE positions SET realized_pnl = realized_pnl + ? WHERE id = 2"
+        db.execute(off, (1,))
         with pytest.raises(RuntimeError, match="position #2"):
             read(db)
-        assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
-        assert list((tmp_path / "evidence").iterdir()) == []
-        db.execute("UPDATE positions SET realized_pnl = realized_pnl - 1 WHERE id = 2")
-        assert read(db).data["main"]["events"] == 3
+        kinds = [r[0] for r in db.execute("SELECT type FROM audit_log")]
+        assert kinds == ["EVIDENCE_READ_STARTED", "EVIDENCE_READ_REFUSED"]
+        assert "refused" in progress(db).human and "position #2" in progress(db).human
+        first = (tmp_path / "evidence" / "epoch-1.db").read_bytes()
+        db.execute(off, (-1,))
+        bet(db, "new", [(5.5, 10, 0.5, 0.1)], settle=(6, 1))
+        clock(monkeypatch, T0 + 8 * DAY)
+        r = read(db).data
+        assert r["cutoff"] == MIDNIGHT + 3 * DAY and r["main"]["events"] == 3
+        (was,) = r["refusals"]
+        assert "position #2" in was["reason"] and not r["records_changed"]
+        # The refused snapshot stays, for anyone who asks what was repaired.
+        assert (tmp_path / "evidence" / "epoch-1.db").read_bytes() == first
+        assert (tmp_path / "evidence" / "epoch-1-2.db").exists()
+
+    def test_a_repair_of_the_records_themselves_is_reported(
+        self, db: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        three(db)
+        clock(monkeypatch, T0 + 5 * DAY)
+        db.execute("UPDATE fills SET fee = 0.2 WHERE position_id = 2")
+        with pytest.raises(RuntimeError, match="position #2"):
+            read(db)
+        db.execute("UPDATE fills SET fee = 0.1 WHERE position_id = 2")
+        out = read(db)
+        assert out.data["records_changed"] is True
+        assert "fills or settlements were changed" in out.human
+
+    def test_a_repair_cannot_move_the_cut_off(
+        self, db: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        three(db)
+        clock(monkeypatch, T0 + 5 * DAY)
+        db.execute("UPDATE positions SET realized_pnl = 99 WHERE id = 2")
+        with pytest.raises(RuntimeError, match="position #2"):
+            read(db)
+        db.execute("UPDATE positions SET realized_pnl = 5 WHERE id = 2")
+        late = MIDNIGHT + 3 * DAY + 60
+        db.execute(
+            "UPDATE settlements SET settled_at = ? WHERE position_id = 1", (late,)
+        )
+        with pytest.raises(RuntimeError, match="cut-off"):
+            read(db)
+
+    def test_a_closed_holdout_leaves_no_trace(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Two epochs that differ only in what the holdout earned give the same
+        text, JSON, file and audit log, except for hashes of whole databases."""
+        monkeypatch.setitem(ev.PLANS, HASH, replace(SMALL, events=50))
+        seen = []
+        for name, payout in (("a", 1.0), ("b", 0.0)):
+            home = tmp_path / name
+            home.mkdir()
+            monkeypatch.setenv("PM_BOT_HOME", str(home))
+            db = create_db(str(home / "polymarket-bot.db"))
+            epoch(db)
+            for e in ids(40, False):
+                bet(db, e, [(0.1, 10, 0.5, 0.1)], settle=(1, 0))
+            for e in ids(10, True):
+                bet(db, e, [(0.1, 10, 0.5, 0.1)], settle=(1, payout))
+            clock(monkeypatch, T0 + 5 * DAY)
+            human, before = [], progress(db)
+            human += [before.human, to_json(before.data)]
+            r = read(db)
+            assert r.data["holdout"] is None
+            human += [r.human, to_json(r.data), progress(db).human]
+            human.append((home / "evidence" / "epoch-1.json").read_text())
+            human += [
+                x[0]
+                for x in db.execute(
+                    "SELECT payload FROM audit_log WHERE type LIKE 'EVIDENCE%'"
+                )
+            ]
+            text = "\n".join(human).replace(str(home), "HOME")
+            seen.append(re.sub(r"[0-9a-f]{64}", "HASH", text))
+        assert seen[0] == seen[1]
+
+    def test_an_error_names_no_amount(
+        self, db: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        epoch(db)
+        for e in ids(2, False):
+            bet(db, e, **won(0.1))
+        pid = bet(db, ids(1, True)[0], [(0.1, 777, 0.4321, 0.1)], settle=(1, 1))
+        db.execute("UPDATE positions SET realized_pnl = 123.45 WHERE id = ?", (pid,))
+        clock(monkeypatch, T0 + 5 * DAY)
+        with pytest.raises(RuntimeError) as err:
+            read(db)
+        said = str(err.value) + "".join(
+            r[0] for r in db.execute("SELECT payload FROM audit_log")
+        )
+        assert "holdout" not in said
+        for amount in ("123.45", "441", "335", "777"):
+            assert amount not in re.sub(r"[0-9a-f]{64}", "", said)
 
     def test_it_waits_for_no_cycle(
         self, db: Any, monkeypatch: pytest.MonkeyPatch
@@ -765,7 +965,8 @@ class TestCommand:
 
         epoch(db)
         monkeypatch.setattr(ledger, "current_epoch_id", lambda _db: 1)
-        now = [T0 + 100]
+        now, spent = [T0 + 100], 0.0
+        start = paper_balance(db).cash
         monkeypatch.setattr(ledger, "now_sec", lambda: now[0])
         for i, e in enumerate(ids(3, False)):
             base = {
@@ -782,6 +983,7 @@ class TestCommand:
             }
             for action, shares, price in (("buy", 10, 0.4), ("sell", 4, 0.5)):
                 order = {**base, "intent_id": f"{i}{action}", "action": action}
+                cash = paper_balance(db).cash
                 ref = ledger.create_order(db, {**order, "requested_shares": shares})
                 ledger.record_fill(
                     db,
@@ -794,6 +996,8 @@ class TestCommand:
                     timestamp=now[0],
                 )
                 ledger.update_order(db, ref, status="filled")
+                if action == "buy":
+                    spent += cash - paper_balance(db).cash
         now[0] = T0 + DAY
         for (pid,) in db.execute("SELECT id FROM positions").fetchall():
             ledger.settle_position(db, pid, 1)
@@ -802,6 +1006,10 @@ class TestCommand:
         # 2 + 6 − 4 − 0.2 on 4.1
         assert r["main"]["net_pnl"] == pytest.approx(3 * 3.8)
         assert r["main"]["cost"] == pytest.approx(3 * 4.1)
+        # The account agrees: what it gained, and what the BUYs took out of it.
+        # A fee counted twice, or left out of either, would show here.
+        assert r["main"]["net_pnl"] == pytest.approx(paper_balance(db).cash - start)
+        assert r["main"]["cost"] == pytest.approx(spent)
 
 
 # --- made-up epochs through the read's own rules -------------------------------------

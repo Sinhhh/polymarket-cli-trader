@@ -733,9 +733,9 @@ A market that is closed but not verified, or is disputed, waits too. A split cou
 `pmbot evidence` answers the question of the [approved plan](docs/roadmap/p3-evidence-plan.md) once, by the rules written before any evidence existed ([details](docs/roadmap/v0.11.7-rate-limits-and-evidence-read.md)).
 
 - **Before the date** it shows the events entered of 600, how many are still open, the days so far, and the earliest and latest possible read date. It shows no return, P&L or win rate. The date is the end of the first UTC day on which 90 days are over and no event of the sample is open, at the latest 45 days after the 600th event.
-- **`pmbot evidence --read`** is refused until then. It needs the runtime to be idle, copies the database to `~/.polymarket-bot/evidence/epoch-<N>.db`, calculates on the copy, and writes the result to `epoch-<N>.json` and the audit log. A second `--read` shows the stored result; after a crash it goes on with the same copy.
+- **`pmbot evidence --read`** is refused until then. It needs the runtime to be idle, makes a snapshot of the database in `~/.polymarket-bot/evidence/epoch-<N>.db`, takes everything from that, and writes the result to `epoch-<N>.json` and the audit log. A second `--read` shows the stored result; after a crash at any step it goes on with the same snapshot.
 - **Counted at the cut-off,** from fills and settlements, whenever the command is run. An event still open is a loss of what was not sold. A position with an unknown fee or an open anomaly loses its whole cost.
-- **Refused, without using up the read,** when a position's P&L differs from its fills, or an anomaly belongs to no position. The message names it.
+- **Refused, without using up the read,** when a position's P&L differs from its fills, or an anomaly belongs to no position. The message names it. The refusal is recorded and its snapshot kept; after a repair, `--read` makes a new one with the same cut-off, and the result names the refusal.
 - **The result** is `passed`, `not passed` or `not enough data`, with the four conditions. The holdout is opened only when the first three hold. An epoch that a changed setting ended early is `void` and is never read; one that reached the drawdown limit is `not passed`.
 - A pass turns nothing on. A fail means "not shown", not "no edge".
 
