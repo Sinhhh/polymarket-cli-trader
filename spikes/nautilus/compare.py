@@ -212,8 +212,7 @@ class Score:
 
 def _in_fault(t: int, faults: list[Row]) -> bool:
     return any(
-        f["start_ms"] - SLOW_MS <= t <= f["end_ms"] + NOT_COUNTED_MS
-        for f in faults
+        f["start_ms"] - SLOW_MS <= t <= f["end_ms"] + NOT_COUNTED_MS for f in faults
     )
 
 

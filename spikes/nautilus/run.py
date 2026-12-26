@@ -92,6 +92,28 @@ class Runner:
                 stderr=log,
             )
 
+    async def checks(self) -> None:
+        """Rows 7 and 8, one after the other, straight to the network."""
+        for venv, script, needs_home in (
+            ("a", "check_nautilus.py", False),
+            ("b", "check_fees.py", True),
+        ):
+            env = child_env(
+                os.environ, self.out, proxy=self.upstream, needs_home=needs_home
+            )
+            with (self.out / "checks.log").open("ab") as log:
+                p = await asyncio.create_subprocess_exec(
+                    self.args.python_a if venv == "a" else self.args.python_b,
+                    str(HERE / script),
+                    str(self.out),
+                    cwd=self.out / "home",
+                    env=env,
+                    stdout=log if venv == "a" else None,
+                    stderr=log,
+                )
+                if await p.wait():
+                    sys.exit(f"{script} failed: see checks.log")
+
     async def keep(self, name: str) -> None:
         while not self.stopping:
             await self.launch(name)
@@ -123,6 +145,8 @@ class Runner:
     async def main(self) -> None:
         if not (self.out / "markets.json").exists():
             sys.exit("no markets.json: run select_markets.py first")
+        if self.args.checks:
+            return await self.checks()
         parse_plan(self.args.plan)
         await self.proxy.start()
         tasks = [asyncio.create_task(self.keep(n)) for n in RECORDERS]
@@ -147,8 +171,9 @@ if __name__ == "__main__":
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--python-a", required=True)
     a.add_argument("--python-b", required=True)
-    a.add_argument("--minutes", type=float, required=True)
+    a.add_argument("--minutes", type=float, default=0)
     a.add_argument("--plan", default="")
+    a.add_argument("--checks", action="store_true")
     try:
         asyncio.run(Runner(a.parse_args()).main())
     except KeyboardInterrupt:
