@@ -875,7 +875,7 @@ def test_status_has_no_autonomy_lines_before_it_ever_ran(db: Any) -> None:
 # --- kill -9 (§4.3) --------------------------------------------------------------------
 
 CHAOS = r"""
-import os, signal, sys
+import os, signal, sys, time
 sys.path.insert(0, {tests!r})
 os.environ["PM_BOT_HOME"] = {home!r}
 os.environ["PM_BOT_PAPER"] = "true"
@@ -888,6 +888,7 @@ from pmbot.autonomy import steps as auto
 from pmbot.commands import run as run_mod, scan
 import pmbot.commands.review as review_mod, pmbot.eval.settle as settle_mod
 from pmbot.db import create_db
+from pmbot.ops import clock
 from pmbot.polymarket import fresh
 from pmbot.polymarket.public import MarketFetch, set_public_client_for_tests
 from pmbot.utils.bot_config import set_bot_setting
@@ -897,6 +898,7 @@ book = NS(asset_id="yes-asset", timestamp=None,
           bids=[NS(price="0.48", size="1000")], asks=[NS(price="0.52", size="100000")])
 set_public_client_for_tests(NS(get_order_book=lambda **_: book))
 ai_policy.check_fee_schedule = fees_agree
+clock.exchange_time = time.time
 p = Prov()
 research.create_research_provider = scan.create_research_provider = lambda model=None: p
 def fetch(ids, *, closed=None):

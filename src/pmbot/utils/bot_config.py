@@ -87,6 +87,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "autonomy.max_prepare_age_seconds": 5,  # a prepared runtime order older than this at commit is refused
     "autonomy.max_entry_slippage": 0.02,  # an entry decided again because the book moved may raise its limit by at most this
     "autonomy.max_exit_slippage": 0.02,  # an exit walked VWAP this far below the review's value is refused (book moved)
+    "runtime.alerts": True,  # pmbot run: Telegram messages, when the bot is set up in .env
+    "runtime.backup_keep": 14,  # pmbot run: daily database backups kept in backups/ (0 = make none, delete none)
     "autonomy.evidence_plan": "",  # SHA-256 of the approved evidence plan; empty = the epoch is a rehearsal and nothing in it counts
 }
 
@@ -166,6 +168,7 @@ SETTING_RANGES: dict[str, Range] = {
     "research.max_llm_calls_per_day": _COUNT0,
     "research.ab_fraction": Range(0, 1, label="a fraction"),
     "research.ab_read_every_days": _COUNT,
+    "runtime.backup_keep": _COUNT0,
     "runtime.scan_limit": _COUNT,
     "runtime.closing_within_days": _NON_NEGATIVE,
     "runtime.expected_interval_min": Range(15),
@@ -238,6 +241,8 @@ UNGUARDED: frozenset[str] = frozenset(
         "runtime.closing_within_days",
         "runtime.expected_interval_min",
         "runtime.active_hours",
+        "runtime.alerts",
+        "runtime.backup_keep",
         "history.enabled",
         "history.book_levels",
         "shadow.enabled",

@@ -173,6 +173,7 @@ Prices are an order-book snapshot; `review` also shows a Net column, the sale pr
 | `sell <ref> <shares> [price] [yes\|no]` | Sell shares you hold (paper sells are limited to held shares) |
 | `cancel <order_id>` / `cancel --all` | Cancel one resting order, or every open order on the account (live only) |
 | `orders` | Open (resting) orders on the exchange |
+| `notify` | Which alert channels of the runtime are set up. `--test` sends one message on each (see [Unattended operation](#unattended-operation)) |
 | `fee-check` | Read-only: for the top N tradable markets by 24h volume (`--limit`, default 50, max 200), whether the Gamma fee schedule pmbot sizes with matches the exchange's own (CLOB) fee parameters — the same check that runs before every AI buy. Only matching markets can be bought by `analyze` or the agent. See [Net Kelly](#net-kelly) |
 | `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source, and for live orders the paper estimate vs the real immediate and later fills. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
@@ -201,6 +202,7 @@ pmbot calibration --paper                # Brier/skill per category from settled
 pmbot memory --category Sports           # what past resolved Sports forecasts say
 pmbot memory --category Sports --as-of 2026-06-01  # the same, as it was known then
 pmbot execution --live --days 7          # slippage and fill rate of the last week's live orders
+pmbot notify --test                       # one message on each alert channel
 pmbot fee-check --limit 100              # how many top markets net Kelly can size (Gamma fee = CLOB fee)
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
@@ -237,6 +239,7 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--record` | Record one shadow observation per position (review); keep this run as a fixed read (`backtest --mode ab`) |
 | `--shadow` | Review the shadow portfolio instead of the ledger (review) |
 | `--status` | Show the paper runtime's heartbeat; start nothing (run) |
+| `--test` | `notify`: send one message on each channel |
 | `--read` | Make the one read of the evidence plan, or show it again (evidence) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30), or minutes between cycles (run --paper, at least 15) |
@@ -604,6 +607,37 @@ Paper is the default: orders go to the local paper ledger unless you pass `--liv
 
 With `autonomy.paper` off (the default) it places **no order** of any kind and needs no wallet key. With it on, every order is a paper order with source `runtime`, built by `prepare_order` and booked by `commit_prepared` in one transaction with its decision row; a live order is refused before any network call.
 
+### Unattended operation
+
+For a machine that runs the paper runtime day and night ([design](docs/roadmap/v0.12-24-7-operation.md)). **It needs no wallet key: put none on it.**
+
+**1. Schedule.** `deploy/` holds a systemd service and timer: one cycle an hour, stopped if it takes longer than 50 minutes. Set the path to `pmbot` in `ExecStart` if yours differs, then:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/pmbot-run.service deploy/pmbot-run.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now pmbot-run.timer
+sudo loginctl enable-linger "$USER"   # keep it running while you are logged out
+```
+
+Remove the cron entry first: the lock keeps two cycles from running at once, but both would be scheduled. Empty `runtime.active_hours`. Logs: `journalctl --user -u pmbot-run`.
+
+**2. Alerts.** Two channels, both optional, set in `~/.polymarket-bot/.env`. Use both: a dead machine cannot send a message.
+
+| Channel | Set | What it does |
+|---|---|---|
+| Heartbeat | `PM_BOT_HEARTBEAT_URL` | Called (GET, no data) after every cycle that ran. A dead-man service of your choice alerts you when the calls stop. Set it to one hour, with one hour of grace |
+| Telegram | `PM_BOT_TELEGRAM_TOKEN`, `PM_BOT_TELEGRAM_CHAT` | One message when a problem starts, one when it is over, and a daily summary |
+
+Problems: a failed, blocked or crashed cycle, degraded mode, an anomaly, the circuit breaker, the kill switch, a failed backup, and a held position without a usable review for 6 hours. Messages hold no key, address, amount or P&L. A message that could not be delivered is sent again at the next cycle. An alert that fails never changes a cycle or its exit code. pmbot takes no command over Telegram. Check with `pmbot notify --test`; mute Telegram with `pmbot config runtime.alerts false`.
+
+**3. Clock.** With autonomy on, each cycle compares the machine's clock with the exchange's. More than 30 seconds apart, no position is opened until it is right again; exits still run. Turn on time synchronisation (`timedatectl set-ntp true`).
+
+**4. Backups.** Once a day (UTC) the database is copied to `~/.polymarket-bot/backups/`, checked, and the last `runtime.backup_keep` (14) are kept. They are on the same disk, and hold neither `.env`, `config.json` nor the order-book snapshots: copy the folder elsewhere if you need to survive a lost disk.
+
+**5. Moving or updating.** Stop the timer first (`systemctl --user stop pmbot-run.timer`) and wait until `pmbot run --status` says idle. To move, copy `~/.polymarket-bot` to the new machine and **never start the old one again**: the lock works on one machine only, and two copies of one account drift apart. To go back after an update, check out the earlier version; a database that was migrated needs its backup too.
+
 ### Autonomous paper trading (`autonomy.paper`)
 
 ```bash
@@ -827,6 +861,8 @@ chmod 600 ~/.polymarket-bot/.env
 | `GOOGLE_API_KEY` | Google (Gemini) |
 | `XAI_API_KEY` | xAI (Grok) |
 | `OLLAMA_BASE_URL` | Local Ollama (default `http://127.0.0.1:11434`) |
+| `PM_BOT_HEARTBEAT_URL` | Called after every runtime cycle, for a dead-man service |
+| `PM_BOT_TELEGRAM_TOKEN` / `PM_BOT_TELEGRAM_CHAT` | Bot token and chat id for the runtime's alerts |
 | `TAVILY_API_KEY` | Tavily web search for non-Claude research, for Claude with `research.search tavily`, and for the agent |
 
 > **Note:** Live trading is opt-in. A private key alone does not make orders live: pass `--live`, or set `PM_BOT_LIVE=true`. Every order still asks for confirmation unless `--yes`.
@@ -907,6 +943,8 @@ Two commands can write different settings at the same time and both changes are 
 | `research.ab_read_every_days` | `30` | `backtest --mode ab --record` keeps at most one fixed read per this many days |
 | `runtime.scan_limit` | `20` | `run --paper`: markets per scan |
 | `runtime.closing_within_days` | `30` | `run --paper`: scan only markets closing within this many days (0 = all). Resolutions arrive sooner, but the evaluations then describe short-dated markets only |
+| `runtime.alerts` | `true` | `run`: send Telegram alerts when they are set up in `.env`. The heartbeat is not affected |
+| `runtime.backup_keep` | `14` | `run`: daily database backups kept (0 = make none, delete none) |
 | `runtime.expected_interval_min` | `60` | `run --status`: how often the runtime is scheduled; no ok run within twice this is flagged as missed |
 | `runtime.active_hours` | `""` | `run --status`: local hours the runtime is scheduled, e.g. `8-17` (both included, may wrap midnight; empty = every hour). Only time inside them counts toward a missed run |
 | `research.max_age_hours` | `24` | Research cache TTL ceiling |

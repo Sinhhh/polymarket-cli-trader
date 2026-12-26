@@ -217,7 +217,7 @@ class TestBackup:
         old = make_v12(tmp_path / "bot.db")
         position(old)
         monkeypatch.setattr(
-            schema_mod, "_copy", lambda src, dest: make_v12(Path(dest)).close()
+            schema_mod, "copy_database", lambda src, dest: make_v12(Path(dest)).close()
         )
         with pytest.raises(MigrationError, match="backup"):
             create_db(str(tmp_path / "bot.db"))

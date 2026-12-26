@@ -181,6 +181,14 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "or a crashed one, research used today against the caps, the paper account's value, and\n"
         "positions that could not be reviewed.",
     ),
+    "notify": (
+        "notify [--test]",
+        "Which alert channels of the runtime are set up (heartbeat, Telegram). --test sends one message on each.",
+        "Set in .env: PM_BOT_HEARTBEAT_URL is called after every cycle that ran, for a service that alerts\n"
+        "when the calls stop; PM_BOT_TELEGRAM_TOKEN and PM_BOT_TELEGRAM_CHAT get one message when a problem\n"
+        "starts, one when it is over, and a daily summary in counts. runtime.alerts false mutes Telegram.\n"
+        "Exit code 1 when --test could not deliver on every channel.",
+    ),
     "backtest": (
         "backtest [--mode signals|forecast|kelly|exits|ab] [--days N] [--min-edge PP] [--min-price C] [--max-price C] [--category X] [--record] [--export file.csv]",
         "Score this bot's own records. signals (default): recorded edges, resolved vs. outcome, open ones marked to market apart. forecast: research reports as forecasts. kelly: sizing policies replayed on recorded decisions and books. exits: exit rules vs. holding, on recorded review observations. ab: research.mode roles vs. single on paired forecasts (research.ab_fraction).",
@@ -260,7 +268,10 @@ GROUPS = [
     ),
     ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
-    ("Learn", ["settle", "calibration", "memory", "backtest", "run", "evidence"]),
+    (
+        "Learn",
+        ["settle", "calibration", "memory", "backtest", "run", "notify", "evidence"],
+    ),
     ("Other", ["chat", "init"]),
 ]
 

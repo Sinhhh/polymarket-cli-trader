@@ -95,6 +95,11 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["fee-check", "--nope"])
 
+    def test_notify_command(self) -> None:
+        a = parse_args(["notify", "--test", "--json"])
+        assert a.command == "notify" and a.test and a.json
+        assert not parse_args(["notify"]).test
+
     def test_unknown_flag_or_command(self) -> None:
         with pytest.raises(ArgError):
             parse_args(["search", "--nope"])
