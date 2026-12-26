@@ -160,6 +160,18 @@ def _offline_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _exchange_clock_agrees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime compares its clock with the exchange's: no test asks it."""
+    import time
+
+    import pmbot.ops.clock as clock
+
+    monkeypatch.setattr(clock, "exchange_time", time.time)
+    for name in ("HEARTBEAT_URL", "TELEGRAM_TOKEN", "TELEGRAM_CHAT"):
+        monkeypatch.delenv(f"PM_BOT_{name}", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _clob_fees_agree(monkeypatch: pytest.MonkeyPatch) -> None:
     """The CLOB fee-schedule check reads the exchange: by default it agrees with
     the market's Gamma schedule. tests/test_net_kelly.py tests the real check."""

@@ -21,6 +21,38 @@ QUOTA_STATUSES = ("filled", "partial", "pending")
 
 
 @dataclass
+class StuckExits:
+    """Held positions whose exit could not be judged for want of research."""
+
+    positions: int = 0
+    cycles: int = 0  # position-cycles
+    longest_seconds: int = 0  # first to last of cycles in a row, so at least this
+
+
+def stuck_exits(db: sqlite3.Connection, epoch_id: int) -> StuckExits:
+    """Counts only (roadmap v0.12 §4.5): it decides later whether an exit rule is
+    needed, and shows no price and no P&L."""
+    rows = db.execute(
+        """SELECT position_id, run_id, created_at FROM autonomy_decisions
+           WHERE kind = 'exit' AND status = 'skipped' AND epoch_id = ?
+             AND reason LIKE 'unreviewed (%' ORDER BY position_id, run_id""",
+        (epoch_id,),
+    ).fetchall()
+    out = StuckExits(len({r["position_id"] for r in rows}), len(rows))
+    prev, start = None, 0
+    for r in rows:
+        in_a_row = (
+            prev is not None
+            and prev["position_id"] == r["position_id"]
+            and prev["run_id"] + 1 == r["run_id"]
+        )
+        start = start if in_a_row else int(r["created_at"])
+        out.longest_seconds = max(out.longest_seconds, int(r["created_at"]) - start)
+        prev = r
+    return out
+
+
+@dataclass
 class AutonomyStatus:
     on: bool
     epoch_id: int | None
@@ -39,6 +71,7 @@ class AutonomyStatus:
     baseline_at: int | None = None
     # Open runtime positions the last review had no usable view of (v0.11.1 §5.2).
     unreviewed: list[Unreviewed] = field(default_factory=list)
+    stuck: StuckExits | None = None  # of the epoch in progress
     # Why the evidence epoch whose plan is set cannot start yet.
     waiting: str | None = None
 
@@ -136,6 +169,7 @@ def autonomy_status(
         account=account,
         baseline_at=_baseline_at(db, account),
         unreviewed=unreviewed(db),
+        stuck=stuck_exits(db, int(e["id"])) if e else None,
         waiting=start_problem(db),
     )
 
@@ -198,6 +232,11 @@ def render_autonomy(s: AutonomyStatus) -> list[str]:
             c.yellow(
                 f"  ⚠ Unreviewed   {u.name} for {(now_sec() - u.since) / 3600:.1f} h: {u.reason}"
             )
+        )
+    if s.stuck and s.stuck.cycles:
+        lines.append(
+            f"  Stuck exits    {s.stuck.positions} position(s) in {s.stuck.cycles} review(s)"
+            f" this epoch, longest {s.stuck.longest_seconds / 3600:.1f} h (no usable research)"
         )
     if s.epochs:
         # A person watching for faults needs these figures; they decide nothing.

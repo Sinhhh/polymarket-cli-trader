@@ -45,6 +45,7 @@ COMMANDS = (
     "alerts",
     "status",
     "run",
+    "notify",
 )
 
 ALIASES = {
@@ -89,6 +90,7 @@ BOOL_FLAGS = {
     "--all",
     "--status",
     "--read",
+    "--test",
 }
 
 
@@ -114,6 +116,7 @@ class ParsedArgs:
     )
     shadow: bool = False  # review: the shadow portfolio instead of the ledger
     all: bool = False  # cancel: every open order
+    test: bool = False  # notify: send one message on each channel
     status: bool = False  # run: show the runtime's heartbeat, start nothing
     read: bool = False  # evidence: the one read of the plan
     limit: int | None = None
@@ -219,6 +222,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.status = True
             elif flag == "--read":
                 out.read = True
+            elif flag == "--test":
+                out.test = True
             i += 1
             continue
         if flag in VALUE_FLAGS:

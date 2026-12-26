@@ -666,7 +666,7 @@ def _counts(db: sqlite3.Connection) -> dict[str, int]:
     }
 
 
-def _copy(src: Path, dest: Path) -> None:
+def copy_database(src: Path, dest: Path) -> None:
     """SQLite's own backup: it includes what is still in the WAL."""
     a, b = sqlite3.connect(src), sqlite3.connect(dest)
     try:
@@ -685,7 +685,7 @@ def _backup(path: Path, version: int, want: dict[str, int]) -> Path:
     try:
         folder.mkdir(mode=0o700, exist_ok=True)
         os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        _copy(path, dest)
+        copy_database(path, dest)
         b = sqlite3.connect(dest)
         try:
             check = b.execute("PRAGMA integrity_check").fetchone()[0]
@@ -705,7 +705,7 @@ def _backup(path: Path, version: int, want: dict[str, int]) -> Path:
     return dest
 
 
-def _file_of(db: sqlite3.Connection) -> Path | None:
+def file_of(db: sqlite3.Connection) -> Path | None:
     name = db.execute("PRAGMA database_list").fetchone()[2]
     return Path(name) if name else None  # None: in memory
 
@@ -725,7 +725,7 @@ def migrate(db: sqlite3.Connection) -> None:
                 f"({SCHEMA_VERSION}). Install the newer pmbot, or restore a backup"
             )
         if version < SCHEMA_VERSION:
-            counts, path = _counts(db), _file_of(db)
+            counts, path = _counts(db), file_of(db)
             backup = None
             if path is not None and any(counts.values()):
                 backup = _backup(path, version, counts)

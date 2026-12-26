@@ -18,6 +18,7 @@ from typing import Any
 
 from ..db import now_sec, start_of_utc_day
 from ..db.repo import audit, find_open_position, get_open_positions, realized_pnl_today
+from ..ops import clock
 from ..polymarket.fresh import fresh_market, fresh_markets
 from ..polymarket.normalize import market_probability
 from ..polymarket.public import fetch_order_book
@@ -83,6 +84,8 @@ class Cycle:
     epoch_id: int | None = None
     # Why a held market could not be researched this cycle, by market id.
     refresh_problems: dict[str, str] = field(default_factory=dict)
+    # Seconds the exchange's clock is ahead of this one; None: not read.
+    clock_skew: float | None = None
     # What this cycle knows about a busy LLM provider: held refresh and scan share it.
     patience: Patience = field(default_factory=lambda: Patience())
 
@@ -252,6 +255,13 @@ def _sell(db: sqlite3.Connection, req: OrderRequest, base: dict[str, Any]) -> st
 # --- step 0: reconcile -----------------------------------------------------------
 
 
+def clock_problem(ctx: Cycle) -> str | None:
+    s = ctx.clock_skew
+    if s is None or abs(s) <= clock.MAX_SKEW:
+        return None
+    return f"this machine's clock is {abs(s):.0f} s {'behind' if s > 0 else 'ahead of'} the exchange's"
+
+
 def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
     ctx = current()
     ctx.reconcile_failed = True  # until it finishes
@@ -264,6 +274,13 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
         warnings.append(f"the evidence epoch has not started: {waits}")
     if r.anomalies:
         warnings.append(f"{len(r.anomalies)} anomaly(ies): {r.anomalies[0].detail}")
+    if autonomy_on():
+        try:
+            ctx.clock_skew = clock.skew()
+        except Exception as e:  # noqa: BLE001 — the order path has checks of its own
+            warnings.append(f"the exchange's clock was not read ({type(e).__name__})")
+        if why := clock_problem(ctx):
+            warnings.append(why)
     if warnings:
         out["warning"] = "; ".join(warnings)
     return out
@@ -597,6 +614,8 @@ def degraded_reason(db: sqlite3.Connection, ctx: Cycle) -> str | None:
     """Reduce-only for this cycle (§6.2): entries are suspended, exits run."""
     if ctx.failed_steps:
         return f"step failed this cycle ({', '.join(ctx.failed_steps)})"
+    if why := clock_problem(ctx):
+        return why
     prev = db.execute(
         "SELECT id, status FROM runs WHERE id < ? AND status != 'running' ORDER BY id DESC LIMIT 1",
         (ctx.run_id,),

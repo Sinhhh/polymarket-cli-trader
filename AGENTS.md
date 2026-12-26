@@ -39,6 +39,9 @@ backtesting, and a conversational agent. Python 3.11+.
   decision rows), `epochs.py` (epochs and P&L by epoch), `status.py`
   (`run --status` lines), `evidence.py` (`pmbot evidence`: when the plan's one
   read is due, and its calculation).
+- `src/pmbot/ops/` — unattended operation (v0.12): `notify.py` (heartbeat, Telegram,
+  `after_cycle`), `clock.py` (skew against the exchange), `backup.py` (daily copy).
+  `deploy/` holds the systemd units.
 - `src/pmbot/trading/` — `orders.py` (`execute_order` = `prepare_order` +
   `commit_prepared`, the single order chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
   used by `review`).
@@ -470,6 +473,11 @@ around silently:
   It writes nothing; `commands/evidence.py` records the read, once, on a snapshot.
   A second snapshot needs an `EVIDENCE_READ_REFUSED` on record, and keeps the cut-off.
   The agent does not get it as a tool.
+- `ops.notify.after_cycle` runs after the cycle's row is final and never raises: a
+  backup or an alert must not change a cycle's status, exit code or ledger. Every
+  HTTP call there goes through `ops.bounded`, and its errors are shown by kind only
+  (an httpx message holds the URL, and the URL holds the token). Every text goes
+  through `redact`. No P&L in a message: P3 forbids looking.
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate
   `tests/data/replay_v4_1.json` to get green: that needs the user's approval, a

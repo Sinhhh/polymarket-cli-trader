@@ -344,6 +344,8 @@ class CycleResult:
     status: RunStatus
     steps: list[StepResult]
     note: str | None = None
+    # What the backup, the alerts or the heartbeat after it could not do.
+    notices: list[str] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -743,6 +745,7 @@ def render_cycle(r: CycleResult) -> str:
             lines.append(c.red(f"  ✗ {s.name}: {s.error}"))
         if s.warning:
             lines.append(c.yellow(f"  ⚠ {s.name}: {s.warning}"))
+    lines += [c.yellow(f"  ⚠ {n}") for n in r.notices]
     return "\n".join(lines)
 
 
@@ -888,6 +891,16 @@ def _progress_lines(p: DataProgress) -> list[str]:
 # --- command ---------------------------------------------------------------------
 
 
+def _cycle_and_report(db: sqlite3.Connection, stop: threading.Event) -> CycleResult:
+    """A cycle, then what an unattended machine needs (ops/): it cannot change the
+    cycle's result."""
+    from ..ops.notify import after_cycle
+
+    r = run_cycle(db, stop)
+    r.notices = after_cycle(db, r)
+    return r
+
+
 def handle_run(
     a: ParsedArgs,
     db: sqlite3.Connection,
@@ -909,13 +922,13 @@ def handle_run(
     try:
         with runtime_lock():
             if a.interval is None:
-                r = run_cycle(db, stop)
+                r = _cycle_and_report(db, stop)
                 code = stop_code() if r.status == "interrupted" else r.exit_code
                 return CommandResult(r, render_cycle(r), exit_code=code)
             # The lock is held for the life of the loop: a cron tick meanwhile is refused.
             last: CycleResult | None = None
             while not stop.is_set():
-                last = run_cycle(db, stop)
+                last = _cycle_and_report(db, stop)
                 if on_cycle:
                     on_cycle(render_cycle(last))
                 stop.wait(a.interval * 60)

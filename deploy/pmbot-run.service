@@ -1,0 +1,13 @@
+# One paper cycle. Install as a user unit: see "Unattended operation" in README.md.
+[Unit]
+Description=pmbot paper runtime, one cycle
+
+[Service]
+Type=oneshot
+ExecStart=%h/polymarket-cli-trader/.venv/bin/pmbot run --paper
+# A cycle that hangs: SIGTERM stops it after the step in progress, SIGKILL two
+# minutes later. The ledger survives both; the next cycle carries on.
+TimeoutStartSec=50min
+TimeoutStopSec=2min
+NoNewPrivileges=true
+UMask=0077

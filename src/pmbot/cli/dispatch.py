@@ -29,6 +29,7 @@ from ..commands.misc import (
     handle_mandate,
     handle_settle,
 )
+from ..commands.notify import handle_notify
 from ..commands.portfolio import handle_portfolio
 from ..commands.review import handle_review
 from ..commands.run import EXIT_SIGINT, EXIT_SIGTERM, handle_run
@@ -143,6 +144,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_backtest(a, db)
     if cmd == "evidence":
         return handle_evidence(a, db)
+    if cmd == "notify":
+        return handle_notify(a)
     if cmd == "run":
         return handle_run(
             a,
