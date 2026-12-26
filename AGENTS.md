@@ -37,7 +37,8 @@ backtesting, and a conversational agent. Python 3.11+.
 - `src/pmbot/autonomy/` — the paper runtime's order steps (v0.11):
   `reconcile.py` (step 0), `steps.py` (held refresh, exits, entries, quotas, degraded mode,
   decision rows), `epochs.py` (epochs and P&L by epoch), `status.py`
-  (`run --status` lines).
+  (`run --status` lines), `evidence.py` (`pmbot evidence`: when the plan's one
+  read is due, and its calculation).
 - `src/pmbot/trading/` — `orders.py` (`execute_order` = `prepare_order` +
   `commit_prepared`, the single order chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,
   used by `review`).
@@ -454,6 +455,12 @@ around silently:
 - An epoch is evidence only with `autonomy.evidence_plan` set and a strategy version
   of v4 or later; otherwise it is a rehearsal. The plan file is hashed: never edit an
   approved `docs/roadmap/p3-evidence-plan.md`.
+- `autonomy/evidence.py` holds each plan's numbers under the hash of its file
+  (`PLANS`). Do not change its rules while an evidence epoch runs. Progress output
+  never holds a return, P&L or win rate, and nothing of a closed holdout is shown.
+  It writes nothing; `commands/evidence.py` records the read, once, on a snapshot.
+  A second snapshot needs an `EVIDENCE_READ_REFUSED` on record, and keeps the cut-off.
+  The agent does not get it as a tool.
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate
   `tests/data/replay_v4.json` to get green: that needs the user's approval, a

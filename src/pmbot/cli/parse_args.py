@@ -37,6 +37,7 @@ COMMANDS = (
     "calibration",
     "memory",
     "backtest",
+    "evidence",
     "mandate",
     "kill",
     "resume",
@@ -87,6 +88,7 @@ BOOL_FLAGS = {
     "--shadow",
     "--all",
     "--status",
+    "--read",
 }
 
 
@@ -113,6 +115,7 @@ class ParsedArgs:
     shadow: bool = False  # review: the shadow portfolio instead of the ledger
     all: bool = False  # cancel: every open order
     status: bool = False  # run: show the runtime's heartbeat, start nothing
+    read: bool = False  # evidence: the one read of the plan
     limit: int | None = None
     min_edge: float | None = None  # 0–1 (flag takes percentage points)
     min_liquidity: float | None = None
@@ -214,6 +217,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.shadow = True
             elif flag == "--status":
                 out.status = True
+            elif flag == "--read":
+                out.read = True
             i += 1
             continue
         if flag in VALUE_FLAGS:

@@ -57,6 +57,11 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["arb-scan", "--nope"])
 
+    def test_evidence_and_its_read(self) -> None:
+        assert not parse_args(["evidence", "--json"]).read
+        a = parse_args(["evidence", "--read"])
+        assert a.command == "evidence" and a.read
+
     def test_arb_scan_interval_and_arb_report(self) -> None:
         a = parse_args(["arb-scan", "--interval", "60", "--json"])
         assert a.command == "arb-scan" and a.interval == 60 and a.json

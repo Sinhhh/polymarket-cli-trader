@@ -17,6 +17,7 @@ from ..commands.discovery import (
     handle_market,
     handle_search,
 )
+from ..commands.evidence import handle_evidence
 from ..commands.execution import handle_execution
 from ..commands.fee_check import handle_fee_check
 from ..commands.memory import handle_memory
@@ -140,6 +141,8 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_memory(a, db)
     if cmd == "backtest":
         return handle_backtest(a, db)
+    if cmd == "evidence":
+        return handle_evidence(a, db)
     if cmd == "run":
         return handle_run(
             a,
