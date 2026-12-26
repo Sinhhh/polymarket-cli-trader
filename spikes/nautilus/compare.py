@@ -189,6 +189,18 @@ def same(a: Row, b: Row, tick: float) -> bool:
     return True
 
 
+def tick_now(r: Row, listed: float) -> float:
+    """The tick at this sample: it gets finer near 0 and 1, and the frozen
+    market list does not follow."""
+    prices = [p for side in (r["bids"], r["asks"]) for p, _ in side]
+    for tick in (0.1, 0.01, 0.001, 0.0001):
+        if tick <= listed + 1e-9 and all(
+            abs(p / tick - round(p / tick)) < 1e-6 for p in prices
+        ):
+            return tick
+    return min(listed, 0.0001)
+
+
 # --- rows 1 and 2 -----------------------------------------------------------------
 
 
@@ -246,7 +258,7 @@ def score(
             if not states or not line.within(asset, start, end):
                 wrong_before = None  # no valid book while the request ran
                 continue
-            tick = ticks[asset]
+            tick = tick_now(r, ticks[asset])
             ok = any(same(r, s, tick) for s in states)
             out.comparable += 1
             out.matched += ok
@@ -302,7 +314,7 @@ def recovery(
             bad[asset] = "freeze not noticed"
         elif line.at(asset, deadline) is None:
             bad[asset] = "no valid book at the deadline"
-        elif not any(same(r, s, ticks[asset]) for s in states):
+        elif not any(same(r, s, tick_now(r, ticks[asset])) for s in states):
             bad[asset] = "wrong book after recovery"
     return {
         "type": fault["type"],
@@ -359,6 +371,29 @@ def _pct(a: int, b: int) -> str:
 
 def _verdict(ok: bool | None) -> str:
     return "inconclusive" if ok is None else "pass" if ok else "FAIL"
+
+
+def resources(stream: list[Row]) -> dict[str, Any]:
+    """Peak memory, CPU over all process starts, and for each process that ran
+    long enough the growth after its first hour."""
+    runs: list[list[Row]] = [[]]
+    for r in stream:
+        if r["kind"] == "gap" and r.get("reason") == "start":
+            runs.append([])
+        elif r["kind"] == "heartbeat":
+            runs[-1].append(r)
+    growth = []
+    for beats in filter(None, runs):
+        late = [
+            b for b in beats if b["ts_recv_ms"] >= beats[0]["ts_recv_ms"] + 3_600_000
+        ]
+        if len(late) > 1:
+            growth.append(late[-1]["rss_mb"] / late[0]["rss_mb"] - 1)
+    return {
+        "peak_mb": max((b["rss_mb"] for run in runs for b in run), default=0),
+        "cpu_s": sum(run[-1]["cpu_s"] for run in runs if run),
+        "growth": growth,
+    }
 
 
 def _delays(d: list[int]) -> str:
@@ -427,16 +462,19 @@ def report(folder: Path) -> str:
         for v in (1, 2):
             n = {k: sum(version.get(a) == v for a in x) for k, x in r.items()}
             out.append(f"6 closes V{v}  {n} (outcome tokens)")
-        beats = [x for x in stream if x["kind"] == "heartbeat"]
+        use = resources(stream)
+        crashed = sum(e["name"] == name for e in exits)
+        steady = all(g < 0.10 for g in use["growth"]) and not crashed
+        grown = ", ".join(f"{100 * g:.1f}%" for g in use["growth"]) or "too short"
         reasons: dict[str, int] = defaultdict(int)
         for x in stream:
             if x["kind"] == "gap":
                 reasons[str(x.get("reason"))[:40]] += 1
         out += [
-            f"9 stability  unexpected exits {sum(e['name'] == name for e in exits)}, "
-            f"memory {beats[0]['rss_mb'] if beats else '?'} -> "
-            f"{beats[-1]['rss_mb'] if beats else '?'} MB, "
-            f"cpu {beats[-1]['cpu_s'] if beats else '?'} s",
+            f"9 stability  "
+            f"{_verdict((True if use['growth'] else None) if steady else False)}"
+            f": unexpected exits {crashed}, memory after the first hour {grown}, "
+            f"peak {use['peak_mb']} MB, cpu {use['cpu_s']:.0f} s",
             f"  delay {_delays(delays)}; invalid marks {dict(reasons)}",
         ]
         for m in s.mismatches[:8]:

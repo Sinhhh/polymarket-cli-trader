@@ -275,6 +275,13 @@ def test_depth_for_fifteen_dollars_is_compared_not_only_the_top():
     assert s.matched == 0
 
 
+def test_the_tolerance_follows_a_tick_that_became_finer():
+    fine = [[0.017, 1000.0], [0.016, 1000.0]]
+    wrong = [[0.019, 1000.0]]  # within half of the old tick, 0.01
+    s = score([rest(T0, bids=fine)], [line(T0 - 5000, bids=wrong), *alive()])
+    assert s.matched == 0
+
+
 def test_a_side_too_thin_in_both_matches():
     thin = [[0.42, 1.0]]
     s = score([rest(T0, asks=thin)], [line(T0 - 5000, asks=thin), *alive()])
@@ -480,6 +487,21 @@ def test_fee_differences_are_found():
     row["fees"].pop()
     assert check_fees.problems(row, params, pmbot_fee)
     assert check_fees.problems({"loaded": False}, params, pmbot_fee)
+
+
+def test_memory_growth_is_measured_inside_one_process():
+    hour = 3_600_000
+
+    def beat(t, rss, cpu):
+        return {**line(t, "heartbeat", asset=None), "rss_mb": rss, "cpu_s": cpu}
+
+    start = line(T0, "gap", asset=None, reason="start")
+    again = line(T0 + 3 * hour, "gap", asset=None, reason="start")
+    rows = [start, beat(T0, 50, 0), beat(T0 + hour, 100, 10)]
+    rows += [beat(T0 + 2 * hour, 120, 20), again, beat(T0 + 3 * hour, 50, 0)]
+    use = compare.resources(rows)
+    assert use["growth"] == pytest.approx([0.2])  # the restarted one is too short
+    assert (use["peak_mb"], use["cpu_s"]) == (120, 20)
 
 
 def test_the_fault_plan_is_parsed():
