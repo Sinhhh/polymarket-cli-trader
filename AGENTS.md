@@ -83,8 +83,8 @@ backtesting, and a conversational agent. Python 3.11+.
   hand (`pmbot search`, `pmbot market <slug>`, `pmbot book <slug>`). Read
   commands need no keys.
 - Run `.venv/bin/python scripts/check.py` before pushing. CI
-  (`.github/workflows/ci.yml`) runs that same command on Python 3.11 and 3.12,
-  and the tests again on SQLite 3.37 (keep SQL valid there), for every push to `master` and every pull request.
+  (`.github/workflows/ci.yml`) runs that same command on Python 3.11 with
+  SQLite 3.37 (the oldest supported Python; keep SQL valid on that SQLite), for every push to `master` and every pull request.
 
 ## Coding Style & Conventions
 
