@@ -6,8 +6,8 @@
 - Before opening a PR, ask whether it should bump the `pyproject.toml` version (patch, minor or
   major). There is no release workflow in this repo yet — the version only shows up in
   `pmbot --version` and in the installed package metadata.
-- Run `.venv/bin/pytest`, `.venv/bin/ruff check src tests` and `.venv/bin/mypy src` before
-  pushing. Repository guidelines and invariants are in `AGENTS.md`.
+- Run `.venv/bin/python scripts/check.py` before pushing (ruff, mypy, pytest and a CLI
+  smoke test, the same command CI runs). Repository guidelines and invariants are in `AGENTS.md`.
 - When a command's flags or signature changes, update ALL of these:
   - `src/pmbot/cli/parse_args.py` — `COMMANDS`/`ALIASES`, `VALUE_FLAGS`/`BOOL_FLAGS` and the `ParsedArgs` dataclass
   - `src/pmbot/cli/help.py` — `HELP` topic (usage + summary) and the `GROUPS` overview
