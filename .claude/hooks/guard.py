@@ -17,6 +17,7 @@ from pathlib import PurePosixPath
 LAUNCHERS = {"pmbot", "polymarket-bot", "pmbot.cli.main"}
 # Words that may stand before the program in a shell command.
 WRAPPERS = {"env", "sudo", "nohup", "time", "exec", "command", "xargs", "uv", "run", "timeout", "nice", "python", "python3"}
+WRAPPERS |= {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "$", "poetry", "pipx"}
 ORDERS = {"buy", "sell", "cancel"}
 SECRETS = re.compile(r"POLYMARKET_PRIVATE_KEY|PM_BOT_LIVE|\.polymarket-bot(?![\w-])")
 ENV_FILE = re.compile(r"(?:^|[\s/'\"=<>])\.env(?!\.example)(?:\.[\w-]+)?(?=$|[\s'\";|&)])")

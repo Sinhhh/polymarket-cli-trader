@@ -43,6 +43,11 @@ def _load(path: Path) -> ModuleType:
         "rm ~/.polymarket-bot/KILL",
         "export POLYMARKET_PRIVATE_KEY=x",
         "pmbot buy 'unclosed",
+        "for m in a b; do pmbot buy $m yes 1; done",
+        "if true; then pmbot sell m yes 1; fi",
+        "! pmbot buy m yes 1",
+        "poetry run pmbot buy m yes 1",
+        "echo $(pmbot buy m yes 1)",
     ],
 )
 def test_the_hook_asks_before(command: str) -> None:
