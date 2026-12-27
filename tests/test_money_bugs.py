@@ -67,18 +67,29 @@ def _run(folder: Path, name: str, rel: str, good: str, bad: str) -> tuple[int, s
 
 
 @pytest.fixture(scope="module")
-def runs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[tuple[str, str, str, str], Future[tuple[int, str]]]]:
+def runs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[dict[tuple[str, str, str, str], Future[tuple[int, str]]]]:
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
-        yield {bug: pool.submit(_run, tmp_path_factory.mktemp("bug"), *bug) for bug in BUGS}
+        yield {
+            bug: pool.submit(_run, tmp_path_factory.mktemp("bug"), *bug) for bug in BUGS
+        }
 
 
 @pytest.mark.parametrize("bug", BUGS, ids=lambda b: f"{b[1]}: {b[3]}")
-def test_the_property_catches_its_bug(bug: tuple[str, str, str, str], runs: dict[tuple[str, str, str, str], Future[tuple[int, str]]]) -> None:
+def test_the_property_catches_its_bug(
+    bug: tuple[str, str, str, str],
+    runs: dict[tuple[str, str, str, str], Future[tuple[int, str]]],
+) -> None:
     code, out = runs[bug].result()
     # Hypothesis found the input: the test did not just fail to start.
     assert code == 1 and re.search("Falsifying example|Failing test case", out), out
 
 
 def test_every_property_has_a_planted_bug() -> None:
-    names = {n.name for n in ast.parse(PROPERTIES.read_text("utf-8")).body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")}
+    names = {
+        n.name
+        for n in ast.parse(PROPERTIES.read_text("utf-8")).body
+        if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")
+    }
     assert names == {b[0] for b in BUGS}
