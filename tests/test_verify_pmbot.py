@@ -8,7 +8,10 @@ import importlib.util
 import os
 import shutil
 import sys
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,24 +43,40 @@ def test_every_journey_has_a_planted_bug() -> None:
     assert {name for name, *_ in BUGS} == set(verify.JOURNEYS)
 
 
+def _run(folder: Path, name: str, bug: tuple[str, str, str] | None) -> tuple[bool, str]:
+    """One journey, on the source or on a copy with this bug: (passed, transcript)."""
+    src = SRC
+    if bug:
+        rel, good, bad = bug
+        src = folder / "src"
+        shutil.copytree(SRC, src, ignore=shutil.ignore_patterns("__pycache__"))
+        code = (src / "pmbot" / rel).read_text("utf-8")
+        assert code.count(good) == 1, f"{rel} changed: plant this bug somewhere else"
+        (src / "pmbot" / rel).write_text(code.replace(good, bad), "utf-8")
+    failed = verify.run_journeys([name], src, folder)
+    return not failed, (folder / f"{name}.txt").read_text("utf-8")
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[Any, Future[tuple[bool, str]]]]:
+    """Every run at once: each is a series of processes, and one by one takes minutes."""
+    jobs: list[tuple[str, tuple[str, str, str] | None]] = [(name, None) for name in verify.JOURNEYS]
+    jobs += [(name, (rel, good, bad)) for name, rel, good, bad in BUGS]
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+        yield {job: pool.submit(_run, tmp_path_factory.mktemp(job[0]), *job) for job in jobs}
+
+
 @pytest.mark.parametrize("name", list(verify.JOURNEYS))
-def test_the_journey_passes(name: str, tmp_path: Path) -> None:
-    failed = verify.run_journeys([name], SRC, tmp_path)
-    assert not failed, (tmp_path / f"{name}.txt").read_text("utf-8")
+def test_the_journey_passes(name: str, runs: dict[Any, Future[tuple[bool, str]]]) -> None:
+    passed, log = runs[name, None].result()
+    assert passed, log
 
 
 @pytest.mark.parametrize(("name", "rel", "good", "bad"), BUGS)
-def test_the_journey_catches_its_bug(name: str, rel: str, good: str, bad: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(verify, "TIMEOUT", 20.0)  # some of these bugs leave the terminal waiting
-    src = tmp_path / "src"
-    shutil.copytree(SRC, src, ignore=shutil.ignore_patterns("__pycache__"))
-    target = src / "pmbot" / rel
-    code = target.read_text("utf-8")
-    assert code.count(good) == 1, f"{rel} changed: plant this bug somewhere else"
-    target.write_text(code.replace(good, bad), "utf-8")
-    assert verify.run_journeys([name], src, tmp_path) == [name]
+def test_the_journey_catches_its_bug(name: str, rel: str, good: str, bad: str, runs: dict[Any, Future[tuple[bool, str]]]) -> None:
+    passed, log = runs[name, (rel, good, bad)].result()
+    assert not passed, log
     # Caught by a check, not by a program that no longer starts.
-    log = (tmp_path / f"{name}.txt").read_text("utf-8")
     assert "Traceback" not in log and "\nFAIL: " in log, log
 
 
