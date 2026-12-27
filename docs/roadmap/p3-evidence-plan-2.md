@@ -1,6 +1,6 @@
 # P3 — Evidence plan, version 2
 
-Status: **DRAFT of 2026-12-26, not approved.** It starts nothing. Only the code of §9 was
+Status: **DRAFT of 2026-12-26, changed on 2026-12-27, not approved.** It starts nothing. Only the code of §9 was
 approved (2026-12-26), none of the values of §2 and no start of an epoch. Version 1
 (`p3-evidence-plan.md`) stays as it is, and no evidence epoch was started under it.
 On approval the points of §11 are settled, this file stops changing, and its SHA-256
@@ -42,6 +42,45 @@ No return or P&L of the rehearsal was used for any of this, only counts and code
 Brier score, skill against the market and results per category are reported beside it
 and decide nothing.
 
+### 1.1 Which markets the answer is about
+
+Each scan reads the 200 open markets with the highest 24-hour volume that close within
+7 days, leaves out what §9 and the gates leave out, and researches the rest **in that
+order** until the day's budget is spent. In the first scan of the second rehearsal
+(2026-12-27) 80 markets were eligible and 16 were researched. So a result is about
+high-volume markets close to their end, not about Polymarket as a whole. This is the
+largest selection in the run; the net edge orders only what was already researched.
+
+Kept with its category at that moment: every forecast, bought or not, and through it
+every entry that was filled, refused or skipped, with the reason. `backtest --mode
+forecast` scores all researched markets, so the forecasts can be judged apart from the
+choice of what to buy. Of eligible markets that were not researched only counts are
+kept. They have no forecast and are never scored.
+
+### 1.2 Three groups, to describe and not to decide
+
+Sports stays in, with no limit of its own beyond the 8 places every category has (§2).
+It was 66% of the eligible markets of that first scan, so it will be a large part of
+the answer. That is no reason to expect an edge there, nor a reason against it.
+
+| Group | Categories (§9) |
+|---|---|
+| Sports | Sports |
+| News | Geopolitics, Politics, World |
+| Other | Crypto, Economy, Finance, Tech, Science, Weather, Culture, Other |
+
+- The groups are fixed here, before any result. The category is the one recorded when
+  the market was researched or bought, and is never changed after the outcome.
+- The read prints net P&L and cost per category; a group is their sum. An event with
+  positions in two categories counts in both, so event counts are not added up.
+- **No group passes or fails.** A group is too small for that. Chance that the interval
+  alone is above 0, with a true net edge of 5pp (made-up bets, the functions of
+  `p3_sample_size.py`): 65% with 600 events, 47% with 400, 24% with 200, 13% with 100.
+  Looking at three groups also makes it likelier that one looks good by luck.
+- The holdout is not read per group.
+- A group that looks good or bad is an idea for a **new** epoch with its own plan. It
+  changes nothing in this one.
+
 ## 2. Settings of the epoch
 
 Set before the start, and not changed after. What is not listed keeps its default.
@@ -63,6 +102,7 @@ Set before the start, and not changed after. What is not listed keeps its defaul
 | `risk.max_positions`, `autonomy.max_open_positions` | 10 | 30 | More events at once |
 | `risk.max_per_category` | 3 | 8 | It starts to work with §9 A |
 | `autonomy.max_entries_per_day` | 5 | 10 | Same |
+| `runtime.active_hours` | unset | unset | One cycle every hour, day and night (systemd timer, minute 7) |
 
 - 30 orders of $15 are $450, inside `mandate.max_total_exposure` (500).
 - `mandate.max_daily_loss` stays at 50: after a day's realized loss of $50 no new
@@ -70,17 +110,24 @@ Set before the start, and not changed after. What is not listed keeps its defaul
   than won ones, so it will happen, and it only costs time.
 - Live trading stays off during the epoch.
 - A pass holds for $15 orders only.
+- **Around the clock does not mean research around the clock.** The 16 markets a day are
+  likely to be spent in the first cycles after 00:00 UTC, because one scan finds more than
+  that. Later cycles still settle, review, exit and enter on reports that are fresh.
+  Markets that come up during the day wait until the next one. Spreading the budget over
+  the day would be a code change; whether it is needed is point 10 of §11.
 
 ### 2.1 Model and money
 
 | | Haiku 5.5 | Sonnet 5.6 |
 |---|---|---|
 | Price per million tokens, in / out | $0.10 / $0.50 | $2 / $10 |
-| One research run | $0.004–0.01, **estimated** | 20 times that at equal tokens |
-| 22 runs a day, 30 days | about $3–7 | about $53–132 |
+| One research run | about $0.0026 | about $0.052, at equal tokens |
+| 22 runs a day, 30 days | about $1.7 | about $34 |
 
-Prices read on 2026-12-26 at platform.claude.com. The tokens of a run are an estimate;
-the second rehearsal (§10) measures them (`research_usage`).
+Prices read on 2026-12-26 at platform.claude.com. The tokens are the average of the
+first 16 runs with Haiku on 2026-12-27: 7,427 in and 3,685 out. That is one cycle; the
+rest of the second rehearsal (§10) replaces it (`research_usage`). Sonnet was not
+measured.
 
 **The epoch answers the question for the model it runs with.** Haiku is chosen for its
 price. Nothing shows that it forecasts better than the market, or worse. If only a
@@ -271,9 +318,13 @@ larger change; it can come after this epoch.
 2. §9 is built, reviewed and released (0.11.9). Only after step 1 it is installed, with
    the settings of §2 as a trial. That approves none of them. No
    `autonomy.evidence_plan` yet.
+   *Changed on 2026-12-27:* the second rehearsal did not wait for step 1. It runs on a
+   server with a new paper account of its own (0.13.1, the settings of §2). The first one
+   goes on unchanged elsewhere and is still reviewed.
 3. **Second rehearsal, at least 7 days:** no anomaly, no unexplained refusal, the count
-   of §4, the measured cost of a run, the Tavily credits used, and how many entries the
-   category limit refused.
+   of §4, the measured cost of a run, the Tavily credits used, how many entries the
+   category limit refused, and at which hours research and entries happened. Counts only:
+   no return, P&L or score, of a group or of the whole, decides anything here.
 4. Model, research budget and the other open points of §11 are decided with the figures
    of step 3, and this plan is approved as a whole. Its hash goes into the plan table
    (`PLANS`) with a small release.
@@ -282,8 +333,9 @@ larger change; it can come after this epoch.
 
 ## 11. Decisions to approve
 
-The code for 1, 2, 5, 6 and 6a was approved on 2026-12-26. The values, and every other
-point, wait for the second rehearsal.
+The code for 1, 2, 5, 6 and 6a was approved on 2026-12-26. The direction of 9 was chosen
+by the user on 2026-12-27. The values, and every other point, wait for the second
+rehearsal.
 
 | # | Decision | Proposal | Alternative |
 |---|---|---|---|
@@ -296,3 +348,5 @@ point, wait for the second rehearsal.
 | 6a | Manual paper orders in the epoch | Refused | Allowed, with the epoch's equity kept apart: more code, and a second account to explain |
 | 7 | Go or no-go | 2.5 events a day over 7 days | 1.7 a day: 365 days, past the date Haiku is promised for |
 | 8 | Conditions, sample, interval, holdout | As in version 1 | — |
+| 9 | Sports | Stays in, limit 8 like the others; three groups that only describe (§1.2) | A lower limit, or left out: fewer events, a longer epoch, and an answer about something else |
+| 10 | The day's research budget | Spent as markets come, from 00:00 UTC | Spread over the day: a code change, before the start |
