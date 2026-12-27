@@ -199,7 +199,7 @@ def _since(db: sqlite3.Connection, sql: str, t0: int) -> int:
 def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
     from ..eval.settle import sync_settlements
 
-    s = sync_settlements(db)
+    s = sync_settlements(db, patient=True)
     out: dict[str, Any] = {
         "checked": s.checked,
         "resolutions_recorded": s.resolutions_recorded,
@@ -207,6 +207,8 @@ def step_settlements(db: sqlite3.Connection) -> dict[str, int]:
     }
     if s.conflicts:
         out["warning"] = f"{s.conflicts} market(s) pay something else than was booked"
+    if s.network_retries:
+        out["network_retries"] = s.network_retries
     return out
 
 

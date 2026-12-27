@@ -30,6 +30,7 @@ from ..trading.ledger import (
     forget_observation,
     settle_position,
 )
+from ..utils.network import TRIES, NetworkError, read_patiently
 
 SPLIT_CONFIRM_SECONDS = 24 * 3600
 UNCLEAR_ALERT_SECONDS = 72 * 3600
@@ -74,7 +75,8 @@ def resolved_yes(m: PmMarket) -> bool | None:
 def _fetch_closed(ids: list[str]) -> list[PmMarket]:
     res = fetch_markets_by_ids(ids, closed=True)
     if res.error:
-        raise RuntimeError(f"Could not fetch markets: {res.error}")
+        kind = NetworkError if res.no_answer else RuntimeError
+        raise kind(f"Could not fetch markets: {res.error}")
     return list(res.markets.values())
 
 
@@ -94,6 +96,7 @@ class SettleSummary:
     splits_waiting: int = 0  # 0.5/0.5, not yet confirmed by a second reading
     unclear: int = 0  # verified, but not at a payout price
     conflicts: int = 0  # markets now paying something else than was booked
+    network_retries: int = 0  # tries that got no answer before one did
 
 
 def _forecast_markets_without_resolution(db: sqlite3.Connection) -> list[str]:
@@ -194,7 +197,9 @@ def _first_seen(db: sqlite3.Connection, market_id: str) -> int:
     return int(r[0]) if r else now_sec()
 
 
-def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
+def sync_settlements(db: sqlite3.Connection, *, patient: bool = False) -> SettleSummary:
+    """Record outcomes and pay what is settled. `patient` waits out a short
+    network failure: for the runtime, not for someone at the terminal."""
     open_ = get_open_positions(db)
     edge_markets = {e["market_id"] for e in unresolved_edge_markets(db)}
     record = history_enabled()
@@ -205,7 +210,14 @@ def sync_settlements(db: sqlite3.Connection) -> SettleSummary:
         )
     )
     summary = SettleSummary(checked=len(ids))
-    for m in _fetch_closed(ids):
+    if patient:
+        try:
+            closed, summary.network_retries = read_patiently(lambda: _fetch_closed(ids))
+        except NetworkError as e:
+            raise NetworkError(f"{e} ({TRIES} tries)") from e
+    else:
+        closed = _fetch_closed(ids)
+    for m in closed:
         if m.event_id:
             db.execute(
                 "UPDATE research_reports SET event_id = ? WHERE market_id = ? AND event_id IS NULL",
