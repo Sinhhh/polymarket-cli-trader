@@ -79,6 +79,25 @@ def usage_today(db: sqlite3.Connection) -> Usage:
     return Usage(llm_calls=int(r[0]), web_searches=int(r[1]))
 
 
+def tokens_used(
+    db: sqlite3.Connection, start: int, end: int | None = None
+) -> dict[str, int]:
+    """Tokens the providers reported in a period, held refreshes and shadows included.
+    `unknown`: runs that used some nobody counted (they failed, or a role did).
+    `measured*`: the complete runs alone, for what one costs."""
+    full = "charged = 'measured' AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL"
+    r = db.execute(
+        f"""SELECT SUM(input_tokens), SUM(output_tokens),
+                   SUM(charged != 'rejected' AND NOT ({full})), SUM({full}),
+                   SUM(CASE WHEN {full} THEN input_tokens END),
+                   SUM(CASE WHEN {full} THEN output_tokens END)
+            FROM research_usage WHERE created_at >= ? AND created_at < ?""",
+        (start, end if end is not None else 2**62),
+    ).fetchone()
+    names = "input output unknown measured measured_input measured_output"
+    return {k: int(v or 0) for k, v in zip(names.split(), r, strict=True)}
+
+
 def affordable_runs(
     db: sqlite3.Connection,
     provider: ResearchProvider,

@@ -487,6 +487,11 @@ around silently:
   HTTP call there goes through `ops.bounded`, and its errors are shown by kind only
   (an httpx message holds the URL, and the URL holds the token). Every text goes
   through `redact`. No P&L in a message: P3 forbids looking.
+- A step's `warning` is not an alert. A fault that leaves the cycle `ok` and may pass by
+  itself goes through `notify._lasting` (3 cycles in a row), from the counts in
+  `runs.steps_json`; telling every start and end could send a message an hour.
+- `run_scan` counts every fetched market once in `ScanResult.funnel`: a new filter there
+  needs its own key.
 - `tests/test_replay.py` freezes paper decisions, prompt hashes and guarded defaults.
   A failure means the change alters decisions. Do not regenerate
   `tests/data/replay_v4_1.json` to get green: that needs the user's approval, a

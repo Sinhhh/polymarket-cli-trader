@@ -24,6 +24,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -104,6 +105,8 @@ class StepResult:
     # A step that succeeded but saw failures inside it (research runs that
     # failed): shown, and does not make the cycle partial.
     warning: str | None = None
+    # More counts, by group: kept for later, not in the one line per cycle.
+    detail: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass
@@ -316,6 +319,7 @@ def step_scan(db: sqlite3.Connection) -> dict[str, int]:
         "research_blocked": int(r.research_blocked is not None),
         "not_started": r.not_started,
         "untagged": r.untagged,
+        "detail": {"funnel": r.funnel, "categories": r.categories},  # type: ignore[dict-item]
         **({"warning": warning} if warning else {}),  # type: ignore[dict-item]
     }
 
@@ -385,6 +389,7 @@ def run_cycle(
         try:
             counts = dict(fn(db))
             warning = counts.pop("warning", None)
+            detail: Any = counts.pop("detail", None)
             results.append(
                 StepResult(
                     name,
@@ -392,6 +397,7 @@ def run_cycle(
                     round(time.monotonic() - t, 2),
                     counts,
                     warning=str(warning) if warning else None,
+                    detail=detail or {},
                 )
             )
         except KeyboardInterrupt:
@@ -536,6 +542,7 @@ class RuntimeStatus:
     research_blocked: dict[str, Any] | None = None
     # autonomy.status.AutonomyStatus, or None when autonomy never ran (v0.11 §10).
     autonomy: Any = None
+    scan_week: dict[str, Any] | None = None
 
 
 def research_blocked(db: sqlite3.Connection) -> dict[str, Any] | None:
@@ -595,6 +602,71 @@ def research_runs(db: sqlite3.Connection) -> dict[str, int]:
     }
 
 
+def scan_week(db: sqlite3.Connection) -> dict[str, Any] | None:
+    """Where the markets of the last 7 days' scans went, summed. A market is in it
+    once for every scan that fetched it."""
+    total: dict[str, Any] = {"scans": 0, "funnel": Counter(), "categories": Counter()}
+    for (steps,) in db.execute(
+        "SELECT steps_json FROM runs WHERE started_at >= ?", (now_sec() - 7 * 86_400,)
+    ):
+        for s in json.loads(steps or "[]"):
+            detail = s.get("detail") or {}
+            if "funnel" in detail:
+                total["scans"] += 1
+                total["funnel"].update(detail["funnel"])
+                total["categories"].update(detail["categories"])
+    if not total["scans"]:
+        return None
+    return {k: dict(v) if isinstance(v, Counter) else v for k, v in total.items()}
+
+
+def _scan_lines(w: dict[str, Any]) -> list[str]:
+    n, f = w["scans"], w["funnel"]
+
+    def avg(x: int) -> str:
+        return f"{x / n:.1f}".removesuffix(".0")
+
+    out = " · ".join(
+        f"{avg(f[k])} {label}"
+        for k, label in (
+            ("not_tradable", "not tradable"),
+            ("price", "price near 0 or 1"),
+            ("timing", "result may be public"),
+            ("crypto_price", "crypto price"),
+            ("untagged", "no usable tags"),
+            ("over_limit", "over scan_limit"),
+        )
+        if f.get(k)
+    )
+    lines = [
+        f"  Scan, 7 days   {n} scan(s), on average {avg(f['fetched'])} fetched → "
+        f"{avg(f['eligible'])} eligible in {avg(f['events'])} events "
+        f"({avg(f['fresh_report'])} with a fresh report, "
+        f"{avg(f['over_budget'])} over the budget)"
+    ]
+    if out:
+        lines.append(f"    left out     {out}")
+    if all_ := sum(w["categories"].values()):
+        shares = sorted(w["categories"].items(), key=lambda x: (-x[1], x[0]))
+        lines.append(
+            "    categories   " + " · ".join(f"{k} {v / all_:.0%}" for k, v in shares)
+        )
+    return lines
+
+
+def _token_lines(r: dict[str, Any]) -> list[str]:
+    t, w = r["tokens_today"], r["tokens_7d"]
+    if not w["measured"]:
+        return []
+    n = w["measured"]
+    return [
+        f"  Tokens today   {t['input']:,} in · {t['output']:,} out"
+        + (f" ({t['unknown']} run(s) without a full count)" if t["unknown"] else ""),
+        f"    7 days       {w['measured_input'] // n:,} in / "
+        f"{w['measured_output'] // n:,} out a run, over {n} measured",
+    ]
+
+
 def _runs_lines(r: dict[str, Any]) -> list[str]:
     parts = [f"{r['reports_today']} reports"]
     if r["held_today"]:
@@ -633,7 +705,7 @@ def _autonomy_status(db: sqlite3.Connection, last: RunRecord | None) -> Any:
 
 def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
     from ..research import research_runs_today
-    from ..research.roles import usage_today
+    from ..research.roles import tokens_used, usage_today
 
     held = lock_is_held()
     runs = recent_runs(db)
@@ -676,6 +748,8 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
                 num_setting("research.max_web_searches_per_day")
             ),
             **research_runs(db),
+            "tokens_today": tokens_used(db, start_of_utc_day()),
+            "tokens_7d": tokens_used(db, now_sec() - 7 * 86_400),
         },
         failures_today=[
             dict(r)
@@ -694,6 +768,7 @@ def runtime_status(db: sqlite3.Connection) -> RuntimeStatus:
         active_hours=window,
         in_active_hours=in_hours,
         progress=data_progress(db) if any_run else None,
+        scan_week=scan_week(db),
     )
 
 
@@ -835,7 +910,9 @@ def render_status(s: RuntimeStatus) -> str:
         f"{r['llm_calls_today']}/{r['max_llm_calls_per_day']} LLM calls · "
         f"{r['web_searches_today']}/{r['max_web_searches_per_day']} web searches"
     )
-    lines += _runs_lines(r)
+    lines += _runs_lines(r) + _token_lines(r)
+    if s.scan_week is not None:
+        lines += _scan_lines(s.scan_week)
     if s.progress is not None:
         lines += _progress_lines(s.progress)
     if s.runs:

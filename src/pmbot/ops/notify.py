@@ -25,6 +25,7 @@ from ..autonomy import steps
 from ..autonomy.reconcile import find_anomalies
 from ..autonomy.steps import unreviewed
 from ..db import now_sec, start_of_utc_day
+from ..research.roles import tokens_used
 from ..risk.circuit_breaker import check_circuit_breaker
 from ..risk.mandate import kill_switch_on
 from ..utils.bot_config import bool_setting
@@ -38,6 +39,7 @@ TELEGRAM_API = "https://api.telegram.org"
 TIMEOUT = 5.0
 MAX_TEXT = 3500  # Telegram takes 4096
 STUCK_AFTER = 6 * 3600  # seconds a held position may go without a usable review
+LASTING = 3  # cycles in a row before a fault that often passes by itself is told
 STATE = "alert_state"  # meta key: {"active": {key: text}, "day": "2027-01-02"}
 EVENT = "event:"  # a key that happens once: its end is not a message
 
@@ -98,6 +100,42 @@ def send_telegram(text: str) -> str | None:
 # --- what is wrong ---------------------------------------------------------------------
 
 
+def _lasting(db: sqlite3.Connection, run_id: int) -> dict[str, str]:
+    """Faults that leave a cycle `ok`, once LASTING cycles in a row had them. A cycle
+    that researched nothing says nothing about the provider: it is passed over. One
+    good cycle ends it."""
+    research: list[tuple[int, int, int]] = []  # tried, failed, not started
+    clocks: list[bool] = []
+    for (text,) in db.execute(
+        "SELECT steps_json FROM runs WHERE id <= ? ORDER BY id DESC LIMIT 200",
+        (run_id,),
+    ):
+        c = {s["name"]: s.get("counts") or {} for s in json.loads(text or "[]")}
+        scan, held = c.get("scan", {}), c.get("held_refresh", {})
+        failed = scan.get("research_failed", 0) + held.get("failed", 0)
+        waiting = scan.get("not_started", 0) + held.get("not_started", 0)
+        good = scan.get("researched", 0) + held.get("refreshed", 0)
+        if (tried := good + failed + waiting) and len(research) < LASTING:
+            research.append((tried, failed, waiting))
+        if "reconcile" in c and len(clocks) < LASTING:
+            clocks.append(bool(c["reconcile"].get("clock_unread")))
+        if len(research) == len(clocks) == LASTING:
+            break
+    out: dict[str, str] = {}
+    if len(research) == LASTING and all(f or w for _, f, w in research):
+        tried, failed, waiting = research[0]
+        out["research"] = (
+            f"Research keeps failing ({LASTING} cycles in a row). Last: of {tried} "
+            f"market(s), {failed} failed, {waiting} not started (provider busy)"
+        )
+    if len(clocks) == LASTING and all(clocks):
+        out["clock"] = (
+            f"The exchange's clock could not be read for {LASTING} cycles in a row: "
+            "this machine's clock is not checked"
+        )
+    return out
+
+
 def conditions(db: sqlite3.Connection, cycle: Any) -> dict[str, str]:
     """The problems there are now, by a key that stays the same while one lasts."""
     out: dict[str, str] = {}
@@ -116,7 +154,10 @@ def conditions(db: sqlite3.Connection, cycle: Any) -> dict[str, str]:
         out[f"{EVENT}crashed:{prev['id']}"] = f"Cycle #{prev['id']} crashed halfway"
     if kill_switch_on():
         out["kill"] = "Kill switch is on: nothing new is opened"
+    out |= _lasting(db, cycle.run_id)
     if not steps.autonomy_on():
+        if blocked := steps.current().research_blocked:  # else: degraded, below
+            out["research:blocked"] = f"Research blocked: {blocked}"
         return out
     if reason := steps.degraded_reason(db, steps.current()):
         out["degraded"] = f"Degraded, nothing new is opened: {reason}"
@@ -160,11 +201,22 @@ def _summary(db: sqlite3.Connection) -> str:
         "SELECT COUNT(*) FROM research_usage WHERE created_at >= ? AND created_at < ?"
         " AND error IS NOT NULL"
     )
+    calls, searches = db.execute(
+        "SELECT COALESCE(SUM(llm_calls), 0), COALESCE(SUM(web_searches), 0)"
+        " FROM research_usage WHERE created_at >= ? AND created_at < ?",
+        span,
+    ).fetchone()
+    t = tokens_used(db, *span)
+    unknown = f"{t['unknown']} run{'s' if t['unknown'] > 1 else ''}"
     return (
         f"{time.strftime('%Y-%m-%d', time.gmtime(span[0]))} (UTC)\n"
         f"Cycles: {', '.join(f'{c[1]} {c[0]}' for c in cycles) or 'none'}\n"
         f"Entries {n(traded + repr('entry'))} · exits {n(traded + repr('exit'))}\n"
-        f"Research: {reports} reports, {failed} failed"
+        f"Research: {reports} reports, {failed} failed\n"
+        f"Used: {calls} LLM calls, {searches} searches"
+        + (" (a failed run at its worst case)\n" if failed else "\n")
+        + f"Tokens: {t['input']:,} in, {t['output']:,} out"
+        + (f" ({unknown} without a full count)" if t["unknown"] else "")
     )
 
 
