@@ -1,6 +1,6 @@
 # Software factory
 
-Status: approved 2026-12-27 (stages 0, 1 and 2).
+Status: approved 2026-12-27 (stages 0 to 3).
 
 The goal is to take a change from a written spec to a pull request that is ready
 to merge, with evidence, without touching real money. A person approves the spec
@@ -13,7 +13,7 @@ and merges. Out of scope: automatic merge, live trading, strategy changes.
 | 0. Base | `scripts/check.py`; CI on the oldest supported Python; fix drift | CI is green, with a 3.11 job |
 | 1. Rules a machine checks | Rule table in `AGENTS.md`, repository tests, a confirm hook, a protected-path warning | Each new rule fails on a violating example |
 | 2. Real verification | A `verify-pmbot` skill and `scripts/verify_pmbot.py`, which drive the CLI with a throwaway `PM_BOT_HOME` | Every journey catches a planted bug (`tests/test_verify_pmbot.py`) |
-| 3. Property tests | Hypothesis for fees, Kelly, book walking, P&L | A planted fee bug is caught |
+| 3. Property tests | Hypothesis for fees, Kelly, book walking, P&L | Every property catches a planted bug (`tests/test_money_bugs.py`) |
 | 4. Model checking | TLA+ model of the live order life cycle | Removing "store the id before sending" gives a counterexample |
 | 5. Optional | Bombadil on the REPL; noodle in supervised mode | Only if stages 0 to 4 still let bugs through |
 
