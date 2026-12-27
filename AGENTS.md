@@ -249,6 +249,8 @@ connection is not covered: an egress firewall is the remedy where it matters.
   shipped with the package.
 - **`.claude/skills/pmbot/` explains how to operate pmbot**: commands, the
   safety checklist, how to read results. It is not developer documentation.
+- **`.claude/skills/verify-pmbot/` explains how to prove a change works** by
+  driving the real CLI offline, before a pull request.
 - **`AGENTS.md` and `docs/architecture/` explain how to develop pmbot**:
   structure, invariants, conventions, exchange facts verified against the SDK.
 - **`docs/references/` records audits of external repositories**, and
