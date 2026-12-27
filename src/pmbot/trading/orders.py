@@ -29,6 +29,7 @@ from ..db.repo import (
     get_open_positions,
     snapshot_mode,
 )
+from ..polymarket import access
 from ..polymarket.categories import OTHER, no_entry_reason
 from ..polymarket.fresh import fresh_market
 from ..polymarket.normalize import is_tradable, market_probability, num, round_to
@@ -63,6 +64,8 @@ from .ledger import (
     create_order,
     fills_for,
     get_order_row,
+    live_buys_since,
+    orders_needing_sync,
     record_fill,
     status_for,
     unresolved_orders,
@@ -203,6 +206,11 @@ class PreparedOrder:
     # The guarded settings when prepare started: commit refuses a BUY if any of
     # them has changed since.
     guarded: dict[str, Any] = field(default_factory=dict)
+    # Live BUY: what the exposure cap and the free cash left when they were read,
+    # and the last order the ledger had before that.
+    exposure_room: float = math.inf
+    cash_room: float = math.inf
+    last_ref: int = 0
 
 
 class CommitRefusedError(OrderRejectedError):
@@ -224,6 +232,8 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
     """Phase 1: every network call and every check. No ledger write (audit and
     risk-snapshot rows are records, not state). Raises OrderRejectedError."""
     guarded = guarded_settings()
+    last_ref = int(db.execute("SELECT COALESCE(MAX(id), 0) FROM orders").fetchone()[0])
+    exposure_room = cash_room = math.inf
     if req.source == "runtime":
         # Before any network call: the runtime source is paper-only, and its
         # approval is the standing setting, never the caller's flag.
@@ -351,6 +361,9 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 raise OrderRejectedError(
                     f"Live account not reconciled: {unhealthy}; new exposure is blocked"
                 )
+            if why := access.trading_problem():
+                audit(db, "ORDER_BLOCKED", market.id, {"reason": why})
+                raise OrderRejectedError(f"No live buys: {why}")
         cb = check_circuit_breaker(db, mode, require_fresh=True)
         if cb.active:
             raise OrderRejectedError(f"Circuit breaker active: {cb.reason}")
@@ -425,6 +438,8 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 {"reason": reason, "cash": bankroll.available, "reserved": reserved},
             )
             raise OrderRejectedError(reason)
+        if not req.paper:
+            exposure_room, cash_room = cap - exposure.total, free
     elif not req.paper:
         # A live SELL may not exceed the tokens the wallet holds, less those already
         # offered in open sells. The wallet lists new positions late, so shares
@@ -557,6 +572,9 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
         held_shares=paper_held,
         prepared_at=time.time(),
         guarded=guarded,
+        exposure_room=exposure_room,
+        cash_room=cash_room,
+        last_ref=last_ref,
     )
 
 
@@ -774,10 +792,71 @@ def _commit_paper(
     return out
 
 
+def live_limits_problem(db: sqlite3.Connection, p: PreparedOrder) -> str | None:
+    """What another order may have changed since this one was prepared, from the
+    ledger alone: no network call belongs here. An order on its way, or whose fate is
+    unknown, counts as if it had filled."""
+    req, m = p.req, p.req.market
+    if pending := unresolved_orders(db, "live", p.asset_id):
+        return f"order #{pending[0]['id']} on this token has an unknown outcome"
+    if req.action == "sell":
+        return None
+    mandate = check_mandate(
+        db, action="buy", shares=req.shares, price=p.bound, paper=False
+    )
+    if not mandate.allowed:
+        return mandate.reason
+    since = live_buys_since(db, p.last_ref)
+    need = req.shares * p.bound + since
+    for room, name in ((p.exposure_room, "exposure cap"), (p.cash_room, "free cash")):
+        if need > room + 1e-9:
+            return (
+                f"${need:.2f} (${since:.2f} of it ordered since) exceeds the "
+                f"${max(0.0, room):.2f} the {name} left"
+            )
+    if req.source not in AI_SOURCES or find_open_position(db, m.id, req.side, False):
+        return None
+    held = {x["market_id"]: x for x in get_open_positions(db, False)}
+    for o in orders_needing_sync(db, "live"):
+        if o["action"] == "buy":
+            held.setdefault(o["market_id"], o)
+    if len(held) >= num_setting("risk.max_positions"):
+        return f"{len(held)} open positions (max {num_setting('risk.max_positions'):g})"
+    category = m.category or OTHER
+    same = sum(1 for x in held.values() if (x["category"] or OTHER) == category)
+    if same >= num_setting("risk.max_per_category"):
+        return f'category "{category}" has {same} open positions'
+    if m.neg_risk and m.event_id:
+        for market_id, x in held.items():
+            if x["event_id"] == m.event_id and market_id != m.id:
+                return "another outcome of this mutually-exclusive event is held"
+    return None
+
+
 def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
     req, market, est = p.req, p.req.market, p.est
     asset_id, side, action, bound = p.asset_id, req.side, req.action, p.bound
-    ref = create_order(db, _order_row(p))
+    age, max_age = time.time() - p.fetched_at, num_setting("risk.max_book_age_seconds")
+    if age > max_age:
+        raise CommitRefusedError(
+            "stale_prepare", f"the prepared book is {age:.1f}s old (max {max_age:g}s)"
+        )
+    try:
+        with atomic(db):  # sells take no order.lock: this is what keeps two apart
+            if problem := live_limits_problem(db, p):
+                raise CommitRefusedError("limits_changed", problem)
+            ref = create_order(db, _order_row(p))
+    except DatabaseBusyError as e:
+        raise CommitRefusedError("db_busy", str(e)) from e
+
+    def record_id(oid: str | None) -> None:
+        """The order's id is on disk before the order leaves: whatever happens
+        next, `sync` asks the exchange for exactly this one."""
+        if oid:
+            reconcile.expect_order(db, ref, oid)
+        else:  # the SDK signs in a way order_hash does not know: `sync` must search
+            audit(db, "ORDER_ID_UNKNOWN", market.id, {"order_ref": ref})
+
     realized_pnl: float | None = None
     note = ""
     if True:
@@ -788,6 +867,7 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     side=action,
                     price=req.limit_price,
                     shares=req.shares,
+                    before_send=record_id,
                 )
             else:
                 amount = (
@@ -796,7 +876,11 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     else req.shares
                 )
                 result = place_market_order(
-                    asset_id=asset_id, side=action, amount=amount, price_limit=bound
+                    asset_id=asset_id,
+                    side=action,
+                    amount=amount,
+                    price_limit=bound,
+                    before_send=record_id,
                 )
         except Exception as e:
             if _definitely_not_placed(e):
@@ -837,7 +921,8 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
             raise OrderRejectedError(f"Exchange rejected the order — {result.error}")
         order_id = result.order_id or None
         status = result.status
-        update_order(db, ref, exchange_order_id=order_id)
+        if order_id:
+            reconcile.confirm_order(db, ref, order_id)
         # A matched post reports what changed hands: on a BUY the maker side is
         # pUSD and the taker side is shares; on a SELL the reverse. Book exactly
         # that — never the requested size or an estimated price.
@@ -968,7 +1053,7 @@ def _definitely_not_placed(e: Exception) -> bool:
     a 4xx rejection (not a timeout) or a failure before anything was sent."""
     from polymarket import errors as pe
 
-    from ..polymarket.trading import TradingNotConfiguredError
+    from ..polymarket.trading import OrderNotSentError, TradingNotConfiguredError
 
     if isinstance(e, pe.RequestRejectedError):
         return 400 <= e.status < 500 and e.status != 408
@@ -981,6 +1066,7 @@ def _definitely_not_placed(e: Exception) -> bool:
             pe.InsufficientAllowanceError,
             pe.InsufficientLiquidityError,
             pe.RateLimitError,
+            OrderNotSentError,
             TradingNotConfiguredError,
         ),
     )

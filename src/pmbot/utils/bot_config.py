@@ -43,6 +43,8 @@ DEFAULT_SETTINGS: dict[str, SettingValue] = {
     "risk.wallet_index_lag_seconds": 300,  # live buys this recent count even if the wallet does not show them yet
     "orders.unknown_grace_seconds": 120,  # sync marks an unknown order rejected when the exchange has no trace of it after this
     "orders.max_sync_age_seconds": 600,  # a live BUY needs a clean sync at most this old
+    "live.dedicated_wallet": False,  # the wallet is only pmbot's: an order or position it did not make turns the kill switch on
+    "live.max_total_loss": 0,  # dollars; `sync` turns the kill switch on when the live account has lost this in all (0 = off)
     "orders.auto_sync": True,  # a live BUY runs `sync` itself when the last one is too old or not clean
     "mandate.kill_switch": False,
     "mandate.max_shares_per_order": 500,
@@ -149,6 +151,7 @@ SETTING_RANGES: dict[str, Range] = {
     "risk.max_mark_age_seconds": _POSITIVE,
     "risk.max_snapshot_age_seconds": _POSITIVE,
     "risk.wallet_index_lag_seconds": _NON_NEGATIVE,
+    "live.max_total_loss": _NON_NEGATIVE,
     "orders.unknown_grace_seconds": _NON_NEGATIVE,
     "orders.max_sync_age_seconds": _POSITIVE,
     "autonomy.max_entries_per_cycle": _COUNT0,
@@ -231,6 +234,9 @@ _pinned = threading.local()  # .stored: see pinned_settings()
 UNGUARDED: frozenset[str] = frozenset(
     {
         "mandate.kill_switch",  # `kill` / `resume` have their own protocol
+        # Read by `sync`, never by an order: they decide when it turns the switch on.
+        "live.dedicated_wallet",
+        "live.max_total_loss",
         # How much is researched, not how a report is used.
         "research.daily_limit",
         "research.max_llm_calls_per_day",

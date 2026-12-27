@@ -8,11 +8,14 @@ fill, never books the same quantity again. The price of the new quantity comes
 from the account's trades for that order when they account for all of it, else
 from the order's limit price (marked `price_source = 'order_limit'`).
 
-An order whose submission timed out has no exchange id ('unknown'). sync looks
-for it: an open order or a trade on the same token and side, created after the
-submission, that no other local order claims. One candidate → linked; several →
-left unknown and reported; none after `orders.unknown_grace_seconds` → the order
-never took effect on the account and is marked rejected.
+pmbot computes an order's exchange id from its signature and stores it before it
+sends the order, so one whose answer was lost is read back by that exact id. Until
+the exchange has confirmed the id it is only expected (`expect_order`): when the
+exchange does not know it, sync also looks for an open order or a trade on the same
+token and side, created around the submission, that no other local order claims. One
+candidate → linked; several → left unknown and reported; none in two readings after
+`orders.unknown_grace_seconds` → the order never took effect on the account and is
+marked rejected.
 
 Then it compares wallet positions with the local open live positions: a wallet
 position with no local counterpart (opened outside pmbot) is imported with the
@@ -26,11 +29,13 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 from ..db import now_sec
 from ..db.repo import Row, apply_buy_fill, audit, get_open_positions
 from ..polymarket.normalize import num
+from ..risk.live_guard import check_account
 from ..utils.bot_config import bool_setting, num_setting
 from .fees import FEE_DECIMALS, FeeQuote, Role, fill_fee, params_from_json
 from .ledger import (
@@ -115,6 +120,66 @@ FILL_TOLERANCE = 0.01
 # An order found on the exchange must have been created this close to pmbot's
 # submission to be taken for it.
 MATCH_WINDOW_SECONDS = 60
+# Two readings this far apart must both miss an order before it is called rejected:
+# one can hit an index that is behind.
+MISS_GAP_SECONDS = 30
+
+
+# ── Expected ids ──────────────────────────────────────────────────────────────
+
+
+def _expected_key(ref: int) -> str:
+    return f"live_expected:{ref}"
+
+
+def expect_order(db: sqlite3.Connection, ref: int, oid: str) -> None:
+    """Store the id pmbot computed for an order it is about to send."""
+    with atomic(db):
+        update_order(db, ref, exchange_order_id=oid)
+        _set_missed(db, ref, None)
+
+
+def confirm_order(db: sqlite3.Connection, ref: int, oid: str) -> None:
+    """The exchange named the order: its id is the one that counts."""
+    with atomic(db):
+        o = get_order_row(db, ref)
+        have = o["exchange_order_id"]
+        if have and str(have).lower() != oid.lower():
+            audit(
+                db,
+                "ORDER_ID_MISMATCH",
+                o["market_id"],
+                {"order_ref": ref, "computed": have, "exchange": oid},
+            )
+        update_order(db, ref, exchange_order_id=oid)
+        db.execute("DELETE FROM meta WHERE key = ?", (_expected_key(ref),))
+
+
+def _set_missed(db: sqlite3.Connection, ref: int, at: int | None) -> None:
+    db.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+        (_expected_key(ref), json.dumps(at)),
+    )
+
+
+def _missed(db: sqlite3.Connection, ref: int) -> tuple[bool, int | None]:
+    """(is the order's id only expected, when a reading first missed it)."""
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (_expected_key(ref),)
+    ).fetchone()
+    return row is not None, json.loads(row[0]) if row else None
+
+
+def _never_took_effect(db: sqlite3.Connection, o: Row, grace: float) -> bool:
+    """The exchange has no trace of it now. True at the second such reading."""
+    now = now_sec()
+    if now - int(o["created_at"]) <= grace:
+        return False
+    first = _missed(db, o["id"])[1]
+    if first is None:
+        _set_missed(db, o["id"], now)
+        return False
+    return now - first >= MISS_GAP_SECONDS
 
 
 def _trades_since(api: LiveApi, asset_id: str, since: float) -> list[Any]:
@@ -243,7 +308,18 @@ def reconcile_order(
     oid = o["exchange_order_id"]
     if not oid:
         return _resolve_unknown(db, o, api)
-    eo = api.get_order(oid)
+    try:
+        eo = api.get_order(oid)
+    except Exception as e:
+        if getattr(e, "status", None) != 404 or not _missed(db, ref)[0]:
+            raise
+        # Its answer was lost, and the exchange does not know the expected id.
+        found = _from_trades(o, api)
+        if found is None:
+            return _resolve_unknown(db, o, api)
+        eo = found
+    else:
+        confirm_order(db, ref, oid)
     matched = num(eo.size_matched) or 0.0
     original = num(eo.original_size) or o["requested_shares"]
     limit = num(eo.price) or o["limit_price"] or o["bound"]
@@ -294,6 +370,24 @@ def reconcile_order(
     return status
 
 
+def _from_trades(o: Row, api: LiveApi) -> Any:
+    """The order as the account's trades show it, or None if they do not. Trades may
+    still be coming in, so it is only final once the grace time is over."""
+    since = int(o["created_at"]) - MATCH_WINDOW_SECONDS
+    trades = _trades_since(api, o["asset_id"], since)
+    matched = sum(leg.shares for leg in _legs(trades, o["exchange_order_id"]))
+    if matched <= 0:
+        return None
+    age = now_sec() - int(o["created_at"])
+    over = age > num_setting("orders.unknown_grace_seconds")
+    return SimpleNamespace(
+        size_matched=matched,
+        original_size=o["requested_shares"],
+        price=o["bound"],
+        status="CANCELED" if over else "LIVE",
+    )
+
+
 def _matches_intent(o: Row, eo: Any) -> bool:
     """Is exchange order `eo` the one pmbot tried to submit as `o`? Same token,
     side and price (the limit, or the market order's price cap), a limit
@@ -330,7 +424,7 @@ def _resolve_unknown(db: sqlite3.Connection, o: Row, api: LiveApi) -> str:
         for r in db.execute(
             "SELECT exchange_order_id FROM orders WHERE exchange_order_id IS NOT NULL"
         ).fetchall()
-    }
+    } - {o["exchange_order_id"]}
     wallet = api.wallet_address().lower()
     ids: set[str] = {
         str(x.id) for x in api.open_orders() if x.asset_id == o["asset_id"]
@@ -345,7 +439,8 @@ def _resolve_unknown(db: sqlite3.Connection, o: Row, api: LiveApi) -> str:
                 ids.add(str(mo.order_id))
     cands = sorted(i for i in ids - known if _matches_intent(o, api.get_order(i)))
     if len(cands) == 1:
-        update_order(db, o["id"], exchange_order_id=cands[0], status="unknown")
+        confirm_order(db, o["id"], cands[0])
+        update_order(db, o["id"], status="unknown")
         return reconcile_order(db, o["id"], api)
     if cands:
         update_order(
@@ -353,13 +448,14 @@ def _resolve_unknown(db: sqlite3.Connection, o: Row, api: LiveApi) -> str:
         )
         return "unknown"
     grace = num_setting("orders.unknown_grace_seconds")
-    if now_sec() - int(o["created_at"]) > grace:
+    if _never_took_effect(db, o, grace):
         update_order(
             db,
             o["id"],
             status="rejected",
             note=f"not found on the exchange after {grace:g}s: it never took effect",
         )
+        db.execute("DELETE FROM meta WHERE key = ?", (_expected_key(o["id"]),))
         return "rejected"
     update_order(db, o["id"], status="unknown")
     return "unknown"
@@ -379,6 +475,7 @@ class SyncReport:
     mismatch_assets: dict[str, str] = field(default_factory=dict)
     # differences explained by trades within the wallet-index lag: not mismatches
     pending: list[str] = field(default_factory=list)
+    stopped: str | None = None  # why this sync turned the kill switch on
 
     @property
     def healthy(self) -> bool:
@@ -412,7 +509,8 @@ def _recently_traded(db: sqlite3.Connection, asset_id: str) -> bool:
 
 def _import_or_compare(
     db: sqlite3.Connection, api: LiveApi, report: SyncReport
-) -> None:
+) -> list[Any]:
+    """Returns the wallet's positions."""
     wallet = api.wallet_positions()
     local = {p["asset_id"]: p for p in get_open_positions(db, False)}
     lag = num_setting("risk.wallet_index_lag_seconds")
@@ -493,6 +591,7 @@ def _import_or_compare(
             )
         else:
             report.mismatch(asset, msg)
+    return wallet
 
 
 def sync_live(db: sqlite3.Connection, api: LiveApi | None = None) -> SyncReport:
@@ -518,10 +617,22 @@ def sync_live(db: sqlite3.Connection, api: LiveApi | None = None) -> SyncReport:
             }
         )
     report.fills_booked = _fill_count(db) - before
+    wallet: list[Any] | None = None
+    open_orders: list[Any] | None = None
     try:
-        _import_or_compare(db, api, report)
+        wallet = _import_or_compare(db, api, report)
+        if bool_setting("live.dedicated_wallet"):
+            open_orders = api.open_orders()
     except Exception as e:  # noqa: BLE001
         report.errors.append(f"wallet: {type(e).__name__}: {e}")
+    report.stopped = check_account(
+        db,
+        now=now_sec(),
+        mismatches=report.mismatch_assets,
+        imported=report.imported,
+        open_orders=open_orders,
+        wallet=wallet,
+    )
     audit(
         db,
         "SYNC",

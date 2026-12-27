@@ -90,6 +90,8 @@ else:
     exposure.live_sources = lambda: ([], [])
     orders.refresh_risk_snapshot = refresh
     rec.live_buy_block_reason = lambda d, asset: None
+    from pmbot.polymarket import access
+    access.trading_problem = lambda: None
     def post(**kw):
         hold()
         with open(home / "sent", "a") as f:

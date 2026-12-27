@@ -329,6 +329,8 @@ class TestTimeouts:
             live_buy(db)
         assert sync_live(db).orders[0]["status"] == "unknown"  # within grace
         set_bot_setting("orders.unknown_grace_seconds", -1)
+        monkeypatch.setattr(reconcile_mod, "MISS_GAP_SECONDS", 0)
+        assert sync_live(db).orders[0]["status"] == "unknown"  # one reading
         assert sync_live(db).orders[0]["status"] == "rejected"
         assert unresolved_orders(db, "live") == []
 
@@ -357,6 +359,8 @@ class TestTimeouts:
         ex.open = [NS(id="ui", asset_id="yes-asset")]
         ex.set_order("ui", status="LIVE", matched=0, size=20, price=0.5)
         set_bot_setting("orders.unknown_grace_seconds", -1)
+        monkeypatch.setattr(reconcile_mod, "MISS_GAP_SECONDS", 0)
+        sync_live(db)
         r = sync_live(db)
         assert r.orders[0]["status"] == "rejected"
         assert r.orders[0]["exchange_order_id"] is None

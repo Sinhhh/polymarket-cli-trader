@@ -237,6 +237,9 @@ def live_account(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(exposure_mod, "live_sources", lambda: ([], []))
     monkeypatch.setattr(orders_mod, "refresh_risk_snapshot", refresh)
     monkeypatch.setattr(reconcile_mod, "live_buy_block_reason", lambda db, asset: None)
+    import pmbot.polymarket.access as access
+
+    monkeypatch.setattr(access, "trading_problem", lambda: None)
 
 
 @pytest.fixture
