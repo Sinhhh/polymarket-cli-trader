@@ -195,6 +195,31 @@ Update every one of these together, or the CLI, REPL, agent and docs drift apart
 `src/pmbot/agent/tools.py` (if the agent exposes it), `README.md`,
 `tests/test_parsing.py`.
 
+## Rules and What Enforces Them
+
+When a mistake happens twice, fix it at the highest level that works:
+architecture, then types, then a check whose error names the fix, then a test,
+and prose only for judgment calls. Add the row here in the same change. A rule
+with no check is kept only by review.
+
+| Rule | Enforced by |
+|---|---|
+| Orders are placed only through `execute_order()` | `tests/test_factory_rules.py` (`order_path`) |
+| The Polymarket SDK is imported only under `polymarket/` | `tests/test_factory_rules.py` (`sdk_boundary`) |
+| Archived CLOB clients are never used | `tests/test_factory_rules.py` (`old_clients`) |
+| pmbot never reads `.claude/` | `tests/test_factory_rules.py` (`claude_folder`) |
+| `arb/` never touches the order path | `tests/test_arb.py` |
+| The paper runtime module imports no order path | `tests/test_paper_runtime.py` |
+| Every numeric setting has a range | `tests/test_setting_ranges.py` |
+| CI covers the oldest Python and runs `scripts/check.py` | `tests/test_factory_repo.py` |
+| The advertised gate count is the real one | `tests/test_factory_repo.py` |
+| SQL stays valid on SQLite 3.37 | CI job with SQLite 3.37 |
+| Ask before a command or file that can reach real money or keys | `.claude/hooks/guard.py` (Claude Code only; not a security boundary) |
+| A change to money paths, prompts or guards is read closely | `scripts/protected_paths.py` (warns, never fails) |
+| Research providers never see the market price | review |
+| Lock order: `order.lock`, `config.lock`, database | review |
+| A signed order is never sent twice | review |
+
 ## Agent Tools
 
 Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,

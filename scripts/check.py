@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 STEPS: list[tuple[str, list[str]]] = [
-    ("lint (ruff)", [PY, "-m", "ruff", "check", "src", "tests", "scripts"]),
+    ("lint (ruff)", [PY, "-m", "ruff", "check", "src", "tests", "scripts", ".claude/hooks"]),
     ("type-check (mypy)", [PY, "-m", "mypy", "src"]),
     ("tests (pytest)", [PY, "-m", "pytest", "-q"]),
     ("CLI smoke test", [PY, "-m", "pmbot.cli.main", "--version"]),
