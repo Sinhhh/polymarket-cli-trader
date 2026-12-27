@@ -14,7 +14,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 STEPS: list[tuple[str, list[str]]] = [
-    ("lint (ruff)", [PY, "-m", "ruff", "check", "src", "tests", "scripts", ".claude/hooks"]),
+    (
+        "lint (ruff)",
+        [PY, "-m", "ruff", "check", "src", "tests", "scripts", ".claude/hooks"],
+    ),
     ("type-check (mypy)", [PY, "-m", "mypy", "src"]),
     ("tests (pytest)", [PY, "-m", "pytest", "-q"]),
     ("CLI smoke test", [PY, "-m", "pmbot.cli.main", "--version"]),
@@ -29,7 +32,9 @@ def _call(argv: list[str]) -> int:
         return 127
 
 
-def run(steps: list[tuple[str, list[str]]] = STEPS, call: Callable[[list[str]], int] = _call) -> int:
+def run(
+    steps: list[tuple[str, list[str]]] = STEPS, call: Callable[[list[str]], int] = _call
+) -> int:
     failed = []
     for name, argv in steps:
         print(f"\n== {name}", flush=True)

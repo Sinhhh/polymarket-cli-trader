@@ -16,11 +16,40 @@ from pathlib import PurePosixPath
 
 LAUNCHERS = {"pmbot", "polymarket-bot", "pmbot.cli.main"}
 # Words that may stand before the program in a shell command.
-WRAPPERS = {"env", "sudo", "nohup", "time", "exec", "command", "xargs", "uv", "run", "timeout", "nice", "python", "python3"}
-WRAPPERS |= {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "$", "poetry", "pipx"}
+WRAPPERS = {
+    "env",
+    "sudo",
+    "nohup",
+    "time",
+    "exec",
+    "command",
+    "xargs",
+    "uv",
+    "run",
+    "timeout",
+    "nice",
+    "python",
+    "python3",
+}
+WRAPPERS |= {
+    "do",
+    "then",
+    "else",
+    "elif",
+    "if",
+    "while",
+    "until",
+    "!",
+    "{",
+    "$",
+    "poetry",
+    "pipx",
+}
 ORDERS = {"buy", "sell", "cancel"}
 SECRETS = re.compile(r"POLYMARKET_PRIVATE_KEY|PM_BOT_LIVE|\.polymarket-bot(?![\w-])")
-ENV_FILE = re.compile(r"(?:^|[\s/'\"=<>])\.env(?!\.example)(?:\.[\w-]+)?(?=$|[\s'\";|&)])")
+ENV_FILE = re.compile(
+    r"(?:^|[\s/'\"=<>])\.env(?!\.example)(?:\.[\w-]+)?(?=$|[\s'\";|&)])"
+)
 
 
 def _segments(line: str) -> list[tuple[list[str], bool]]:
@@ -47,7 +76,12 @@ def _arguments(words: list[str]) -> list[str] | None:
     for i, word in enumerate(words):
         if PurePosixPath(word).name in LAUNCHERS:
             return words[i + 1 :]
-        if not (word.startswith("-") or "=" in word or word.replace(".", "").isdigit() or PurePosixPath(word).name in WRAPPERS):
+        if not (
+            word.startswith("-")
+            or "=" in word
+            or word.replace(".", "").isdigit()
+            or PurePosixPath(word).name in WRAPPERS
+        ):
             return None
     return None
 
@@ -86,7 +120,9 @@ def bash_reason(command: str) -> str | None:
         for words, piped in segments:
             # A quoted script, as in `bash -c '...'`.
             for word in words:
-                script = words[0] in ("bash", "sh", "zsh") and ("pmbot " in word or "polymarket-bot " in word)
+                script = words[0] in ("bash", "sh", "zsh") and (
+                    "pmbot " in word or "polymarket-bot " in word
+                )
                 if script and (reason := bash_reason(word)):
                     return reason
             args = _arguments(words)
@@ -112,7 +148,11 @@ def main() -> int:
     else:
         reason = file_reason(str(tool_input.get("file_path", "")).replace("\\", "/"))
     if reason:
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason}
+        decision = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": reason,
+        }
         print(json.dumps({"hookSpecificOutput": decision}))
     return 0
 

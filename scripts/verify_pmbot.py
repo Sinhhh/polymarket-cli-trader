@@ -52,7 +52,10 @@ class OfflineExchange:
     @property
     def _m(self) -> dict[str, Any]:
         path = Path(os.environ["PM_BOT_HOME"]) / "exchange.json"
-        return {**MARKET, **(json.loads(path.read_text("utf-8")) if path.exists() else {})}
+        return {
+            **MARKET,
+            **(json.loads(path.read_text("utf-8")) if path.exists() else {}),
+        }
 
     def _market(self) -> Any:
         m = self._m
@@ -70,26 +73,54 @@ class OfflineExchange:
             version="v2",
             tags=[NS(label="Weather", slug="weather")],
             events=[NS(id="77", slug="rain-event", title="Rain event")],
-            outcomes=NS(yes=NS(label="Yes", position_id="yes-asset", price=yes), no=NS(label="No", position_id="no-asset", price=1 - yes)),
-            state=NS(
-                active=True, closed=won is not None, accepting_orders=won is None, neg_risk=False,
-                end_date=now + timedelta(days=30), closed_time=now if won else None,
+            outcomes=NS(
+                yes=NS(label="Yes", position_id="yes-asset", price=yes),
+                no=NS(label="No", position_id="no-asset", price=1 - yes),
             ),
-            prices=NS(best_bid=bid, best_ask=ask, last_trade_price=0.5, spread=None, one_day_price_change=0.0),
+            state=NS(
+                active=True,
+                closed=won is not None,
+                accepting_orders=won is None,
+                neg_risk=False,
+                end_date=now + timedelta(days=30),
+                closed_time=now if won else None,
+            ),
+            prices=NS(
+                best_bid=bid,
+                best_ask=ask,
+                last_trade_price=0.5,
+                spread=None,
+                one_day_price_change=0.0,
+            ),
             metrics=NS(volume_num=1e6, volume_24hr=6e4, liquidity_num=1e5),
             trading=NS(
-                minimum_tick_size=0.01, minimum_order_size=5, fees_enabled=True,
-                fee_schedule=NS(rate=m["fee_rate"], exponent=1, taker_only=True, rebate_rate=0),
+                minimum_tick_size=0.01,
+                minimum_order_size=5,
+                fees_enabled=True,
+                fee_schedule=NS(
+                    rate=m["fee_rate"], exponent=1, taker_only=True, rebate_rate=0
+                ),
             ),
-            resolution=NS(source=None, resolution_status="resolved" if won else None, uma_resolution_status=None),
+            resolution=NS(
+                source=None,
+                resolution_status="resolved" if won else None,
+                uma_resolution_status=None,
+            ),
         )
 
     def _event(self) -> Any:
         m = self._market()
         return NS(
-            id="77", slug="rain-event", title="Rain event", description=None, tags=m.tags, markets=[m],
-            schedule=NS(end_date=m.state.end_date), state=NS(active=True, closed=m.state.closed),
-            metrics=NS(volume=1e6, volume_24hr=6e4, liquidity=1e5), trading=NS(neg_risk=False),
+            id="77",
+            slug="rain-event",
+            title="Rain event",
+            description=None,
+            tags=m.tags,
+            markets=[m],
+            schedule=NS(end_date=m.state.end_date),
+            state=NS(active=True, closed=m.state.closed),
+            metrics=NS(volume=1e6, volume_24hr=6e4, liquidity=1e5),
+            trading=NS(neg_risk=False),
         )
 
     @staticmethod
@@ -98,19 +129,37 @@ class OfflineExchange:
 
         return RequestRejectedError("not found", status=404)
 
-    def get_market(self, *, slug: str | None = None, id: str | None = None, url: str | None = None, include_tag: bool = True) -> Any:
+    def get_market(
+        self,
+        *,
+        slug: str | None = None,
+        id: str | None = None,
+        url: str | None = None,
+        include_tag: bool = True,
+    ) -> Any:
         if slug == SLUG or str(id) == "501":
             return self._market()
         raise self._unknown()
 
-    def get_event(self, *, slug: str | None = None, id: str | None = None, url: str | None = None) -> Any:
+    def get_event(
+        self, *, slug: str | None = None, id: str | None = None, url: str | None = None
+    ) -> Any:
         if slug == "rain-event" or str(id) == "77":
             return self._event()
         raise self._unknown()
 
-    def list_markets(self, *, ids: Any = None, condition_ids: Any = None, closed: bool | None = None, **_: Any) -> Any:
+    def list_markets(
+        self,
+        *,
+        ids: Any = None,
+        condition_ids: Any = None,
+        closed: bool | None = None,
+        **_: Any,
+    ) -> Any:
         m = self._market()
-        asked = (ids is None or 501 in ids) and (condition_ids is None or m.condition_id in condition_ids)
+        asked = (ids is None or 501 in ids) and (
+            condition_ids is None or m.condition_id in condition_ids
+        )
         return _Pages([m] if asked and bool(closed) == m.state.closed else [])
 
     def list_events(self, **_: Any) -> Any:
@@ -123,10 +172,13 @@ class OfflineExchange:
         m = self._m
         bids, asks = m["bids"], m["asks"]
         if asset_id == "no-asset":
-            bids, asks = [[round(1 - p, 4), s] for p, s in asks], [[round(1 - p, 4), s] for p, s in bids]
+            bids, asks = [[round(1 - p, 4), s] for p, s in asks], [
+                [round(1 - p, 4), s] for p, s in bids
+            ]
         # The real CLOB lists the best level last on both sides.
         return NS(
-            asset_id=asset_id, timestamp=datetime.now(UTC),
+            asset_id=asset_id,
+            timestamp=datetime.now(UTC),
             bids=[NS(price=str(p), size=str(s)) for p, s in reversed(bids)],
             asks=[NS(price=str(p), size=str(s)) for p, s in reversed(asks)],
         )
@@ -180,11 +232,20 @@ class Session:
         self.home.mkdir(parents=True, exist_ok=True)
         # Built from nothing, so no key, live switch or proxy of the caller gets in.
         env = {
-            "PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "PM_BOT_HOME": str(self.home),
-            "PYTHONPATH": str(self.src), "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8", "NO_COLOR": "1", "TERM": "dumb",
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(self.home),
+            "PM_BOT_HOME": str(self.home),
+            "PYTHONPATH": str(self.src),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "LANG": "C.UTF-8",
+            "NO_COLOR": "1",
+            "TERM": "dumb",
         }
         # cwd matters too: pmbot loads .env from the current directory.
-        return [sys.executable, str(Path(__file__).resolve()), "_child"], {"env": env, "cwd": self.home}
+        return [sys.executable, str(Path(__file__).resolve()), "_child"], {
+            "env": env,
+            "cwd": self.home,
+        }
 
     def _record(self, shown: str, output: str, code: int) -> None:
         self.log.append(f"$ {shown}\n{output.rstrip()}\n[exit {code}]\n")
@@ -192,7 +253,14 @@ class Session:
     def run(self, *args: str) -> tuple[int, str, str]:
         """One command as a script runs it (no terminal): exit code, stdout, stderr."""
         argv, where = self._start()
-        p = subprocess.run([*argv, *args], capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, **where)
+        p = subprocess.run(
+            [*argv, *args],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            **where,
+        )
         self._record("pmbot " + " ".join(args), p.stdout + p.stderr, p.returncode)
         return p.returncode, p.stdout, p.stderr
 
@@ -205,7 +273,10 @@ class Session:
     def refused(self, code: str, *args: str) -> str:
         """The message of a command that must fail with this error code."""
         status, out, err = self.run(*args, "--json")
-        check(status == 1, f"{' '.join(args)} is refused with exit 1, got {status}: {out}{err}")
+        check(
+            status == 1,
+            f"{' '.join(args)} is refused with exit 1, got {status}: {out}{err}",
+        )
         error = json.loads(out)["error"]
         check(error["code"] == code, f"{' '.join(args)} fails with {code}, got {error}")
         return str(error["message"])
@@ -214,7 +285,14 @@ class Session:
         """One command in a real terminal. `talk`: wait for this text, then type that line."""
         argv, where = self._start()
         master, slave = pty.openpty()
-        p = subprocess.Popen([*argv, *args], stdin=slave, stdout=slave, stderr=slave, start_new_session=True, **where)
+        p = subprocess.Popen(
+            [*argv, *args],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            start_new_session=True,
+            **where,
+        )
         os.close(slave)
         seen, start, deadline, waiting = "", 0, time.monotonic() + TIMEOUT, list(talk)
         try:
@@ -226,7 +304,9 @@ class Session:
                 left = deadline - time.monotonic()
                 if left <= 0 or not select.select([master], [], [], left)[0]:
                     wanted = repr(waiting[0][0]) if waiting else "the command to end"
-                    raise CheckFailedError(f"waited {TIMEOUT:g}s for {wanted}; the terminal shows:\n{seen}")
+                    raise CheckFailedError(
+                        f"waited {TIMEOUT:g}s for {wanted}; the terminal shows:\n{seen}"
+                    )
                 try:
                     chunk = os.read(master, 65536)
                 except OSError:  # Linux: the other end is closed
@@ -240,8 +320,15 @@ class Session:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
             os.close(master)
-            self._record(f"pmbot {' '.join(args)}   (terminal)", seen.replace("\r", ""), p.returncode)
-        check(not waiting, f"the terminal never showed {waiting[0][0]!r}:\n{seen}" if waiting else "")
+            self._record(
+                f"pmbot {' '.join(args)}   (terminal)",
+                seen.replace("\r", ""),
+                p.returncode,
+            )
+        check(
+            not waiting,
+            f"the terminal never showed {waiting[0][0]!r}:\n{seen}" if waiting else "",
+        )
         return code, seen
 
     def exchange(self, **changes: Any) -> None:
@@ -274,7 +361,10 @@ def discovery(s: Session) -> None:
     check(SLUG in json.dumps(s.json("search", "rain")), "search finds the market")
     check(s.json("market", SLUG)["slug"] == SLUG, "market opens it by slug")
     code, out, _ = s.run("book", SLUG)
-    check(code == 0 and "51" in out and "49" in out, f"book shows the best bid and ask:\n{out}")
+    check(
+        code == 0 and "51" in out and "49" in out,
+        f"book shows the best bid and ask:\n{out}",
+    )
     s.refused("NOT_FOUND", "market", "no-such-market-anywhere")
     s.refused("INVALID_ARGS", "buy", SLUG)
 
@@ -303,16 +393,28 @@ def paper_trade(s: Session) -> None:
     near(cash(s), 1000 - 51.5 - fee + 30 - 0.48, "cash after the sell")
     s.refused("ORDER_REJECTED", "sell", SLUG, "51", "yes", "--paper", "--yes")
     trades = s.json("trades")
-    check([t["action"] for t in trades] == ["sell", "buy"], f"trades lists both, newest first: {trades}")
+    check(
+        [t["action"] for t in trades] == ["sell", "buy"],
+        f"trades lists both, newest first: {trades}",
+    )
 
 
 def refusals(s: Session) -> None:
     """Orders that must not happen, and leave no trace."""
     code, _, err = s.run("buy", SLUG, "10", "yes")
-    check(code == 1 and "--yes" in err, f"no order without --yes outside a terminal: {err}")
-    s.refused("ORDER_REJECTED", "buy", SLUG, "4", "yes", "--paper", "--yes")  # the minimum is 5
-    s.refused("ORDER_REJECTED", "buy", SLUG, "10", "0.515", "yes", "--paper", "--yes")  # off the tick grid
-    s.refused("ORDER_REJECTED", "buy", SLUG, "300", "yes", "--paper", "--yes")  # over $100 an order
+    check(
+        code == 1 and "--yes" in err,
+        f"no order without --yes outside a terminal: {err}",
+    )
+    s.refused(
+        "ORDER_REJECTED", "buy", SLUG, "4", "yes", "--paper", "--yes"
+    )  # the minimum is 5
+    s.refused(
+        "ORDER_REJECTED", "buy", SLUG, "10", "0.515", "yes", "--paper", "--yes"
+    )  # off the tick grid
+    s.refused(
+        "ORDER_REJECTED", "buy", SLUG, "300", "yes", "--paper", "--yes"
+    )  # over $100 an order
     status, out, err = s.run("buy", SLUG, "10", "yes", "--live", "--yes")
     check(status == 1, f"a live order without a key fails: {out}{err}")
     check(s.json("trades") == [], "no refused order is in the ledger")
@@ -336,16 +438,27 @@ def settings(s: Session) -> None:
     s.refused("ORDER_REJECTED", "buy", SLUG, "10", "yes", "--paper", "--yes")
     status, out, _ = s.run("config", "mandate.max_notional_per_order", "lots", "--json")
     check(status == 1, f"a word is not a cap: {out}")
-    near(s.json("config", "mandate.max_notional_per_order")["mandate.max_notional_per_order"], 4, "the cap")
+    near(
+        s.json("config", "mandate.max_notional_per_order")[
+            "mandate.max_notional_per_order"
+        ],
+        4,
+        "the cap",
+    )
 
 
 def settlement(s: Session) -> None:
     """YES wins: YES pays $1 a share, NO pays nothing."""
     s.json("buy", SLUG, "10", "yes", "--paper", "--yes")  # $5.10 + 0.04×10×0.51×0.49
-    s.json("buy", SLUG, "10", "no", "--paper", "--yes")  # the NO ask is 1 − 0.49: the same cost
+    s.json(
+        "buy", SLUG, "10", "no", "--paper", "--yes"
+    )  # the NO ask is 1 − 0.49: the same cost
     before = 1000 - 2 * (5.10 + 0.09996)
     near(cash(s), before, "cash after both buys")
-    check(s.json("settle")["positions_settled"] == 0, "nothing settles while the market is open")
+    check(
+        s.json("settle")["positions_settled"] == 0,
+        "nothing settles while the market is open",
+    )
     s.exchange(resolved="yes")
     check(s.json("settle")["positions_settled"] == 2, "both positions settle")
     near(cash(s), before + 10, "cash after settlement")
@@ -370,13 +483,33 @@ def repl(s: Session) -> None:
     s.home.mkdir(parents=True, exist_ok=True)
     (s.home / ".env").write_text("# no keys: only skips the first-run setup\n", "utf-8")
     code, seen = s.terminal(
-        [], [("> ", "market no-such-market-anywhere"), ("No Polymarket market found", ""), ("> ", f"/market {SLUG}"), ("Will it rain?", ""), ("> ", "exit")]
+        [],
+        [
+            ("> ", "market no-such-market-anywhere"),
+            ("No Polymarket market found", ""),
+            ("> ", f"/market {SLUG}"),
+            ("Will it rain?", ""),
+            ("> ", "exit"),
+        ],
     )
-    check(code == 0 and "PAPER mode" in seen, f"the prompt starts in paper mode and exits cleanly:\n{seen}")
+    check(
+        code == 0 and "PAPER mode" in seen,
+        f"the prompt starts in paper mode and exits cleanly:\n{seen}",
+    )
 
 
 JOURNEYS: dict[str, Callable[[Session], None]] = {
-    f.__name__: f for f in (discovery, paper_trade, refusals, kill_switch, settings, settlement, confirmation, repl)
+    f.__name__: f
+    for f in (
+        discovery,
+        paper_trade,
+        refusals,
+        kill_switch,
+        settings,
+        settlement,
+        confirmation,
+        repl,
+    )
 }
 
 
@@ -389,7 +522,9 @@ def run_journeys(names: list[str], src: Path, out: Path | None) -> list[str]:
             try:
                 JOURNEYS[name](s)
                 verdict = "PASS"
-            except Exception as e:  # noqa: BLE001: a crash of a journey is a failure of it
+            except (
+                Exception
+            ) as e:  # noqa: BLE001: a crash of a journey is a failure of it
                 failed.append(name)
                 verdict = f"FAIL: {e if isinstance(e, CheckFailedError) else f'{type(e).__name__}: {e}'}"
         print(f"{name}: {verdict}", flush=True)
@@ -405,21 +540,36 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     sub = parser.add_subparsers(dest="do", required=True)
     p = sub.add_parser("run", help="run journeys, each in a new home")
-    p.add_argument("journeys", nargs="*", metavar="journey", help=f"default: all of {', '.join(JOURNEYS)}")
+    p.add_argument(
+        "journeys",
+        nargs="*",
+        metavar="journey",
+        help=f"default: all of {', '.join(JOURNEYS)}",
+    )
     p.add_argument("--out", type=Path, help="write one transcript per journey here")
-    p.add_argument("--src", type=Path, default=ROOT / "src", help="the source tree to run")
+    p.add_argument(
+        "--src", type=Path, default=ROOT / "src", help="the source tree to run"
+    )
     p = sub.add_parser("cli", help="run one pmbot command in a home that you keep")
     p.add_argument("--home", type=Path, required=True)
-    p.add_argument("--answer", help="run in a terminal and type this at the [y/N] question")
+    p.add_argument(
+        "--answer", help="run in a terminal and type this at the [y/N] question"
+    )
     p.add_argument("args", nargs="*")
     p = sub.add_parser("set", help="change the offline exchange of a home")
     p.add_argument("--home", type=Path, required=True)
-    p.add_argument("changes", nargs="+", metavar="key=json", help=f"keys: {', '.join(MARKET)}")
+    p.add_argument(
+        "changes", nargs="+", metavar="key=json", help=f"keys: {', '.join(MARKET)}"
+    )
     a = parser.parse_args(argv)
     if a.do == "run":
         if unknown := [j for j in a.journeys if j not in JOURNEYS]:
             parser.error(f"no such journey: {', '.join(unknown)}")
-        return 1 if run_journeys(a.journeys or list(JOURNEYS), a.src.resolve(), a.out) else 0
+        return (
+            1
+            if run_journeys(a.journeys or list(JOURNEYS), a.src.resolve(), a.out)
+            else 0
+        )
     if a.home.resolve() == (Path.home() / ".polymarket-bot").resolve():
         parser.error("that is the real data folder: use a throwaway --home")
     s = Session(a.home.resolve())

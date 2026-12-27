@@ -28,9 +28,16 @@ def flagged(changed: list[str]) -> list[str]:
 
 
 def main(base: str) -> int:
-    diff = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], capture_output=True, text=True, check=True)
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     for path in flagged(diff.stdout.splitlines()):
-        print(f"::warning file={path}::Protected path, read this change closely before merging.")
+        print(
+            f"::warning file={path}::Protected path, read this change closely before merging."
+        )
     return 0
 
 
