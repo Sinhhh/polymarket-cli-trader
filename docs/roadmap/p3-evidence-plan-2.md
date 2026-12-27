@@ -320,7 +320,12 @@ larger change; it can come after this epoch.
    `autonomy.evidence_plan` yet.
    *Changed on 2026-12-27:* the second rehearsal did not wait for step 1. It runs on a
    server with a new paper account of its own (0.13.1, the settings of §2). The first one
-   goes on unchanged elsewhere and is still reviewed.
+   was stopped by the user the same day and reviewed then, for stability only: 16 cycles,
+   14 ok and 2 partial, no crash and no anomaly shown. The last two were
+   partial: its checkout had been updated to a version without the free model it was set
+   to, so one held market could not be researched, and its exit waited as designed. The
+   clock of that computer was also 54 s ahead. Under three days, daytime only, on 0.11.6
+   for most of it: it does not replace any of the 7 days of step 3.
 3. **Second rehearsal, at least 7 days:** no anomaly, no unexplained refusal, the count
    of §4, the measured cost of a run, the Tavily credits used, how many entries the
    category limit refused, and at which hours research and entries happened. Counts only:
