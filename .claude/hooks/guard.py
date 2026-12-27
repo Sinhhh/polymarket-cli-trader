@@ -86,9 +86,9 @@ def bash_reason(command: str) -> str | None:
         for words, piped in segments:
             # A quoted script, as in `bash -c '...'`.
             for word in words:
-                if " " in word and ("pmbot " in word or "polymarket-bot " in word) and words[0] in ("bash", "sh", "zsh"):
-                    if reason := bash_reason(word):
-                        return reason
+                script = words[0] in ("bash", "sh", "zsh") and ("pmbot " in word or "polymarket-bot " in word)
+                if script and (reason := bash_reason(word)):
+                    return reason
             args = _arguments(words)
             if args is not None and (reason := _pmbot_reason(args, piped)):
                 return reason
