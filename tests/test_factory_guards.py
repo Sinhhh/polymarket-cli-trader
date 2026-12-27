@@ -61,6 +61,7 @@ def test_the_hook_asks_before(command: str) -> None:
         "pmbot help buy",
         "pmbot buy m yes 10 --paper",
         "pmbot kill stop now",
+        "python3 scripts/verify_pmbot.py cli --home /tmp/h -- buy will-it-rain 10 yes --paper --yes",
         "pmbot config",
         "pmbot portfolio",
         "ls src/pmbot",
