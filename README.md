@@ -636,7 +636,7 @@ Remove the cron entry first: the lock keeps two cycles from running at once, but
 | Heartbeat | `PM_BOT_HEARTBEAT_URL` | Called (GET, no data) after every cycle that ran. A dead-man service of your choice alerts you when the calls stop. Set it to one hour, with one hour of grace |
 | Telegram | `PM_BOT_TELEGRAM_TOKEN`, `PM_BOT_TELEGRAM_CHAT` | One message when a problem starts, one when it is over, and a daily summary |
 
-Problems: a failed, blocked or crashed cycle, degraded mode, an anomaly, the circuit breaker, the kill switch, a failed backup, and a held position without a usable review for 6 hours. Messages hold no key, address, amount or P&L. A message that could not be delivered is sent again at the next cycle. An alert that fails never changes a cycle or its exit code. pmbot takes no command over Telegram. Check with `pmbot notify --test`; mute Telegram with `pmbot config runtime.alerts false`.
+Problems: a failed, blocked or crashed cycle, degraded mode, an anomaly, the circuit breaker, the kill switch, a failed backup, blocked research, and a held position without a usable review for 6 hours. Two faults that often pass by themselves are told only at the third cycle in a row: research runs that fail or do not start because the provider is busy (a cycle that had nothing to research is passed over), and an exchange clock that cannot be read. The daily summary counts cycles, orders, research runs, LLM calls, searches and tokens. Messages hold no key, address, amount or P&L. A message that could not be delivered is sent again at the next cycle. An alert that fails never changes a cycle or its exit code. pmbot takes no command over Telegram. Check with `pmbot notify --test`; mute Telegram with `pmbot config runtime.alerts false`.
 
 **3. Clock.** With autonomy on, each cycle compares the machine's clock with the exchange's. More than 30 seconds apart, no position is opened until it is right again; exits still run. Turn on time synchronisation (`timedatectl set-ntp true`).
 
@@ -722,6 +722,8 @@ Exit codes:
 - data progress, as counts only (no score, so looking does not count as a read): resolved markets in the active research mode against the minimum sample (30), how many await resolution, A/B pairs sampled and scored, and when the next recorded read (`backtest --mode ab --record`) is due.
 
 Set `research.daily_limit`, `research.max_llm_calls_per_day` and `research.max_web_searches_per_day` explicitly before a long run: they are the runtime's only spend. A research run that fails is charged its worst case. An account error (no credentials, a rejected key, no credit) stops research for the scan instead and is charged nothing. A string of failures can therefore use up the day's caps without much real spend. The cycle's scan step reports `research_failed` with the first reason, and `run --status` lists today's failures with their reasons.
+
+`run --status` also shows the tokens used today, what a fully counted research run used on average over 7 days (multiply by your model's price for its cost), and where the markets of the last 7 days' scans went: how many were fetched, left out and why, and eligible, and their categories. The counts of each cycle are kept in the database (`runs.steps_json`, `detail`).
 
 ## Scripting & Parallel Use
 

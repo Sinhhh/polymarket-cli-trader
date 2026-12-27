@@ -259,6 +259,132 @@ def test_a_cycle_killed_halfway_is_told_by_the_next(
     assert "#1" in server.texts[0] and "crashed" in server.texts[0]
 
 
+def counted(name: str, warning: str | None = None, **counts: int) -> Any:
+    return (name, lambda db: counts | ({"warning": warning} if warning else {}))
+
+
+def scan_step(ok: int, failed: int = 0, not_started: int = 0) -> Any:
+    return counted(
+        "scan", researched=ok, research_failed=failed, not_started=not_started
+    )
+
+
+BAD = scan_step(5, failed=5)  # half: not degraded
+
+
+def test_research_that_keeps_failing_is_told_at_the_third_cycle(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_bot_setting("autonomy.paper", True)
+    for _ in range(2):
+        cycle(db, monkeypatch, BAD)
+    assert server.texts == []  # one bad hour or two is in the daily summary
+    for _ in range(4):
+        cycle(db, monkeypatch, BAD)
+    (text,) = server.texts
+    assert "5 failed" in text and "of 10" in text
+    cycle(db, monkeypatch, scan_step(10))
+    assert len(server.texts) == 2 and "Over" in server.texts[1]
+
+
+def test_failures_that_come_and_go_are_not_told(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for _ in range(4):
+        cycle(db, monkeypatch, BAD)
+        cycle(db, monkeypatch, BAD)
+        cycle(db, monkeypatch, scan_step(10))
+    assert server.texts == []
+
+
+def test_a_cycle_with_nothing_to_research_decides_nothing(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The day's budget is used up, or every report is fresh."""
+    nothing = scan_step(0)
+    for s in (BAD, nothing, BAD, nothing, nothing):
+        cycle(db, monkeypatch, s)
+    assert server.texts == []
+    cycle(db, monkeypatch, BAD)
+    assert len(server.texts) == 1
+    cycle(db, monkeypatch, nothing)
+    assert len(server.texts) == 1  # not over
+
+
+@pytest.mark.parametrize("failed", [1, 0])
+def test_a_busy_provider_that_starts_nothing_is_told(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch, failed: int
+) -> None:
+    set_bot_setting("autonomy.paper", True)
+    for _ in range(3):
+        cycle(
+            db,
+            monkeypatch,
+            counted("held_refresh", refreshed=0, failed=failed, not_started=2),
+            scan_step(0, not_started=16),
+        )
+    (text,) = server.texts
+    assert "18 not started" in text and f"{failed} failed" in text
+    assert f"of {18 + failed}" in text
+
+
+@pytest.mark.parametrize("autonomy", [True, False])
+def test_blocked_research_is_told_at_once(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch, autonomy: bool
+) -> None:
+    set_bot_setting("autonomy.paper", autonomy)
+
+    def blocked(db: Any) -> dict[str, int]:
+        steps.current().research_blocked = "credit limit reached"
+        return {"research_blocked": 1}
+
+    for _ in range(4):
+        cycle(db, monkeypatch, ("scan", blocked))
+    (text,) = server.texts
+    assert text.count("credit limit reached") == 1
+
+
+def test_a_clock_that_stays_unread_is_told(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_bot_setting("autonomy.paper", True)
+
+    def down() -> float:
+        raise OSError("no route")
+
+    monkeypatch.setattr(clock, "exchange_time", down)
+    step_ = ("reconcile", run_mod.step_reconcile)
+    for _ in range(2):
+        cycle(db, monkeypatch, step_)
+    assert server.texts == []
+    cycle(db, monkeypatch, step_)
+    assert "clock" in server.texts[0]
+    monkeypatch.setattr(clock, "exchange_time", time.time)
+    cycle(db, monkeypatch, step_)
+    assert len(server.texts) == 2 and "Over" in server.texts[1]
+
+
+def test_the_summary_says_what_research_used(
+    db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pmbot.research.roles import record_usage
+    from pmbot.research.types import Usage
+
+    used = Usage(llm_calls=1, web_searches=2, input_tokens=9_000, output_tokens=1_500)
+    for _ in range(2):
+        record_usage(db, "m", "single", used, 1, "measured")
+    record_usage(db, "m", "single", Usage(2, 2), None, "worst_case", "boom")
+    record_usage(db, "m", "single", Usage(), None, "rejected", "no credit")
+    cycle(db, monkeypatch)
+    now = time.time()
+    monkeypatch.setattr(notify.time, "time", lambda: now + 86_400)
+    cycle(db, monkeypatch)
+    (text,) = server.texts
+    assert "4 LLM calls" in text and "6 searches" in text
+    assert "18,000 in" in text and "3,000 out" in text
+    assert "1 run without a full count" in text
+
+
 def test_one_summary_a_day_counts_only(
     db: Any, server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:

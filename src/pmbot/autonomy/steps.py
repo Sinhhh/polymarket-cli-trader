@@ -279,6 +279,7 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
             ctx.clock_skew = clock.skew()
         except Exception as e:  # noqa: BLE001 — the order path has checks of its own
             warnings.append(f"the exchange's clock was not read ({type(e).__name__})")
+            out["clock_unread"] = 1  # ops.notify tells when this lasts
         if why := clock_problem(ctx):
             warnings.append(why)
     if warnings:

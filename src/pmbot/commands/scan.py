@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -11,9 +12,10 @@ from typing import Any
 from ..cli.parse_args import ParsedArgs
 from ..db import now_sec
 from ..db.repo import insert_alert, latest_edges
+from ..eval.clusters import cluster_key
 from ..history.events import record_scan_signal
 from ..history.store import history_enabled
-from ..polymarket.categories import no_entry_reason
+from ..polymarket.categories import OTHER, no_entry_reason
 from ..polymarket.fresh import fresh_markets
 from ..polymarket.normalize import is_tradable, market_probability
 from ..polymarket.public import list_top_markets
@@ -86,10 +88,14 @@ class ScanResult:
     budget_exhausted: bool = False
     # Why research stopped for this scan (an account error), or None.
     research_blocked: str | None = None
+    # Markets left alone because the provider was busy.
     not_started: int = 0
-    untagged: int = (
-        0  # markets left out because their tags could not be read  # markets left alone because the provider was busy
-    )
+    # Markets left out because their tags could not be read.
+    untagged: int = 0
+    # Where the fetched markets went, each counted once (`_funnel`), and the
+    # categories of the eligible ones.
+    funnel: dict[str, int] = field(default_factory=dict)
+    categories: dict[str, int] = field(default_factory=dict)
     # The candidate markets by id, for the runtime's entries (roadmap v0.11).
     markets: dict[str, PmMarket] = field(
         default_factory=dict, repr=False, metadata={"json": False}
@@ -134,43 +140,69 @@ def run_scan(
     )
     candidates = []
     blocked: list[dict[str, str]] = []
-    untagged = 0
+    # Counted in the order of the checks: a market falls at the first it fails.
+    funnel = dict.fromkeys(
+        (
+            "fetched",
+            "not_tradable",
+            "other_category",
+            "price",
+            "timing",
+            "crypto_price",
+            "untagged",
+        ),
+        0,
+    )
     gate_now = now_sec()
     for m in list_top_markets(
         limit=limit * 2, min_liquidity=min_liquidity, end_date_max=end_max
     ):
+        funnel["fetched"] += 1
         p = market_probability(m)
+        if not is_tradable(m):
+            funnel["not_tradable"] += 1
+            continue
+        if not _matches_category(m, category):
+            funnel["other_category"] += 1
+            continue
         # Near-certain markets have no room for edge.
-        if (
-            is_tradable(m)
-            and _matches_category(m, category)
-            and p is not None
-            and 0.03 <= p <= 0.97
-        ):
-            # Pre-event gate: no research, and no edge from an older report, once
-            # the result may be public (in play, past the end, result proposed).
-            timing = market_timing(m, gate_now)
-            if not timing.research_allowed:
-                blocked.append(
-                    {
-                        "market": m.slug or m.id,
-                        "reason": f"{timing.status}: {timing.reason}",
-                    }
-                )
-                continue
-            # Before research, so that it costs nothing and takes no place.
-            if why := no_entry_reason(m.asks_crypto_price):
-                untagged += m.asks_crypto_price is None
-                blocked.append({"market": m.slug or m.id, "reason": why})
-                continue
-            candidates.append(m)
+        if p is None or not 0.03 <= p <= 0.97:
+            funnel["price"] += 1
+            continue
+        # Pre-event gate: no research, and no edge from an older report, once
+        # the result may be public (in play, past the end, result proposed).
+        timing = market_timing(m, gate_now)
+        if not timing.research_allowed:
+            funnel["timing"] += 1
+            blocked.append(
+                {
+                    "market": m.slug or m.id,
+                    "reason": f"{timing.status}: {timing.reason}",
+                }
+            )
+            continue
+        # Before research, so that it costs nothing and takes no place.
+        if why := no_entry_reason(m.asks_crypto_price):
+            funnel["untagged" if m.asks_crypto_price is None else "crypto_price"] += 1
+            blocked.append({"market": m.slug or m.id, "reason": why})
+            continue
+        candidates.append(m)
+    funnel["over_limit"] = max(0, len(candidates) - limit)
     candidates = candidates[:limit]
+    funnel |= {
+        "eligible": len(candidates),
+        "events": len({cluster_key(m.id, m.event_id) for m in candidates}),
+        "fresh_report": 0,
+        "over_budget": 0,
+    }
     observed_by = now_sec()  # the quotes below were fetched by now
     record = history_enabled()
     result = ScanResult(
         scanned=len(candidates),
         skipped=blocked,
-        untagged=untagged,
+        untagged=funnel["untagged"],
+        funnel=funnel,
+        categories=dict(Counter(m.category or OTHER for m in candidates).most_common()),
         markets={m.id: m for m in candidates},
     )
 
@@ -186,6 +218,7 @@ def run_scan(
         why = cache_stale_reason(cached, market_probability(m)) if cached else None
         if cached and why is None:
             reports[m.id] = cached
+            funnel["fresh_report"] += 1
         elif not cache_only:
             to_research.append(m)
         elif cached and why:
@@ -223,6 +256,8 @@ def run_scan(
         result.budget_exhausted = (
             result.research_blocked is None and not result.not_started
         )
+        if result.budget_exhausted:
+            funnel["over_budget"] = len(to_research) - budget
         for m in to_research[budget:]:
             old = latest_report(db, m.id)
             if old:
