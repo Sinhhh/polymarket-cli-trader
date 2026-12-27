@@ -215,6 +215,7 @@ with no check is kept only by review.
 | The advertised gate count is the real one | `tests/test_factory_repo.py` |
 | SQL stays valid on SQLite 3.37 | CI job with SQLite 3.37 |
 | Ask before a command or file that can reach real money or keys | `.claude/hooks/guard.py` (Claude Code only; not a security boundary) |
+| The CLI works as a user meets it (trade, refuse, kill, settle, confirm) | `scripts/verify_pmbot.py`, run by `tests/test_verify_pmbot.py` |
 | A change to money paths, prompts or guards is read closely | `scripts/protected_paths.py` (warns, never fails) |
 | Research providers never see the market price | review |
 | Lock order: `order.lock`, `config.lock`, database | review |
@@ -248,6 +249,8 @@ connection is not covered: an egress firewall is the remedy where it matters.
   shipped with the package.
 - **`.claude/skills/pmbot/` explains how to operate pmbot**: commands, the
   safety checklist, how to read results. It is not developer documentation.
+- **`.claude/skills/verify-pmbot/` explains how to prove a change works** by
+  driving the real CLI offline, before a pull request.
 - **`AGENTS.md` and `docs/architecture/` explain how to develop pmbot**:
   structure, invariants, conventions, exchange facts verified against the SDK.
 - **`docs/references/` records audits of external repositories**, and
