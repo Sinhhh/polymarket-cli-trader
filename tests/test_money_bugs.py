@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ BUDGET = "test_a_buy_never_spends_more_than_its_budget"
 NOTIONAL = "test_an_order_within_the_notional_cap_is_the_largest_one"
 GROWTH = "test_no_other_size_grows_wealth_faster_than_full_kelly"
 LIMITS = "test_a_kelly_size_respects_every_limit"
+DEARER = "test_a_dearer_level_is_bought_only_for_its_own_edge"
 NO_EDGE = "test_nothing_is_bought_without_an_edge"
 LEDGER = "test_cash_and_positions_are_what_the_trades_add_up_to"
 
@@ -43,7 +45,7 @@ BUGS = [
     # The size is right, but its fee is left out of what it costs.
     (LIMITS, "risk/kelly.py", "dollars=round(est.gross_cost + fee_total, 2)", "dollars=round(est.gross_cost, 2)"),
     # Dearer levels are bought although their own edge is gone.
-    (LIMITS, "risk/kelly.py", "if net.price <= worst + 1e-9]", "if raw.price <= worst + 1e-9]"),
+    (DEARER, "risk/kelly.py", "if net.price <= worst + 1e-9]", "if raw.price <= worst + 1e-9]"),
     (LIMITS, "risk/kelly.py", "target = n_full * multiplier * liquidity_haircut", "target = n_full * liquidity_haircut"),
     (NO_EDGE, "risk/kelly.py", "    if top_edge < min_edge:", "    if top_edge < min_edge - 0.05:"),
     (LEDGER, "trading/bankroll.py", "+ realized_open - fees - exposure", "- fees - exposure"),
@@ -73,7 +75,8 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[tuple[str, s
 @pytest.mark.parametrize("bug", BUGS, ids=lambda b: f"{b[1]}: {b[3]}")
 def test_the_property_catches_its_bug(bug: tuple[str, str, str, str], runs: dict[tuple[str, str, str, str], Future[tuple[int, str]]]) -> None:
     code, out = runs[bug].result()
-    assert code == 1 and "Falsifying example" in out, out
+    # Hypothesis found the input: the test did not just fail to start.
+    assert code == 1 and re.search("Falsifying example|Failing test case", out), out
 
 
 def test_every_property_has_a_planted_bug() -> None:

@@ -221,6 +221,28 @@ def test_a_kelly_size_respects_every_limit(
 
 
 @money
+@given(
+    q=st.integers(400, 950).map(lambda n: n / 1000),
+    min_edge=st.integers(10, 200).map(lambda n: n / 1000),
+    band=st.integers(0, 60).map(lambda n: n / 1000),
+    fee=fees,
+)
+def test_a_dearer_level_is_bought_only_for_its_own_edge(q: float, min_edge: float, band: float, fee: FeeParams) -> None:
+    """The second level is worth its price before fees, by `band`. Independent random
+    books almost never land where only the fee decides, so this one aims there."""
+    second = round(q - min_edge - band, 3)
+    assume(second >= 0.11)
+    first = round(second - 0.1, 3)
+    k = kelly_on_books(
+        model_prob=q, yes_asks=[BookLevel(first, 10), BookLevel(second, 1e6)], no_asks=[], bankroll=100_000, multiplier=1, max_position_pct=1,
+        min_edge=min_edge, fee=fee,
+    )  # fmt: skip
+    margin = band - float(exact_fee(fee, 1, second))
+    assume(abs(margin) > 1e-6)
+    assert (k.shares > 10) == (margin > 0)
+
+
+@money
 @given(q=probs, ask=prices, fee=fees, bankroll=st.integers(1, 100_000))
 def test_nothing_is_bought_without_an_edge(q: float, ask: float, fee: FeeParams, bankroll: int) -> None:
     assume(q <= ask)
