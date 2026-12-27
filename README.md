@@ -349,6 +349,12 @@ Independently, at the single order chokepoint (`src/pmbot/trading/orders.py`): t
 
 The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the agent's `place_order`): `execute_order` re-sizes on fresh books and the current bankroll, re-runs the six checks, requires a still-valid research report and the user's approval, and refuses (never shrinks) a larger order. The cap is per position: shares already held on that side of the market count against it. Manual `buy`/`sell` keep a user-chosen size, bounded by the mandate caps.
 
+**Live orders and crashes.** pmbot signs a live order, stores its exchange id, and only then sends it. If the process dies or the answer is lost, `sync` asks the exchange for exactly that id and books what happened once; the order is never sent again. Right before the send, the exposure cap, the free cash and, for AI orders, the position limits are checked again, counting orders placed since.
+
+A live buy is also refused while Polymarket has the account in closed-only mode, or its location check says trading is blocked or cannot be read. That check sees the address of the machine; whether *you* may trade is yours to know.
+
+**Automatic kill switch.** `sync` turns it on when an order's outcome stays unknown, or the ledger and the wallet disagree on a token, in every sync over 10 minutes, and for what `live.dedicated_wallet` and `live.max_total_loss` describe. It runs before a live buy or by hand: nothing watches the account in between. Only `pmbot resume` turns the switch off, and a problem that is still there turns it on again.
+
 ### Known Limitations
 
 - Markets that ask for a crypto price (tag `Crypto Prices`) are left out of `scan` and refused for AI buys, because pmbot does not see that price. So is a market whose tags are missing or cannot be read. Other crypto markets are not affected, and `analyze` still reports on any market. Should Polymarket drop or rename that tag, `Crypto` together with a tag of the price series (`Hit Price`, `Up or Down`, `Multi Strikes`, `Recurring`, `Price Milestone`, `Price Comparison`) still gives such a market away; if all of them changed at once, nothing would.
@@ -953,8 +959,10 @@ Two commands can write different settings at the same time and both changes are 
 | `risk.max_book_age_seconds` | `30` | An order book older than this is not used to size |
 | `risk.max_snapshot_age_seconds` | `300` | A risk snapshot older than this never approves a buy |
 | `risk.wallet_index_lag_seconds` | `300` | Live buys this recent count toward total exposure even before the wallet shows them |
-| `orders.unknown_grace_seconds` | `120` | `sync` marks an order whose submission timed out as rejected once the exchange shows no trace of it after this long |
+| `orders.unknown_grace_seconds` | `120` | `sync` marks an order whose submission timed out as rejected once the exchange shows no trace of it after this long, in two readings at least 30 seconds apart |
 | `orders.max_sync_age_seconds` | `600` | A live buy needs a clean `sync` at most this old |
+| `live.dedicated_wallet` | `false` | Set it to `true` when only pmbot uses the wallet: `sync` then turns the kill switch on when it finds an open order or a position pmbot did not make |
+| `live.max_total_loss` | `0` | Dollars. `sync` turns the kill switch on when the live account has lost this in all, open positions at their current value (0 = off) |
 | `orders.auto_sync` | `true` | A live buy runs `sync` itself when the last one is too old or not clean (off: the buy is refused instead) |
 | `risk.max_quote_gap` | `0.02` | Warn when the Gamma quote and the CLOB best ask differ by more |
 | `shadow.enabled` | `true` | Open a shadow position for every `analyze` decision that passes the gates (needs `history.enabled`) |

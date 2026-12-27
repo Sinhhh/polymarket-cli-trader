@@ -160,6 +160,15 @@ backtesting, and a conversational agent. Python 3.11+.
   then too. Every write goes through `set_bot_setting`/`change_setting`, which
   re-read the file under `config.lock`. A new setting is guarded unless it is
   added to `UNGUARDED`; guarded ones are written under `order.lock`.
+- **A live order is signed, its id is stored (`reconcile.expect_order`), then it is
+  sent**: the `before_send` hook of `polymarket/trading.py`. Never send first, and
+  never send a signed order again. `order_hash` returns an id only if the signature
+  confirms it. An expected id the exchange does not know is not proof: `sync` also
+  searches, and rejects the order only at a second reading (`MISS_GAP_SECONDS`).
+  That the exchange's id equals the hash is **not yet verified with a real order**
+  (`ORDER_ID_MISMATCH` audits).
+- `risk/live_guard.py` turns the kill switch on after a sync and never off. A reading
+  that failed concludes nothing there; in `polymarket/access.py` it refuses the BUY.
 - The kill switch is the `KILL` file (`risk/mandate.py`), read with
   `kill_switch_on()`; anything that cannot be read counts as on. The older
   `mandate.kill_switch` setting still turns it on.

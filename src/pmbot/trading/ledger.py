@@ -430,6 +430,16 @@ def unresolved_orders(
     return [dict(r) for r in db.execute(sql, params).fetchall()]
 
 
+def live_buys_since(db: sqlite3.Connection, ref: int) -> float:
+    """Dollars live BUYs recorded after order `ref` may have cost, at their bounds."""
+    v = db.execute(
+        "SELECT COALESCE(SUM(requested_shares * bound), 0) FROM orders"
+        " WHERE mode = 'live' AND action = 'buy' AND status != 'rejected' AND id > ?",
+        (ref,),
+    ).fetchone()[0]
+    return float(v)
+
+
 def unresolved_buy_worst_case(db: sqlite3.Connection, mode: str) -> float:
     """Dollars an unresolved BUY could have committed: its full size at its bound."""
     return sum(

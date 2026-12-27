@@ -58,6 +58,8 @@ def handle_sync(a: ParsedArgs, db: sqlite3.Connection, paper: bool) -> CommandRe
         )
     for e in r.errors:
         lines.append(c.red(f"  Error: {e}"))
+    if r.stopped:
+        lines.append(c.red(f"  ■ Kill switch ON — {r.stopped}"))
     lines.append(
         c.green("  Ledger matches the exchange.")
         if r.healthy
