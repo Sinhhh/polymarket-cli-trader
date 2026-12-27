@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
 from polymarket import PublicClient
-from polymarket.errors import RequestRejectedError, UserInputError
+from polymarket.errors import RequestRejectedError, TransportError, UserInputError
 
 from .input import parse_market_ref
 from .normalize import (
@@ -326,6 +326,7 @@ class MarketFetch:
     error: str | None = (
         None  # an API failure: `missing` then says nothing about the markets
     )
+    no_answer: bool = False  # the error was the network's, not an answer
 
 
 def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:
@@ -354,6 +355,7 @@ def fetch_markets_by_ids(ids: list[str], *, closed: bool | None) -> MarketFetch:
                     out.markets[m.id] = m
     except Exception as err:  # noqa: BLE001 — reported to the caller
         out.error = f"{type(err).__name__}: {err}"[:200]
+        out.no_answer = isinstance(err, (TransportError, OSError))
     out.missing = [str(i) for i in dict.fromkeys(ids) if str(i) not in out.markets]
     return out
 

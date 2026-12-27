@@ -640,6 +640,8 @@ Problems: a failed, blocked or crashed cycle, degraded mode, an anomaly, the cir
 
 **3. Clock.** With autonomy on, each cycle compares the machine's clock with the exchange's. More than 30 seconds apart, no position is opened until it is right again; exits still run. Turn on time synchronisation (`timedatectl set-ntp true`).
 
+The first two reads of a cycle, this clock and the outcomes of closed markets, wait out a short network failure: up to two more tries, 5 and then 15 seconds later. `run --status` shows `network_retries` on the step when that happened. Without an answer after the third try nothing changes from before: an unread clock is a warning, and unread outcomes make the cycle partial, so no position is opened in it or in the next one. Orders are never sent again.
+
 **4. Backups.** Once a day (UTC) the database is copied to `~/.polymarket-bot/backups/`, checked, and the last `runtime.backup_keep` (14) are kept. They are on the same disk, and hold neither `.env`, `config.json` nor the order-book snapshots: copy the folder elsewhere if you need to survive a lost disk.
 
 **5. Moving or updating.** Stop the timer first (`systemctl --user stop pmbot-run.timer`) and wait until `pmbot run --status` says idle. To move, copy `~/.polymarket-bot` to the new machine and **never start the old one again**: the lock works on one machine only, and two copies of one account drift apart. To go back after an update, check out the earlier version; a database that was migrated needs its backup too.

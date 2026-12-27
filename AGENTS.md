@@ -41,6 +41,7 @@ backtesting, and a conversational agent. Python 3.11+.
   read is due, and its calculation).
 - `src/pmbot/ops/` — unattended operation (v0.12): `notify.py` (heartbeat, Telegram,
   `after_cycle`), `clock.py` (skew against the exchange), `backup.py` (daily copy).
+  `utils/network.py` retries a cycle's first two reads; never use it for an order.
   `deploy/` holds the systemd units.
 - `src/pmbot/trading/` — `orders.py` (`execute_order` = `prepare_order` +
   `commit_prepared`, the single order chokepoint), `bankroll.py` and `liquidation.py` (sell-side VWAP from a book,

@@ -40,6 +40,7 @@ from ..trading.orders import (
     prepare_order,
 )
 from ..utils.bot_config import bool_setting, num_setting
+from ..utils.network import NO_ANSWER, TRIES, read_patiently
 from .epochs import start_problem, sync_epoch
 from .reconcile import ReconcileResult, find_anomalies, reconcile
 
@@ -276,9 +277,14 @@ def step_reconcile(db: sqlite3.Connection) -> dict[str, int]:
         warnings.append(f"{len(r.anomalies)} anomaly(ies): {r.anomalies[0].detail}")
     if autonomy_on():
         try:
-            ctx.clock_skew = clock.skew()
+            ctx.clock_skew, retries = read_patiently(clock.skew)
+            if retries:
+                out["network_retries"] = retries
         except Exception as e:  # noqa: BLE001 — the order path has checks of its own
-            warnings.append(f"the exchange's clock was not read ({type(e).__name__})")
+            tries = f", {TRIES} tries" if isinstance(e, NO_ANSWER) else ""
+            warnings.append(
+                f"the exchange's clock was not read ({type(e).__name__}{tries})"
+            )
             out["clock_unread"] = 1  # ops.notify tells when this lasts
         if why := clock_problem(ctx):
             warnings.append(why)
