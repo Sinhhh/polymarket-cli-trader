@@ -43,7 +43,10 @@ def order_path(rel: str, source: str) -> list[str]:
             used.add(node.attr)
         elif isinstance(node, ast.ImportFrom):
             used |= {a.name for a in node.names}
-    return [f"{rel}: uses {n}; go through trading.orders.execute_order()" for n in sorted(used & ORDER_CALLS)]
+    return [
+        f"{rel}: uses {n}; go through trading.orders.execute_order()"
+        for n in sorted(used & ORDER_CALLS)
+    ]
 
 
 def sdk_boundary(rel: str, source: str) -> list[str]:
@@ -54,7 +57,11 @@ def sdk_boundary(rel: str, source: str) -> list[str]:
         for module, names in _imports(source)
         if module.split(".")[0] == "polymarket"
         # orders.py reads the SDK's error types to tell a refusal from a timeout.
-        and not (rel == "trading/orders.py" and module == "polymarket" and names == ["errors"])
+        and not (
+            rel == "trading/orders.py"
+            and module == "polymarket"
+            and names == ["errors"]
+        )
     ]
 
 
@@ -70,14 +77,20 @@ def claude_folder(rel: str, source: str) -> list[str]:
     return [
         f"{rel}: names .claude/, which pmbot never reads; put runtime prompts in research/"
         for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"\.claude(/|$)", node.value)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.search(r"\.claude(/|$)", node.value)
     ]
 
 
 Rule = Callable[[str, str], list[str]]
 
 VIOLATIONS: list[tuple[Rule, str, str]] = [
-    (order_path, "commands/x.py", "from ..polymarket.trading import place_market_order"),
+    (
+        order_path,
+        "commands/x.py",
+        "from ..polymarket.trading import place_market_order",
+    ),
     (order_path, "agent/x.py", "trading.place_limit_order(asset_id='a')"),
     (sdk_boundary, "research/x.py", "from polymarket import PublicClient"),
     (sdk_boundary, "trading/orders.py", "from polymarket import SecureClient"),
@@ -95,7 +108,11 @@ def test_the_rule_catches_a_violation(rule: Rule, rel: str, source: str) -> None
 def test_the_source_obeys(rule: Rule) -> None:
     files = sorted(SRC.rglob("*.py"))
     assert files
-    problems = [p for f in files for p in rule(f.relative_to(SRC).as_posix(), f.read_text("utf-8"))]
+    problems = [
+        p
+        for f in files
+        for p in rule(f.relative_to(SRC).as_posix(), f.read_text("utf-8"))
+    ]
     assert not problems, "\n".join(problems)
 
 

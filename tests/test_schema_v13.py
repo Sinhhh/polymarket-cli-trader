@@ -263,12 +263,14 @@ def test_kill_9_during_the_migration_leaves_v12(tmp_path: Path) -> None:
     old = make_v12(tmp_path / "bot.db")
     position(old)
     before = shape(old)
-    p = _py(f"""
+    p = _py(
+        f"""
         import os, signal
         from pmbot.db import create_db, schema
         schema._link_legacy = lambda db: os.kill(os.getpid(), signal.SIGKILL)
         create_db({str(tmp_path / "bot.db")!r})
-    """)
+    """
+    )
     assert p.wait(timeout=60) == -signal.SIGKILL
     assert version(old) == "12" and shape(old) == before
     old.close()

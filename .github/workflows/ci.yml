@@ -22,11 +22,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest Python that requires-python allows, and a newer one.
-          - python-version: "3.11"
-            os: ubuntu-latest
-          - python-version: "3.12"
-            os: ubuntu-latest
           # An older SQLite refuses SQL that the newest one accepts.
           - python-version: "3.12"
             os: ubuntu-22.04

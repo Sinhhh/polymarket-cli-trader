@@ -19,7 +19,9 @@ def _read(name: str) -> str:
 
 
 def _script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(f"factory_{name}", ROOT / "scripts" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(
+        f"factory_{name}", ROOT / "scripts" / f"{name}.py"
+    )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -29,8 +31,12 @@ def _script(name: str) -> ModuleType:
 def test_ci_runs_the_oldest_supported_python() -> None:
     floor = re.search(r'requires-python = ">=([\d.]+)"', _read("pyproject.toml"))
     assert floor
-    versions = re.findall(r'python-version: "([\d.]+)"', _read(".github/workflows/ci.yml"))
-    assert floor.group(1) in versions, f"requires-python says {floor.group(1)}, CI runs only {sorted(set(versions))}"
+    versions = re.findall(
+        r'python-version: "([\d.]+)"', _read(".github/workflows/ci.yml")
+    )
+    assert (
+        floor.group(1) in versions
+    ), f"requires-python says {floor.group(1)}, CI runs only {sorted(set(versions))}"
 
 
 def test_ci_runs_the_same_command_as_a_developer() -> None:
@@ -38,10 +44,14 @@ def test_ci_runs_the_same_command_as_a_developer() -> None:
 
 
 def test_the_advertised_gate_count_is_the_real_one() -> None:
-    gates = set(re.findall(r'RiskCheck\(\s*"([a-z_]+)"', _read("src/pmbot/risk/gate.py")))
+    gates = set(
+        re.findall(r'RiskCheck\(\s*"([a-z_]+)"', _read("src/pmbot/risk/gate.py"))
+    )
     for name in ("pyproject.toml", "README.md"):
         claimed = {int(n) for n in re.findall(r"(\d+)-gate", _read(name))}
-        assert claimed <= {len(gates)}, f"{name} says {claimed}-gate, gate.py has {len(gates)}: {sorted(gates)}"
+        assert claimed <= {
+            len(gates)
+        }, f"{name} says {claimed}-gate, gate.py has {len(gates)}: {sorted(gates)}"
 
 
 def test_check_runs_every_step_and_fails_if_any_fails() -> None:

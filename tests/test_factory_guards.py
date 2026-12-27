@@ -75,18 +75,35 @@ def test_the_hook_stays_quiet_for(command: str) -> None:
     assert _load(HOOK).bash_reason(command) is None, command
 
 
-@pytest.mark.parametrize(("path", "asks"), [("/r/.env", True), ("/r/.env.local", True), ("/h/.polymarket-bot/config.json", True),
-                                            ("/r/.env.example", False), ("/r/env.example", False), ("/r/src/pmbot/utils/env.py", False)])
+@pytest.mark.parametrize(
+    ("path", "asks"),
+    [
+        ("/r/.env", True),
+        ("/r/.env.local", True),
+        ("/h/.polymarket-bot/config.json", True),
+        ("/r/.env.example", False),
+        ("/r/env.example", False),
+        ("/r/src/pmbot/utils/env.py", False),
+    ],
+)
 def test_the_hook_on_files(path: str, asks: bool) -> None:
     assert bool(_load(HOOK).file_reason(path)) is asks
 
 
 def _run_hook(payload: dict[str, object]) -> str:
-    return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, check=True).stdout
+    return subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
 
 def test_the_hook_speaks_the_protocol() -> None:
-    out = json.loads(_run_hook({"tool_name": "Bash", "tool_input": {"command": "pmbot buy m yes 1"}}))
+    out = json.loads(
+        _run_hook({"tool_name": "Bash", "tool_input": {"command": "pmbot buy m yes 1"}})
+    )
     assert out["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert out["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert _run_hook({"tool_name": "Bash", "tool_input": {"command": "ls"}}) == ""
@@ -102,6 +119,13 @@ def test_the_settings_run_the_hook() -> None:
 
 def test_protected_paths_are_flagged() -> None:
     flagged = _load(ROOT / "scripts" / "protected_paths.py").flagged
-    changed = ["src/pmbot/trading/orders.py", "src/pmbot/risk/gate.py", "src/pmbot/research/prompt.py", ".claude/hooks/guard.py",
-               "README.md", "src/pmbot/utils/fmt.py", "tests/test_fees.py"]
+    changed = [
+        "src/pmbot/trading/orders.py",
+        "src/pmbot/risk/gate.py",
+        "src/pmbot/research/prompt.py",
+        ".claude/hooks/guard.py",
+        "README.md",
+        "src/pmbot/utils/fmt.py",
+        "tests/test_fees.py",
+    ]
     assert flagged(changed) == changed[:4]
