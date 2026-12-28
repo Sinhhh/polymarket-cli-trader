@@ -35,6 +35,8 @@ No paper trade is created.
 Paper fills are the estimate by construction, so paper `vs estimate` is 0
 (up to the 4-decimal rounding of the booked price);
 the paper figures show what the book costs, not how well an exchange filled.
+How far the book moves right after them is what `fill_checks` adds: the runtime's
+own second look at the book (autonomy/fill_check.py).
 """
 
 from __future__ import annotations
@@ -43,9 +45,11 @@ import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+from statistics import median
 from typing import Any
 
 from ..db import now_sec
+from ..history.store import FILL_CHECK, events
 
 ASSUMED_PRICE_SOURCES = {"order_limit"}
 # Fills booked this soon after the order count as its immediate execution: the
@@ -172,6 +176,45 @@ class LiveComparisonGroup:
 
 
 @dataclass
+class FillChecks:
+    """The runtime's paper fills against the same book a little later."""
+
+    fills: int
+    failed: int = 0  # the book could not be read again: in no other figure
+    filled_shares: float = 0.0
+    still_fillable: float = 0.0  # within the order's bound
+    price_gap: float | None = None  # cost-signed, over the still fillable shares
+    median_seconds: float | None = None
+
+    @property
+    def still_fillable_share(self) -> float | None:
+        return self.still_fillable / self.filled_shares if self.filled_shares else None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "still_fillable_share": self.still_fillable_share}
+
+
+def fill_checks(db: sqlite3.Connection, since: int) -> FillChecks | None:
+    found = [e["payload"] for e in events(db, FILL_CHECK, since=since)]
+    if not found:
+        return None
+    read = [p for p in found if p["error"] is None]
+    out = FillChecks(len(found), len(found) - len(read))
+    if not read:
+        return out
+    out.filled_shares = round(sum(p["filled_shares"] for p in read), 6)
+    out.still_fillable = round(sum(p["still_fillable"] for p in read), 6)
+    out.median_seconds = round(median(p["seconds"] for p in read), 1)
+    if out.still_fillable > 0:
+        cost = sum(
+            p["still_fillable"] * (_cost(p["action"], p["vwap"], p["fill_price"]) or 0)
+            for p in read
+        )
+        out.price_gap = round(cost / out.still_fillable, 6)
+    return out
+
+
+@dataclass
 class ExecutionReport:
     since: int
     days: float
@@ -181,6 +224,7 @@ class ExecutionReport:
     # Live orders only: the paper estimate vs the real execution.
     paper_vs_live: list[LiveComparisonGroup] = field(default_factory=list)
     live_comparisons: list[LiveComparison] = field(default_factory=list)
+    fill_checks: FillChecks | None = None  # paper fills of the runtime only
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -191,6 +235,7 @@ class ExecutionReport:
             "orders": [o.to_dict() for o in self.orders],
             "paper_vs_live": [g.to_dict() for g in self.paper_vs_live],
             "live_comparisons": [c.to_dict() for c in self.live_comparisons],
+            "fill_checks": self.fill_checks.to_dict() if self.fill_checks else None,
         }
 
 
@@ -321,6 +366,7 @@ def execution_report(
         orders=rows,
         paper_vs_live=compared,
         live_comparisons=comparisons,
+        fill_checks=None if paper is False else fill_checks(db, since),
     )
 
 

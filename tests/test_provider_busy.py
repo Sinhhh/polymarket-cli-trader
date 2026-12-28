@@ -104,9 +104,11 @@ class Server:
 def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ran: list[str] = []
 
-    def gather(queries: list[str], slugs: Any = ()) -> tuple[list[Any], int]:
+    def gather(
+        queries: list[str], slugs: Any = ()
+    ) -> tuple[list[Any], int, dict[str, int]]:
         ran.extend(queries)
-        return [], len(queries)
+        return [], len(queries), {}
 
     monkeypatch.setenv("TAVILY_API_KEY", "t")
     monkeypatch.setattr(openai_mod, "gather", gather)

@@ -91,6 +91,7 @@ def forecast_payload(
             "mode": out.evidence_mode,
             "web_results": out.web_results,
             "unverified_sources": len(out.unverified_sources),
+            "search_cuts": out.search_cuts,
             **url_match(out),
         },
         # Multi-role research (v0.9): the mode, what the extra roles returned and
@@ -102,6 +103,18 @@ def forecast_payload(
         # Timing class at forecast time: only PRE_EVENT / OPEN_WINDOW forecasts are
         # the main evaluation cohort (the gate refuses the rest before research).
         "timing": market_timing(market, created_at).to_dict(),
+        # What the researcher was given besides the search results. The criteria can
+        # be amended later, and then nobody could tell which ones a forecast read.
+        "market_text": {
+            "question": market.question,
+            "event_title": market.event_title,
+            "outcome_label": market.group_item_title,
+            "description": market.description,
+            "category": market.category,
+            "end_date": market.end_date,
+            "resolution_source": market.resolution_source,
+            "today": out.asked_on,
+        },
         "versions": version_info(),
     }
 

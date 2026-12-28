@@ -36,6 +36,7 @@ DECISION = "DECISION"
 SCAN_SIGNAL = "SCAN_SIGNAL"
 RESOLUTION = "RESOLUTION"
 REVIEW_OBSERVATION = "REVIEW_OBSERVATION"
+FILL_CHECK = "FILL_CHECK"  # the book again shortly after a runtime paper fill
 SHADOW_OPEN = "SHADOW_OPEN"  # a hypothetical position opened from a passing decision
 ARB_SCAN = "ARB_SCAN"  # one arb-scan: structural events checked and their basket quotes
 

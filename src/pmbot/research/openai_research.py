@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 from openai import DEFAULT_MAX_RETRIES, OpenAI
@@ -69,8 +70,9 @@ class OpenAiCompatibleResearchProvider:
         self.patience.check()
         evidence: list[WebResult] = []
         ran = 0
+        cuts: dict[str, int] | None = None
         if max_searches and search_queries is not None and self._searching():
-            evidence, ran = gather(search_queries[:max_searches], slugs)
+            evidence, ran, cuts = gather(search_queries[:max_searches], slugs)
         # Strict JSON-schema mode is an OpenAI feature; other compatible endpoints
         # get plain JSON mode and the schema in the prompt.
         strict = self.provider.id == "openai"
@@ -117,18 +119,20 @@ class OpenAiCompatibleResearchProvider:
             as_evidence(evidence),
             usage,
             served if isinstance(served, str) else None,
+            cuts,
         )
 
     def research_worst_case(self) -> Usage:
         return self.worst_case(RESEARCH_QUERIES)
 
     def research(self, subject: ResearchSubject) -> ResearchOutput:
+        today = datetime.now(UTC)
         call = self.call_json(
             RESEARCH_SYSTEM_PROMPT,
-            research_user_prompt(subject),
+            research_user_prompt(subject, today),
             RESEARCH_JSON_SCHEMA,
             search_queries=research_queries(subject),
             slugs=subject.slugs,
             max_searches=RESEARCH_QUERIES,
         )
-        return research_output(call)
+        return research_output(call, today)

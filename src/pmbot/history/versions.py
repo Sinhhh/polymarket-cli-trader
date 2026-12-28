@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 from functools import lru_cache
 from importlib import metadata
 from typing import Any
@@ -57,7 +58,7 @@ def prompt_hash() -> str:
 def search_hash() -> str:
     """What pmbot asks Tavily and which results it leaves out: the evidence a
     forecast is made on, so a change makes forecasts incomparable."""
-    from ..research import anchoring
+    from ..research import anchoring, crowd_text
     from ..research import web_search as ws
 
     try:
@@ -66,9 +67,9 @@ def search_hash() -> str:
             for f in (
                 ws.tavily_search,
                 ws.research_queries,
-                ws.carries_crowd_price,
+                ws.is_market_page,
                 ws.gather,
-                anchoring._mentions,
+                crowd_text,
             )
         )
     except (OSError, TypeError):
@@ -80,8 +81,13 @@ def search_hash() -> str:
         ws.RESULTS_PER_QUERY,
         ws.MAX_RESULTS,
         anchoring._VENUES,
-        anchoring._DIRECT,
-        anchoring._PRICE_CUE.pattern,
+        crowd_text.READ_CHARS,
+        # Every pattern of the rule, those it takes from anchoring included.
+        [
+            (name, p.pattern, p.flags)
+            for name, p in sorted(vars(crowd_text).items())
+            if isinstance(p, re.Pattern)
+        ],
     )
     return _h(f"{src}\n{values!r}")
 

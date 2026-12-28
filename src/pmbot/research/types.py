@@ -57,6 +57,8 @@ PMBOT_SET_FIELDS = frozenset(
         "evidence",
         "raw_answer",
         "served_model",
+        "search_cuts",
+        "asked_on",
     }
 )
 
@@ -220,6 +222,10 @@ class ResearchOutput(BaseModel):
     usage: dict[str, int | None] | None = None
     # The researcher's prompt hash when the report was made (None before v0.9.1).
     prompt_hash: str | None = None
+    # What was left out of the researcher's search results for stating a crowd
+    # price ({"sentences", "pages", "sites"}, see web_search.gather); None without a search of pmbot's own.
+    search_cuts: dict[str, int] | None = None
+    asked_on: str | None = None  # the date the prompt gave as today
     # Stored in columns and rows of their own, so never part of the dump: the
     # search results, the answer as it came, and the model that answered (a
     # server-side fallback can differ from the one asked).
@@ -457,6 +463,7 @@ class JsonCall:
     evidence: list[EvidenceItem]
     usage: Usage
     served_model: str | None = None
+    search_cuts: dict[str, int] | None = None  # web_search.gather
 
     @property
     def result_urls(self) -> list[str]:

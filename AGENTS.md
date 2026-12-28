@@ -28,7 +28,8 @@ backtesting, and a conversational agent. Python 3.11+.
   `openai_research.py`, `web_search.py` (Tavily + page fetch), `prompt.py`,
   `parse.py` (normalizes the answer before validation), `types.py` (output model,
   range and method helpers, JSON Schema), `anchoring.py` (possible market-price
-  anchoring), `edge.py`.
+  anchoring in the answer), `crowd_text.py` (cuts crowd prices from search
+  results; every pattern is in `search_hash`), `edge.py`.
 - `src/pmbot/db/` — local SQLite (stdlib `sqlite3`): `schema.py` (DDL),
   `__init__.py` (`get_db`/`create_db`), `repo.py` (queries).
 - `src/pmbot/risk/` — Kelly sizing (`kelly.py`, including the multiplier that
@@ -331,6 +332,9 @@ around silently:
   exchange (post response, order read-back, trades).
 - `eval/execution.py` and `pmbot execution` are metrics only: no sizing, gate
   or order reads them. Costs are signed so that + is worse for pmbot.
+- `autonomy/fill_check.py` reads the book again after a runtime paper fill and
+  records `FILL_CHECK`. Only `pmbot execution` reads it, and a failed check
+  never changes an order, a position or the cycle's status.
 - A fill booked at the order's limit with no trade record (`price_source`
   'order_limit') has no real price and never enters a price metric.
 - Paper vs live compares a live order's stored estimate with its own fills
@@ -546,7 +550,7 @@ around silently:
   never written again. The one exception: a new setting whose
   default changes nothing adds its own line to `guarded_defaults`, by hand.
 - Research search results never include pages that carry a market or bookmaker price
-  (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.
+  (`web_search.is_market_page`, `crowd_text.py`): the forecast must stay independent of the crowd.
 - A V1 market trades its CTF token ID even when Gamma also lists position IDs for it
   (`normalize._outcome`); only a V2 market trades the position ID.
 - Text pmbot did not write (market fields, search results, another model's answer,
