@@ -1,8 +1,8 @@
 # Changes before the evidence epoch (P3)
 
-Status: **second draft, 2026-12-28, not approved.** Changed after the user's review: the
-rule for the text (§3), research order (§5), the count (§7), the start date (§9). Nothing
-here is built. The decisions needed are in §8.
+Status: **third draft, 2026-12-28, not approved.** Changed after the user's review and
+after a first count on the real text (§7): the rule for the text (§3), research order
+(§5), the start date (§9). Nothing here is built. The decisions needed are in §8.
 
 Four changes were proposed: honest paper fills, research spread over the day, no crowd
 prices in the search text, and a record of what the model read. Reading the code changed
@@ -62,7 +62,7 @@ consensus" costs the whole result today.
 |---|---|---|
 | a venue's name and a price cue (as today) | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
 | words that are always about a price: betting odds, moneyline, implied probability, market odds | "Betting odds favour Arsenal." | |
-| bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, or a percentage given as a chance** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
+| bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, a percentage given as a chance, "market pricing … chance", or "market consensus now / over time"** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
 | American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
 | fractional or decimal odds right next to a betting word | "5/1 to win", "favourites at 2.40" | "2/3 of the votes to win" |
 | a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5" | "GDP fell (-1.5)" |
@@ -87,8 +87,14 @@ Sports is why the odds rows matter: it was 56% of the eligible markets in the fi
 scans of the second rehearsal.
 
 The draft of this rule is `cut` in `pre_p3_counts.py`. It gives the wanted answer on all
-31 examples tried. Those were written by hand, so they prove little: §7 tries it on the
+41 examples tried. Most were written by hand, so they prove little: §7 tries it on the
 real text.
+
+**Open: pages that are about prices.** Cutting sentences leaves the rest of an odds page or
+of a price tracker, such as "Model projection, not a bookmaker price". What is left says
+little about the event and may still hint at the price. Such a result could be dropped
+whole from a number of cuts on. The second count (§7) shows how many there are and what is
+left in them. The limit is set from that, before building.
 
 **What stays.** Expert forecasts and polls ("a poll gives 62%") are evidence, not a crowd
 price. Known gaps, not cut: "Traders see a 62% chance of a cut" and CME FedWatch (a market
@@ -169,11 +175,21 @@ days, with 31 events and 56 markets on the list as in the rehearsal's scans, eac
 those researched before, by volume. Held markets come last. No change to the budget, the
 gates or the sizing.
 
-**The rule, fixed before the count is seen.** On 2027-01-02, over the full UTC days from
-2026-12-29 to 2027-01-01: if **more than a third** of the scan's runs went to an event that
-had been researched before, it is built, and rehearsed with the rest. Otherwise not. It
-cannot wait for the review of 2027-01-03, because the 7 days after it must run the final
+**The rule.** On 2027-01-02, over the full UTC days from 2026-12-29 to 2027-01-01, it is
+built only if **both** hold:
+
+1. more than a third of the scan's runs went to an event researched on an **earlier day**;
+2. fewer than 2.5 new events a day were entered.
+
+It cannot wait for the review of 2027-01-03, because the 7 days after it must run the final
 version.
+
+The second draft had only the first condition, and did not say "on an earlier day". Both
+were changed after the counts of 2026-12-27 and 28 were seen: 4 new events entered on each
+day, on the first of them in less than 10 hours. These two days are not in the window. The
+reason for the second condition: a change of which markets are looked at needs a problem to
+solve, and the P3 plan already names it, fewer than 2.5 a day. Counts only, no result, were
+used.
 
 If it is built, §1.1 of the P3 plan changes too: it says that markets are researched in
 the order of volume. The result is then about a wider set of markets, with less volume.
@@ -203,13 +219,33 @@ server. It prints no price paid, no return and no P&L:
 
 - for the draft rule of §3: sentences cut, by which row, results with nothing left, titles;
 - how many sentences today's title rule would have cut and the draft would not;
-- for each UTC day: runs, how many went to a new market, to a new event, and to an event
-  already entered, and how many new events were entered;
-- with `--show 30`: 30 of the cut sentences, and 30 that only today's rule cuts.
+- how many cuts a result has, and the sites with cuts;
+- for each UTC day: runs, how many went to a new market, to a new event, to an event of an
+  earlier day, and to one already entered, and how many new events were entered;
+- with `--show 30`: up to 30 of the cut sentences, of those only today's rule cuts, of the
+  bare percentages with the line before, and of what is left in results with 3 or more cuts.
 
 A count cannot say whether a cut was **right**. The user reads the 30: if more than 3 of
 them are not about a price, the rule is changed and tried again. Also when more than 20% of
 the results have nothing left. The missed prices cannot be counted this way.
+
+**First count, 2026-12-28,** on 266 results of 33 reports:
+
+| | |
+|---|---|
+| Reports that read at least one crowd price | **24 of 33 (73%)** |
+| Results with one | 58 of 266 (22%) |
+| Sentences cut | 161 of 3,787 (4%) |
+| Results with nothing left | 0 |
+
+- The leak is large, so §3 is needed before the epoch. The cost in text is small.
+- Of the 29 cut sentences shown, 26 are clearly about a price. Three are bare percentages
+  ("30%", "65%", "15%"), which could also come from a poll. That is just within the limit
+  of 3. The second count shows the line before each.
+- Missed by the draft and added since: "Market consensus now: December 22, 2026 97%, …" and
+  "Market pricing puts the chance of … at a low level".
+- What today's rule alone would cut wrongly was rare here: "Model projection, not a
+  bookmaker price" and the like, 12 sentences at most.
 
 ## 8. Decisions
 
@@ -219,12 +255,12 @@ the results have nothing left. The missed prices cannot be counted this way.
 | B | A rule of its own for search results (§3)? | Yes, for title and text, tables included | Today's rule: it cuts economic news and misses most sports odds |
 | C | The fill check: a pass condition of P3? | No, reported only | A condition: it needs a limit now, with no data to set it |
 | D1 | Spread the research over the day? | No | — |
-| D2 | New markets first? | By the rule in §5, on 2027-01-02 | Build it now, without the count |
+| D2 | New markets first? | By the two conditions in §5, on 2027-01-02 | Build it now, without the count |
 | E | Rehearse again for 7 days after this? | Yes (§9) | Go straight to the epoch: its first days would be the first run of the new filter |
 
 ## 9. Order of work
 
-1. This is approved. The first count of §7 is read, and the rule of §3 is settled.
+1. This is approved. The second count of §7 is read, and the rule of §3 is settled.
 2. §3, §4 and §6 are built and reviewed. **The server stays on 0.13.2.**
 3. 2027-01-02: the count for D2.
 4. Around 2027-01-03 the second rehearsal has its 7 days and is reviewed: counts only.

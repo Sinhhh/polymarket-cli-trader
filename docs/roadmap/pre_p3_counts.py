@@ -3,9 +3,10 @@ counts only: no price paid, no return, no P&L.
 
     python pre_p3_counts.py [path of polymarket-bot.db] [--show N]
 
---show N also prints N of the sentences the draft rule would cut and N that only the old
-rule would, so that a person can see whether they are about a price. They are sentences of
-public news. Run it with the Python that has pmbot installed.
+--show N also prints, so that a person can judge them: N of the sentences the draft rule
+would cut, N that only the old rule would, N percentages cut as cells of a table with the
+line before them, and N sentences left in the results with the most cuts. All of it is
+public text. Run it with the Python that has pmbot installed.
 
 `cut` is the draft of the rule in §3. Nothing in pmbot uses it.
 """
@@ -18,6 +19,7 @@ import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pmbot.research.anchoring import (
     _PRICE_CUE,
@@ -28,6 +30,7 @@ from pmbot.research.anchoring import (
 )
 from pmbot.utils.paths import app_path
 
+HEAVY = 3  # cuts from which on a result may be a page about prices
 SEEN = 1200  # characters of a result the model is given (prompt.evidence_block)
 DAY = 86_400
 
@@ -41,7 +44,9 @@ _BET = re.compile(
 _ODDS_WORDS = re.compile(
     r"\b(?:betting[- ]odds|money ?lines?|market odds|oddschecker"
     r"|implied (?:probability|probabilities|odds|chance)"
-    r"|(?:decimal|fractional|american) odds)\b",
+    r"|(?:decimal|fractional|american) odds"
+    r"|market consensus (?:now|over time|price)"
+    r"|market (?:pricing|implies)\b.{0,40}\b(?:chance|probability|likelihood|odds))\b",
     _I,
 )
 # About a price only with a figure of one: also said of forecasts, companies and rates.
@@ -110,15 +115,29 @@ def share(n: int, of: int) -> str:
 
 def search_text(db: sqlite3.Connection, show: int) -> None:
     rows = db.execute(
-        "SELECT report_id, title, snippet FROM research_evidence WHERE snippet IS NOT NULL"
+        "SELECT report_id, title, snippet, url FROM research_evidence WHERE snippet IS NOT NULL"
     ).fetchall()
     n = Counter[str]()
     rules = Counter[str]()
     reports: set[int] = set()
     new: list[str] = []
     old_only: list[str] = []
-    for report, title, text in rows:
+    cells: list[str] = []
+    sizes: list[tuple[int, int]] = []  # (cut, all) of each result with a cut
+    left: list[str] = []
+    sites = Counter[str]()
+    for report, title, text, url in rows:
         keep, out = cut(text[:SEEN])
+        if out:
+            sizes.append((len(out), len(out) + len(keep)))
+            sites[urlsplit(url).hostname or "?"] += 1
+            if len(out) >= HEAVY:
+                left += keep
+        gone = {s for why, s in out if why == "odds table" and "%" in s}
+        parts = [s for s in _SENTENCE.split(text[:SEEN]) if s.strip()]
+        cells += [
+            f"{a} >> {b}" for a, b in zip(parts, parts[1:], strict=False) if b in gone
+        ]
         old = [s for s in _SENTENCE.split(text[:SEEN]) if quotes_market_price(s)]
         kept = set(keep)
         n["sentences"] += len(keep) + len(out)
@@ -144,9 +163,18 @@ def search_text(db: sqlite3.Connection, show: int) -> None:
     print(
         f"  today's title rule on the text: {n['old']} sentences, {len(old_only)} of them not cut by the draft"
     )
+    for least in (1, 2, HEAVY, 5, 10):
+        print(f"  results with {least}+ cuts: {sum(c >= least for c, _ in sizes)}")
+    for part in (0.1, 0.25, 0.5):
+        print(
+            f"  results that lose {part:.0%} or more: {sum(c >= part * n for c, n in sizes)}"
+        )
+    print(f"  sites with cuts: {dict(sites.most_common(15))}")
     for name, found in (
         ("cut by the draft", new),
         ("cut only by today's rule", old_only),
+        ("percentages cut as cells", cells),
+        (f"left in results with {HEAVY}+ cuts", left),
     ):
         if show and found:
             print(f"\n  {name}:")
@@ -171,18 +199,21 @@ def research(db: sqlite3.Connection) -> None:
     print("\nResearch of the scan, by UTC day")
     markets: set[str] = set()
     events: set[str] = set()
+    earlier: set[str] = set()  # events researched on an earlier day
     for day in sorted({r[2] // DAY for r in runs}):
         c = Counter[str]()
         for market, event, at in (r for r in runs if r[2] // DAY == day):
             c["runs"] += 1
             c["market"] += market not in markets
             c["event"] += event not in events
+            c["again"] += event in earlier
             c["entered"] += opened.get(event, at) < at
             markets.add(market)
             events.add(event)
+        earlier |= events
         print(
             f"  {c['runs']:3d} runs: {c['market']} on a market never researched before,"
-            f" {c['event']} on such an event, {c['entered']} on an event already entered;"
+            f" {c['event']} on such an event, {c['again']} on an event of an earlier day, {c['entered']} on an event already entered;"
             f" {entered[day]} new events entered"
         )
     for name, times in (
