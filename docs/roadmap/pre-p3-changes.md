@@ -1,7 +1,8 @@
 # Changes before the evidence epoch (P3)
 
-Status: **draft of 2026-12-28, not approved.** Nothing here is built. The decisions
-needed are in §8.
+Status: **second draft, 2026-12-28, not approved.** Changed after the user's review: the
+rule for the text (§3), research order (§5), the count (§7), the start date (§9). Nothing
+here is built. The decisions needed are in §8.
 
 Four changes were proposed: honest paper fills, research spread over the day, no crowd
 prices in the search text, and a record of what the model read. Reading the code changed
@@ -11,7 +12,8 @@ two of them.
 |---|---|---|
 | 1 | Cut crowd prices out of the search text | **Build**, before the epoch (§3) |
 | 2 | Measure how optimistic a paper fill is | **Build**, decides nothing (§4) |
-| 3 | Spread the research budget over the day | **Do not build now.** Done simply, it would make P3 worse (§5) |
+| 3a | Spread the research budget over the day | **No.** It would make P3 worse (§5) |
+| 3b | Research new markets first (from the review) | **Decided by a count** on 2027-01-02, by a rule fixed now (§5) |
 | 4 | Store the text the model read | **Mostly there already.** Add the market's own text (§6) |
 
 ## 1. Why before the epoch
@@ -23,7 +25,7 @@ or a guarded setting changes. What changes a forecast has to be finished first.
 |---|---|---|
 | 1 Search text | Yes: `search_hash` changes | **Yes** |
 | 2 Fill check | No: no decision, setting or prompt changes | No, but every fill before it goes unmeasured |
-| 3 Spread | No, but it changes which markets are looked at | Yes, if at all |
+| 3b New markets first | No, but it changes which markets are looked at | Yes, if at all |
 | 4 Market text | No | No, but it cannot be added to old reports |
 
 ## 2. Limits
@@ -43,38 +45,60 @@ article that says "Kalshi has this at 18%" in its second sentence goes in.
 One guard exists after the fact: when the **answer** mentions such a price, the size is
 reduced. It cannot see a price that the model used and did not mention.
 
-**Change.** In `gather`, sentences that carry a crowd price are cut from each result's
-text, before the 1,200 characters are taken. A result with no text left is dropped.
+**Today's rule cannot simply be used on the text.** It was written for titles, and some of
+its phrases count without any price. All of these would be cut (tried on 2026-12-28):
 
-A sentence is cut when one of these holds:
+- "GDP growth of 2.1% beat the market consensus of 1.8%."
+- "The euro fell despite market pricing of a hike."
+- "The bookmaker Betway sponsors the club."
 
-| Rule | Example that is cut |
-|---|---|
-| Today's rule for titles: a market or bookmaker with a price, or words such as "betting odds" | "Kalshi has it at 18%." |
-| New: American odds, signed numbers of three or more digits, as a pair or with a betting word | "Lakers -150, Celtics +130" |
-| New: fractional or decimal odds with a betting word (odds, favourite, underdog, to win) | "Arsenal are 5/1 to win", "favourites at 2.40" |
-| New: a point spread or total with a betting word or in brackets | "Lakers (-6.5) host Celtics, over/under 221.5" |
+Asking for one of today's price cues besides the phrase does not help the first two: any
+percentage is a cue, and so is the word "pricing". As a **title**, "US CPI tops market
+consensus" costs the whole result today.
 
-The new rows matter because sports was 66% of the eligible markets in the first scan of
-the second rehearsal. Today's rule misses all three of these examples (tried on
-2026-12-28).
+**Change.** Search results get a rule of their own, for title and text:
 
-- **Sentences, not whole results.** One line about odds is common in a sports report. The
-  line-up and the injuries around it are what the forecast needs.
-- **The new rules apply to search text only.** The check of the model's answer keeps its
-  rule, because that one changes sizes. So the two must be separate functions.
-- `search_hash` covers the new function and its patterns.
+| Cut when the sentence has | Cut | Kept |
+|---|---|---|
+| a venue's name and a price cue (as today) | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
+| words that are always about a price: betting odds, moneyline, implied probability, market odds | "Betting odds favour Arsenal." | |
+| bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, or a percentage given as a chance** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
+| American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
+| fractional or decimal odds right next to a betting word | "5/1 to win", "favourites at 2.40" | "2/3 of the votes to win" |
+| a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5" | "GDP fell (-1.5)" |
+| nothing but a figure (a cell of an odds table), when the result has two American odds or a betting word | the lines "-150" and "+130" | "Lakers" |
+
+- **Title:** a result whose title matches is dropped whole, as today, but by this rule. So
+  "Lakers -150 favorites over Celtics" goes, and "US CPI tops market consensus" stays.
+- **Text:** only the sentence is cut, before the 1,200 characters are taken. One line
+  about odds is common in a sports report. The line-up and the injuries around it are what
+  the forecast needs. A result with no text left is dropped.
+- **Two American odds are looked for in the whole result**, because the text is split into
+  sentences at every line break and after "vs.". A table or a pair would otherwise fall
+  into parts that look harmless.
+- **The check of the model's answer keeps its own rule,** because that one changes sizes.
+  So the two are separate functions.
+- `search_hash` covers the new function and all its patterns. It must also cover
+  `_SENTENCE` and `_URL`, which it leaves out today.
 - The number of sentences cut and of results dropped is stored with the report and in the
   forecast event, so an over-eager rule shows.
 
+Sports is why the odds rows matter: it was 56% of the eligible markets in the first 26
+scans of the second rehearsal.
+
+The draft of this rule is `cut` in `pre_p3_counts.py`. It gives the wanted answer on all
+31 examples tried. Those were written by hand, so they prove little: §7 tries it on the
+real text.
+
 **What stays.** Expert forecasts and polls ("a poll gives 62%") are evidence, not a crowd
-price. "Traders see a 62% chance of a cut" and CME FedWatch are market prices without a
-venue's name: they are **not** cut, and this is a known gap. A price in words ("heavy
-favourites") stays too. The filter lowers the leak; it does not end it. It does not touch
-Claude's own web search, whose page text pmbot cannot read. The epoch uses Tavily.
+price. Known gaps, not cut: "Traders see a 62% chance of a cut" and CME FedWatch (a market
+price without a venue's name), a price in words ("heavy favourites"), and a table of bare
+percentages without a betting word. The filter lowers the leak; it does not end it. It
+does not touch Claude's own web search, whose page text pmbot cannot read. The epoch uses
+Tavily.
 
 **Risk.** A sentence with a real fact and a price is lost, and a wrong match costs
-evidence. The count in §7 says how much text this is about.
+evidence.
 
 ## 4. How optimistic a paper fill is
 
@@ -109,29 +133,50 @@ plan, which must fix how much worse than paper live may be (v0.12 §10).
 Turned down: making paper fills worse by a fixed amount. The amount would be a guess, and
 every result would depend on it.
 
-## 5. Research spread over the day: not now
+## 5. Which markets the research budget goes to
 
-**The worry.** The 16 markets a day are likely to be spent soon after 00:00 UTC, so
-markets that come up later wait a day.
+Each scan goes through the markets by volume. One whose report has expired (after 6 hours,
+or 1 hour when it closes within a day) is researched again **in its old place**.
 
-**What the code does.** Each scan goes through the markets by volume. A market whose
-report has expired (after 6 hours, or 1 hour when it closes within a day) is researched
-again **in its old place in that order**. While the whole budget goes in one or two
-cycles, that does no harm. Released bit by bit, the budget would go to the same top
-markets again and again (`p3_research_spread.py`, 80 eligible markets, made-up list):
+**Spread over the day: no.** While the whole budget goes in one or two cycles, that order
+does little harm within the day. Released bit by bit, the budget would go to the same top
+markets again and again (`p3_research_spread.py`, made-up list):
 
 | A day's 16 runs | Different markets, report lives 6 h | 1 h |
 |---|---|---|
 | As they come (today) | 16 | 16 |
 | Spread over the day | **4** | **1** |
-| Spread, new markets first | 16 | 16 |
 
-P3 needs 2.5 new **events** a day, so a simple spread could end it before it starts. The
-third row works, but it is a second change of the selection: which markets come first.
+**From day to day the same happens already** (found in the review). The next day all
+reports have expired, and the top markets are researched again. The same script over many
+days, with 31 events and 56 markets on the list as in the rehearsal's scans, each open 1 to
+7 days:
 
-**Proposal.** Keep it as it is. This also answers point 10 of the P3 plan's §11. Look at
-it again only if the rehearsal's counts show that entries miss the 2.5 a day **and** that
-the hours are the reason. Then build the third row, never the second.
+| Volume order drawn again each day | Today: new markets / new events a day | New markets first |
+|---|---|---|
+| 0% | 4.7 / 2.6 | 14.1 / 7.5 |
+| 30% | 6.9 / 3.8 | 14.4 / 7.6 |
+| 100% | 9.6 / 5.4 | 14.0 / 7.6 |
+
+- P3 needs 2.5 new events **entered** a day, and only some of those researched are entered.
+  So this can be the real limit. The list is made up; only the count can tell.
+- About 7.6 new events a day is then all the list offers. More budget would not help.
+- A second look is not all waste: a market refused yesterday can be entered today.
+- The scan also researches markets **pmbot already holds** once their report expired. That
+  uses a place of the 16 and cannot lead to an entry. Held positions have their own budget.
+
+**The change, if it is built:** markets with no report yet come first, by volume. Then
+those researched before, by volume. Held markets come last. No change to the budget, the
+gates or the sizing.
+
+**The rule, fixed before the count is seen.** On 2027-01-02, over the full UTC days from
+2026-12-29 to 2027-01-01: if **more than a third** of the scan's runs went to an event that
+had been researched before, it is built, and rehearsed with the rest. Otherwise not. It
+cannot wait for the review of 2027-01-03, because the 7 days after it must run the final
+version.
+
+If it is built, §1.1 of the P3 plan changes too: it says that markets are researched in
+the order of volume. The result is then about a wider set of markets, with less volume.
 
 ## 6. What the model read
 
@@ -153,57 +198,72 @@ The cut sentences themselves are not stored, only their number.
 
 ## 7. A count before anything is built
 
-`pre_p3_counts.py` opens the rehearsal's database read-only and prints counts only: how
-much of the search text carries a crowd price under **today's** rule, how many markets
-and events were researched, and at which hours research and entries happened. It prints no
-price, no return and no market name. It changes nothing on the server.
+`pre_p3_counts.py` opens the rehearsal's database read-only and changes nothing on the
+server. It prints no price paid, no return and no P&L:
 
-It can only undercount for §3, because the new rules are not in it. It decides nothing by
-itself, with one exception: if today's rule alone would leave **more than 20%** of the
-results without any text, §3 is looked at again before it is built.
+- for the draft rule of §3: sentences cut, by which row, results with nothing left, titles;
+- how many sentences today's title rule would have cut and the draft would not;
+- for each UTC day: runs, how many went to a new market, to a new event, and to an event
+  already entered, and how many new events were entered;
+- with `--show 30`: 30 of the cut sentences, and 30 that only today's rule cuts.
+
+A count cannot say whether a cut was **right**. The user reads the 30: if more than 3 of
+them are not about a price, the rule is changed and tried again. Also when more than 20% of
+the results have nothing left. The missed prices cannot be counted this way.
 
 ## 8. Decisions
 
 | | Question | Proposal | Alternative |
 |---|---|---|---|
-| A | Cut sentences or drop whole results? | Sentences | Whole results: safer against a leak, but loses much of the sports news |
-| B | The three new sports rules? | Yes, for search text only | Only today's rule: it misses most ways sports odds are written |
+| A | Cut sentences or drop whole results? | Sentences in the text. A price in the title drops the result, as today | Whole results always: safer against a leak, but loses much of the sports news |
+| B | A rule of its own for search results (§3)? | Yes, for title and text, tables included | Today's rule: it cuts economic news and misses most sports odds |
 | C | The fill check: a pass condition of P3? | No, reported only | A condition: it needs a limit now, with no data to set it |
-| D | Spread the research? | No (§5) | "New markets first", built and rehearsed with the rest |
+| D1 | Spread the research over the day? | No | — |
+| D2 | New markets first? | By the rule in §5, on 2027-01-02 | Build it now, without the count |
 | E | Rehearse again for 7 days after this? | Yes (§9) | Go straight to the epoch: its first days would be the first run of the new filter |
 
 ## 9. Order of work
 
-1. This is approved. The count of §7 is read.
-2. Built and reviewed while the second rehearsal goes on. **The server stays on 0.13.2.**
-3. Around 2027-01-03 the second rehearsal has its 7 days and is reviewed: counts only.
-4. The server gets the new release. The new `search_hash` starts a new rehearsal epoch by
-   itself. The paper account and its open positions go on.
-5. **7 more days.** The P3 plan wants the rehearsal to run what the epoch will run, and
-   the filter changes forecasts, so the events entered a day are counted anew.
-6. P3 plan v2 is brought up to date (§10 and point 10 of §11) and approved as a whole.
-   No position is open. The epoch starts.
+1. This is approved. The first count of §7 is read, and the rule of §3 is settled.
+2. §3, §4 and §6 are built and reviewed. **The server stays on 0.13.2.**
+3. 2027-01-02: the count for D2.
+4. Around 2027-01-03 the second rehearsal has its 7 days and is reviewed: counts only.
+   Then the server gets the new release. The new `search_hash` starts a new rehearsal
+   epoch by itself. The paper account and its open positions go on.
+5. **7 more days,** to about 2027-01-10. The P3 plan wants the rehearsal to run what the
+   epoch will run, and the filter changes forecasts, so the events entered a day are
+   counted anew.
+6. P3 plan v2 is brought up to date (§1.1 if D2 is built, §10, point 10 of §11) and
+   approved as a whole.
+7. `pmbot kill` stops new entries. The epoch starts only when **no position is open**.
+   Markets close within 7 days, so waiting takes until about **2027-01-17**. It can take
+   longer when a result is disputed. Selling what is left on paper is allowed and quicker,
+   and costs nothing that counts (P3 plan §3).
 
-If the update is on 2027-01-03, step 5 ends around 2027-01-10. That is still the
-mid-January start the plan counts with.
+From 2027-01-17 to 2027-10-07, the date until which Haiku 5.5 is promised, are 263 days:
+600 events are 2.3 a day, as in the P3 plan.
 
 ## 10. Tests
 
 Written first.
 
-1. Each example of §3 that must be cut is cut, and each that must stay stays. Plain
-   numbers are kept: dates, scores ("won 3-1"), "2/3 of the votes", "+250 jobs", seasons
-   ("2026/27").
+1. Each example of §3 that must be cut is cut, and each that must stay stays, in a title
+   and in the text, tables included. Plain numbers are kept: dates, scores ("won 3-1"),
+   "2/3 of the votes", "+250 jobs", seasons ("2026/27"). So are the sentences that §7
+   showed to be cut wrongly.
 2. The cut comes before the 1,200 characters. What is stored equals what was sent.
 3. A result with nothing left is dropped. When all are dropped, research goes on as it
    does today without results, and the grade is capped at C.
 4. The check of the model's answer gives the same result as before on every existing test,
    and the replay files do not change.
-5. A changed pattern changes `search_hash`.
+5. A changed pattern changes `search_hash`, `_SENTENCE` and `_URL` included.
 6. A fill check: the book unchanged, thinner, gone, and a failed read. In each case the
    order, the position and the status of the cycle are the same as without the check.
 7. The forecast event holds the market's text, and the prompt built from it equals the
    prompt that was sent.
+
+8. If D2 is built: new markets first, then the others, held ones last, each by volume; the
+   budget and what a cached report is used for stay the same.
 
 ## 11. Release
 

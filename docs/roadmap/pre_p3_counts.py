@@ -1,76 +1,210 @@
 """Counts for pre-p3-changes.md, from pmbot's own database. Opens it read-only and prints
-counts only: no price paid, no return, no P&L, no market name.
+counts only: no price paid, no return, no P&L.
 
-    python pre_p3_counts.py [path of polymarket-bot.db]
+    python pre_p3_counts.py [path of polymarket-bot.db] [--show N]
 
-Run it with the Python that has pmbot installed.
+--show N also prints N of the sentences the draft rule would cut and N that only the old
+rule would, so that a person can see whether they are about a price. They are sentences of
+public news. Run it with the Python that has pmbot installed.
+
+`cut` is the draft of the rule in §3. Nothing in pmbot uses it.
 """
 
 from __future__ import annotations
 
+import random
+import re
 import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
 
-from pmbot.research.anchoring import _SENTENCE, quotes_market_price
+from pmbot.research.anchoring import (
+    _PRICE_CUE,
+    _SENTENCE,
+    _URL,
+    _VENUES_RX,
+    quotes_market_price,
+)
 from pmbot.utils.paths import app_path
 
 SEEN = 1200  # characters of a result the model is given (prompt.evidence_block)
+DAY = 86_400
+
+_I = re.IGNORECASE
+_BET = re.compile(
+    r"\b(?:odds|favou?rites?|underdogs?|money ?lines?|sports ?books?|bookmakers?|bookies?"
+    r"|betting|point spread|over/under)\b",
+    _I,
+)
+# Always about a price.
+_ODDS_WORDS = re.compile(
+    r"\b(?:betting[- ]odds|money ?lines?|market odds|oddschecker"
+    r"|implied (?:probability|probabilities|odds|chance)"
+    r"|(?:decimal|fractional|american) odds)\b",
+    _I,
+)
+# About a price only with a figure of one: also said of forecasts, companies and rates.
+_MAYBE = re.compile(
+    r"\b(?:bookmakers?|bookies?|sports ?books?|betting markets?"
+    r"|market (?:consensus|pricing|implies|implied))\b",
+    _I,
+)
+_CHANCE = re.compile(
+    r"\d(?:\.\d+)?\s*(?:%|percent)\s+(?:\w+\s+)?(?:chance|probability|likelihood|odds)"
+    r"|(?:chance|probability|likelihood|odds)\s+(?:of|at|is|was)\s+(?:\w+\s+)?\d+(?:\.\d+)?\s*(?:%|percent)"
+    r"|\d\s*¢",
+    _I,
+)
+_SIGN = "[+\\-\u2212\u2013]"
+# +150, not "+250 jobs", "2026-2027" or "-150.5"
+_AMERICAN = re.compile(
+    rf"(?<![\w.,/]){_SIGN}\d{{3,5}}(?![\w%]|[.,]\d)(?!\s+(?!favou?rites?|underdogs?|odds|vs|at|on|and|to win)[a-z])"
+)
+_FIGURE = re.compile(  # "5/1 to win", "favourites at 2.40", "odds of 9/4"; not "2/3 of"
+    r"\b\d{1,3}/\d{1,2}\s+(?:to win|favou?rites?|underdogs?|odds)"
+    r"|\b(?:odds|favou?rites?|underdogs?|priced)\s+(?:(?:of|at|are|is)\s+)*(?:\d{1,3}/\d{1,2}|\d{1,2}\.\d{2})\b(?!\s*%)",
+    _I,
+)
+_SPREAD = re.compile(
+    rf"(?<![\w.]){_SIGN}\d{{1,2}}\.5(?![\w%])|\b(?:over/under|o/u)\s+(?:of\s+)?\d", _I
+)
+# A cell of an odds table: a line that holds nothing but a figure.
+_CELL = re.compile(
+    rf"\W*(?:{_SIGN}\d{{3,5}}|{_SIGN}\d{{1,2}}(?:\.5)?|[ou]?\s*\d{{1,3}}\.5|\d{{1,2}}\.\d{{2}}|\d{{1,3}}/\d{{1,2}}|\d+(?:\.\d+)?\s*[%¢])\W*",
+    _I,
+)
+
+
+def cut(text: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """(sentences kept, (rule, sentence) cut) of one result's text."""
+    clean = _URL.sub(" ", text)
+    betting = bool(_BET.search(clean))
+    pair = len(_AMERICAN.findall(clean)) >= 2
+    keep, out = [], []
+    for s in _SENTENCE.split(text):
+        if not s.strip():
+            continue
+        t = _URL.sub(" ", s)
+        priced = _FIGURE.search(t) or (_AMERICAN.search(t) and (betting or pair))
+        if any(rx.search(t) for _, rx in _VENUES_RX) and _PRICE_CUE.search(t):
+            why = "venue"
+        elif _ODDS_WORDS.search(t):
+            why = "odds words"
+        elif _MAYBE.search(t) and (priced or _CHANCE.search(t)):
+            why = "market with a figure"
+        elif priced or (betting and _SPREAD.search(t)):
+            why = "bare odds"
+        elif (betting or pair) and _CELL.fullmatch(t):
+            why = "odds table"
+        else:
+            keep.append(s)
+            continue
+        out.append((why, s))
+    return keep, out
 
 
 def share(n: int, of: int) -> str:
     return f"{n} of {of}" + (f" ({n / of:.0%})" if of else "")
 
 
-def main(path: Path) -> None:
-    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+def search_text(db: sqlite3.Connection, show: int) -> None:
     rows = db.execute(
-        "SELECT e.report_id, e.snippet FROM research_evidence e"
-        " JOIN research_reports r ON r.id = e.report_id WHERE e.snippet IS NOT NULL"
+        "SELECT report_id, title, snippet FROM research_evidence WHERE snippet IS NOT NULL"
     ).fetchall()
-    per_report: Counter[int] = Counter()
-    hit_reports: set[int] = set()
-    hits = sentences = priced = emptied = 0
-    for report, text in rows:
-        parts = [s for s in _SENTENCE.split(text[:SEEN]) if s.strip()]
-        bad = sum(quotes_market_price(s) for s in parts)
-        per_report[report] += 1
-        sentences += len(parts)
-        priced += bad
-        if bad:
-            hits += 1
-            hit_reports.add(report)
-            emptied += bad == len(parts)
-    print("Search results the model read")
-    print(f"  with a crowd price in the text: {share(hits, len(rows))}")
-    print(f"  sentences with one:             {share(priced, sentences)}")
-    print(f"  nothing left without them:      {share(emptied, len(rows))}")
+    n = Counter[str]()
+    rules = Counter[str]()
+    reports: set[int] = set()
+    new: list[str] = []
+    old_only: list[str] = []
+    for report, title, text in rows:
+        keep, out = cut(text[:SEEN])
+        old = [s for s in _SENTENCE.split(text[:SEEN]) if quotes_market_price(s)]
+        kept = set(keep)
+        n["sentences"] += len(keep) + len(out)
+        n["cut"] += len(out)
+        n["with"] += bool(out)
+        n["empty"] += not keep
+        n["title"] += bool(cut(title or "")[1])
+        n["old"] += len(old)
+        old_only += [s for s in old if s in kept]
+        rules.update(why for why, _ in out)
+        new += [f"[{why}] {s}" for why, s in out]
+        if out:
+            reports.add(report)
+    print("Search results the model read, under the draft rule")
+    print(f"  with a crowd price in the text: {share(n['with'], len(rows))}")
+    print(f"  sentences cut:                  {share(n['cut'], n['sentences'])}")
+    print(f"  nothing left:                   {share(n['empty'], len(rows))}")
     print(
-        f"  reports with at least one:      {share(len(hit_reports), len(per_report))}"
+        f"  reports with at least one:      {share(len(reports), len({r[0] for r in rows}))}"
     )
+    print(f"  with a price in the title:      {share(n['title'], len(rows))}")
+    print(f"  by rule: {dict(rules.most_common()) or 'none'}")
+    print(
+        f"  today's title rule on the text: {n['old']} sentences, {len(old_only)} of them not cut by the draft"
+    )
+    for name, found in (
+        ("cut by the draft", new),
+        ("cut only by today's rule", old_only),
+    ):
+        if show and found:
+            print(f"\n  {name}:")
+            for s in random.Random(0).sample(found, min(show, len(found))):
+                print("   -", " ".join(s.split())[:200])
 
+
+def research(db: sqlite3.Connection) -> None:
     runs = db.execute(
         "SELECT market_id, COALESCE(event_id, market_id), created_at FROM research_reports"
-        " WHERE shadow = 0 AND COALESCE(purpose, '') != 'held_refresh'"
+        " WHERE shadow = 0 AND COALESCE(purpose, '') != 'held_refresh' ORDER BY created_at, id"
     ).fetchall()
-    print("\nResearch of the scan")
-    print(
-        f"  {len(runs)} runs, {len({r[0] for r in runs})} markets, {len({r[1] for r in runs})} events,"
-        f" {len({r[2] // 86400 for r in runs})} UTC days"
-    )
-    buys = db.execute(
-        "SELECT o.created_at FROM orders o WHERE o.mode = 'paper' AND o.action = 'buy'"
-        " AND o.source = 'runtime' AND o.filled_shares > 0"
-    ).fetchall()
+    opened: dict[str, int] = {}
+    entered = Counter[int]()
+    for event, at in db.execute(
+        "SELECT COALESCE(event_id, market_id), created_at FROM orders WHERE mode = 'paper'"
+        " AND action = 'buy' AND source = 'runtime' AND filled_shares > 0 ORDER BY created_at"
+    ):
+        if event not in opened:
+            opened[event] = at
+            entered[at // DAY] += 1
+    print("\nResearch of the scan, by UTC day")
+    markets: set[str] = set()
+    events: set[str] = set()
+    for day in sorted({r[2] // DAY for r in runs}):
+        c = Counter[str]()
+        for market, event, at in (r for r in runs if r[2] // DAY == day):
+            c["runs"] += 1
+            c["market"] += market not in markets
+            c["event"] += event not in events
+            c["entered"] += opened.get(event, at) < at
+            markets.add(market)
+            events.add(event)
+        print(
+            f"  {c['runs']:3d} runs: {c['market']} on a market never researched before,"
+            f" {c['event']} on such an event, {c['entered']} on an event already entered;"
+            f" {entered[day]} new events entered"
+        )
     for name, times in (
         ("research", [r[2] for r in runs]),
-        ("entries", [b[0] for b in buys]),
+        ("first entries", list(opened.values())),
     ):
-        hours = Counter(t % 86400 // 3600 for t in times)
+        hours = Counter(t % DAY // 3600 for t in times)
         line = " ".join(f"{h:02d}h:{hours[h]}" for h in sorted(hours))
         print(f"  {name} by UTC hour: {line or 'none'}")
 
 
+def main(argv: list[str]) -> None:
+    show = 0
+    if "--show" in argv:
+        i = argv.index("--show")
+        show = int(argv[i + 1])
+        argv = argv[:i] + argv[i + 2 :]
+    path = Path(argv[0]) if argv else app_path("polymarket-bot.db")
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    search_text(db, show)
+    research(db)
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else app_path("polymarket-bot.db"))
+    main(sys.argv[1:])
