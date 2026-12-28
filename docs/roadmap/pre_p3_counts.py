@@ -4,9 +4,8 @@ counts only: no price paid, no return, no P&L.
     python pre_p3_counts.py [path of polymarket-bot.db] [--show N]
 
 --show N also prints, so that a person can judge them: N of the sentences the draft rule
-would cut, N that only the old rule would, N percentages cut as cells of a table with the
-line before them, and N sentences left in the results with the most cuts. All of it is
-public text. Run it with the Python that has pmbot installed.
+would cut, N that only the old rule would, and N sentences left in results with several
+cuts. All of it is public text. Run it with the Python that has pmbot installed.
 
 `cut` is the draft of the rule in §3. Nothing in pmbot uses it.
 """
@@ -55,6 +54,7 @@ _MAYBE = re.compile(
     r"|market (?:consensus|pricing|implies|implied))\b",
     _I,
 )
+_PAYS = re.compile(r"\b(?:pays|ask|bid)\b", _I)  # "$100 on Polymarket at the ask pays"
 _CHANCE = re.compile(
     r"\d(?:\.\d+)?\s*(?:%|percent)\s+(?:\w+\s+)?(?:chance|probability|likelihood|odds)"
     r"|(?:chance|probability|likelihood|odds)\s+(?:of|at|is|was)\s+(?:\w+\s+)?\d+(?:\.\d+)?\s*(?:%|percent)"
@@ -66,8 +66,8 @@ _SIGN = "[+\\-\u2212\u2013]"
 _AMERICAN = re.compile(
     rf"(?<![\w.,/]){_SIGN}\d{{3,5}}(?![\w%]|[.,]\d)(?!\s+(?!favou?rites?|underdogs?|odds|vs|at|on|and|to win)[a-z])"
 )
-_FIGURE = re.compile(  # "5/1 to win", "favourites at 2.40", "odds of 9/4"; not "2/3 of"
-    r"\b\d{1,3}/\d{1,2}\s+(?:to win|favou?rites?|underdogs?|odds)"
+_FIGURE = re.compile(  # "5/1 to win", "favourites at 2.40", "3-point favorites"; not "2/3 of"
+    r"\b\d{1,2}(?:\.5)?[- ]points? (?:favou?rites?|underdogs?)|\b\d{1,3}/\d{1,2}\s+(?:to win|favou?rites?|underdogs?|odds)"
     r"|\b(?:odds|favou?rites?|underdogs?|priced)\s+(?:(?:of|at|are|is)\s+)*(?:\d{1,3}/\d{1,2}|\d{1,2}\.\d{2})\b(?!\s*%)",
     _I,
 )
@@ -76,7 +76,7 @@ _SPREAD = re.compile(
 )
 # A cell of an odds table: a line that holds nothing but a figure.
 _CELL = re.compile(
-    rf"\W*(?:{_SIGN}\d{{3,5}}|{_SIGN}\d{{1,2}}(?:\.5)?|[ou]?\s*\d{{1,3}}\.5|\d{{1,2}}\.\d{{2}}|\d{{1,3}}/\d{{1,2}}|\d+(?:\.\d+)?\s*[%¢])\W*",
+    rf"\W*(?:{_SIGN}\d{{3,5}}|{_SIGN}\d{{1,2}}(?:\.5)?|[ou]?\s*\d{{1,3}}\.5|\d{{1,2}}\.\d{{2}}|\d{{1,3}}/\d{{1,2}}|\d+(?:\.\d+)?\s*¢)\W*",
     _I,
 )
 
@@ -92,7 +92,9 @@ def cut(text: str) -> tuple[list[str], list[tuple[str, str]]]:
             continue
         t = _URL.sub(" ", s)
         priced = _FIGURE.search(t) or (_AMERICAN.search(t) and (betting or pair))
-        if any(rx.search(t) for _, rx in _VENUES_RX) and _PRICE_CUE.search(t):
+        if any(rx.search(t) for _, rx in _VENUES_RX) and (
+            _PRICE_CUE.search(t) or _PAYS.search(t)
+        ):
             why = "venue"
         elif _ODDS_WORDS.search(t):
             why = "odds words"
@@ -109,6 +111,11 @@ def cut(text: str) -> tuple[list[str], list[tuple[str, str]]]:
     return keep, out
 
 
+def price_page(kept: int, gone: int) -> bool:
+    """A page that is about prices, not a report that mentions one: dropped whole."""
+    return gone >= 5 or (gone >= 3 and gone >= 0.25 * (kept + gone))
+
+
 def share(n: int, of: int) -> str:
     return f"{n} of {of}" + (f" ({n / of:.0%})" if of else "")
 
@@ -122,7 +129,6 @@ def search_text(db: sqlite3.Connection, show: int) -> None:
     reports: set[int] = set()
     new: list[str] = []
     old_only: list[str] = []
-    cells: list[str] = []
     sizes: list[tuple[int, int]] = []  # (cut, all) of each result with a cut
     left: list[str] = []
     sites = Counter[str]()
@@ -131,13 +137,10 @@ def search_text(db: sqlite3.Connection, show: int) -> None:
         if out:
             sizes.append((len(out), len(out) + len(keep)))
             sites[urlsplit(url).hostname or "?"] += 1
-            if len(out) >= HEAVY:
+            if price_page(len(keep), len(out)):
+                n["page"] += 1
+            elif len(out) >= HEAVY:
                 left += keep
-        gone = {s for why, s in out if why == "odds table" and "%" in s}
-        parts = [s for s in _SENTENCE.split(text[:SEEN]) if s.strip()]
-        cells += [
-            f"{a} >> {b}" for a, b in zip(parts, parts[1:], strict=False) if b in gone
-        ]
         old = [s for s in _SENTENCE.split(text[:SEEN]) if quotes_market_price(s)]
         kept = set(keep)
         n["sentences"] += len(keep) + len(out)
@@ -163,6 +166,7 @@ def search_text(db: sqlite3.Connection, show: int) -> None:
     print(
         f"  today's title rule on the text: {n['old']} sentences, {len(old_only)} of them not cut by the draft"
     )
+    print(f"  pages about prices, dropped:    {share(n['page'], len(rows))}")
     for least in (1, 2, HEAVY, 5, 10):
         print(f"  results with {least}+ cuts: {sum(c >= least for c, _ in sizes)}")
     for part in (0.1, 0.25, 0.5):
@@ -173,8 +177,7 @@ def search_text(db: sqlite3.Connection, show: int) -> None:
     for name, found in (
         ("cut by the draft", new),
         ("cut only by today's rule", old_only),
-        ("percentages cut as cells", cells),
-        (f"left in results with {HEAVY}+ cuts", left),
+        (f"left in results with {HEAVY}+ cuts that are not dropped", left),
     ):
         if show and found:
             print(f"\n  {name}:")

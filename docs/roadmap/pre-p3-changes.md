@@ -1,7 +1,7 @@
 # Changes before the evidence epoch (P3)
 
-Status: **third draft, 2026-12-28, not approved.** Changed after the user's review and
-after a first count on the real text (§7): the rule for the text (§3), research order
+Status: **fourth draft, 2026-12-28, not approved.** Changed after the user's review and
+after two counts on the real text (§7): the rule for the text (§3), research order
 (§5), the start date (§9). Nothing here is built. The decisions needed are in §8.
 
 Four changes were proposed: honest paper fills, research spread over the day, no crowd
@@ -60,19 +60,23 @@ consensus" costs the whole result today.
 
 | Cut when the sentence has | Cut | Kept |
 |---|---|---|
-| a venue's name and a price cue (as today) | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
+| a venue's name and a price cue (as today), or "pays", "ask", "bid" | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
 | words that are always about a price: betting odds, moneyline, implied probability, market odds | "Betting odds favour Arsenal." | |
 | bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, a percentage given as a chance, "market pricing … chance", or "market consensus now / over time"** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
 | American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
-| fractional or decimal odds right next to a betting word | "5/1 to win", "favourites at 2.40" | "2/3 of the votes to win" |
+| fractional or decimal odds, or a number of points, right next to a betting word | "5/1 to win", "favourites at 2.40", "3-point favorites" | "2/3 of the votes to win" |
 | a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5" | "GDP fell (-1.5)" |
-| nothing but a figure (a cell of an odds table), when the result has two American odds or a betting word | the lines "-150" and "+130" | "Lakers" |
+| nothing but odds, a spread or ¢ (a cell of an odds table), when the result has two American odds or a betting word | the lines "-150" and "+130" | "Lakers"; a bare percentage |
 
 - **Title:** a result whose title matches is dropped whole, as today, but by this rule. So
   "Lakers -150 favorites over Celtics" goes, and "US CPI tops market consensus" stays.
 - **Text:** only the sentence is cut, before the 1,200 characters are taken. One line
   about odds is common in a sports report. The line-up and the injuries around it are what
   the forecast needs. A result with no text left is dropped.
+- **Pages about prices are dropped whole:** 5 or more sentences cut, or at least 3 that are a
+  quarter or more of the text. What is left of an odds page or a price tracker says little
+  about the event, and prices in forms no rule knows are still in it ("-1 pts 82%85%",
+  "Amazon0.5%"). A news report with one or two such sentences keeps the rest.
 - **Two American odds are looked for in the whole result**, because the text is split into
   sentences at every line break and after "vs.". A table or a pair would otherwise fall
   into parts that look harmless.
@@ -87,19 +91,13 @@ Sports is why the odds rows matter: it was 56% of the eligible markets in the fi
 scans of the second rehearsal.
 
 The draft of this rule is `cut` in `pre_p3_counts.py`. It gives the wanted answer on all
-41 examples tried. Most were written by hand, so they prove little: §7 tries it on the
+45 examples tried. Most were written by hand, so they prove little: §7 tries it on the
 real text.
-
-**Open: pages that are about prices.** Cutting sentences leaves the rest of an odds page or
-of a price tracker, such as "Model projection, not a bookmaker price". What is left says
-little about the event and may still hint at the price. Such a result could be dropped
-whole from a number of cuts on. The second count (§7) shows how many there are and what is
-left in them. The limit is set from that, before building.
 
 **What stays.** Expert forecasts and polls ("a poll gives 62%") are evidence, not a crowd
 price. Known gaps, not cut: "Traders see a 62% chance of a cut" and CME FedWatch (a market
-price without a venue's name), a price in words ("heavy favourites"), and a table of bare
-percentages without a betting word. The filter lowers the leak; it does not end it. It
+price without a venue's name), a price in words ("heavy favourites"), and
+bare percentages in a table. The filter lowers the leak; it does not end it. It
 does not touch Claude's own web search, whose page text pmbot cannot read. The epoch uses
 Tavily.
 
@@ -186,7 +184,8 @@ version.
 
 The second draft had only the first condition, and did not say "on an earlier day". Both
 were changed after the counts of 2026-12-27 and 28 were seen: 4 new events entered on each
-day, on the first of them in less than 10 hours. These two days are not in the window. The
+day, on the first of them in less than 10 hours. These two days are not in the window. On
+the second, 5 of 16 runs went to an event of the day before (31%). The
 reason for the second condition: a change of which markets are looked at needs a problem to
 solve, and the P3 plan already names it, fewer than 2.5 a day. Counts only, no result, were
 used.
@@ -222,30 +221,36 @@ server. It prints no price paid, no return and no P&L:
 - how many cuts a result has, and the sites with cuts;
 - for each UTC day: runs, how many went to a new market, to a new event, to an event of an
   earlier day, and to one already entered, and how many new events were entered;
-- with `--show 30`: up to 30 of the cut sentences, of those only today's rule cuts, of the
-  bare percentages with the line before, and of what is left in results with 3 or more cuts.
+- with `--show 30`: up to 30 of the cut sentences, of those only today's rule cuts, and of
+  what is left in results with several cuts that are not dropped.
 
 A count cannot say whether a cut was **right**. The user reads the 30: if more than 3 of
 them are not about a price, the rule is changed and tried again. Also when more than 20% of
 the results have nothing left. The missed prices cannot be counted this way.
 
-**First count, 2026-12-28,** on 266 results of 33 reports:
+**Two counts on 2026-12-28,** on 266 results of 33 reports. The second one, with two missed
+phrases added:
 
 | | |
 |---|---|
-| Reports that read at least one crowd price | **24 of 33 (73%)** |
-| Results with one | 58 of 266 (22%) |
-| Sentences cut | 161 of 3,787 (4%) |
-| Results with nothing left | 0 |
+| Reports that read at least one crowd price | **25 of 33 (76%)** |
+| Results with one | 61 of 266 (23%) |
+| Sentences cut | 165 of 3,787 (4%) |
+| Results with 3 or more cuts, with 5 or more | 20, 11 |
 
 - The leak is large, so §3 is needed before the epoch. The cost in text is small.
-- Of the 29 cut sentences shown, 26 are clearly about a price. Three are bare percentages
-  ("30%", "65%", "15%"), which could also come from a poll. That is just within the limit
-  of 3. The second count shows the line before each.
-- Missed by the draft and added since: "Market consensus now: December 22, 2026 97%, …" and
-  "Market pricing puts the chance of … at a low level".
-- What today's rule alone would cut wrongly was rare here: "Model projection, not a
-  bookmaker price" and the like, 12 sentences at most.
+- Of 30 cut sentences shown, one was wrong: "30%)", part of a market's own rules. The limit
+  was 3. All six bare percentages were then looked at with the line before: at least that
+  one was no price. So percentages are no table cells any more.
+- What was left in results with 3 or more cuts was mostly pieces of odds pages, some with a
+  price in another form. Hence the rule for whole pages. By these counts it drops between
+  11 and 20 results of 266 (4% to 8%). It was set after the text was seen and has not been
+  counted itself.
+- Today's title rule cuts little here that the draft keeps (8 sentences), and none of the 8
+  states a price. The wrong cuts of economic news that the review showed did not come up:
+  this list had few such markets.
+
+After the build, the final rule is counted once more on the same results, before release.
 
 ## 8. Decisions
 
@@ -260,7 +265,7 @@ the results have nothing left. The missed prices cannot be counted this way.
 
 ## 9. Order of work
 
-1. This is approved. The second count of §7 is read, and the rule of §3 is settled.
+1. This is approved. The counts of §7 are read (done), and the rule of §3 is settled.
 2. §3, §4 and §6 are built and reviewed. **The server stays on 0.13.2.**
 3. 2027-01-02: the count for D2.
 4. Around 2027-01-03 the second rehearsal has its 7 days and is reviewed: counts only.
@@ -288,7 +293,7 @@ Written first.
    "2/3 of the votes", "+250 jobs", seasons ("2026/27"). So are the sentences that §7
    showed to be cut wrongly.
 2. The cut comes before the 1,200 characters. What is stored equals what was sent.
-3. A result with nothing left is dropped. When all are dropped, research goes on as it
+3. A result with nothing left, and a page about prices, is dropped. When all are dropped, research goes on as it
    does today without results, and the grade is capped at C.
 4. The check of the model's answer gives the same result as before on every existing test,
    and the replay files do not change.
