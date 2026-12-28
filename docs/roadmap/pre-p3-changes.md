@@ -63,6 +63,7 @@ consensus" costs the whole result today.
 | a venue's name and a price cue (as today), or "pays", "ask", "bid" | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
 | words that are always about a price: betting odds, moneyline, implied probability, market odds | "Betting odds favour Arsenal." | |
 | bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, a percentage given as a chance, "market pricing … chance", or "market consensus now / over time"** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
+| "Yes" or "No" at a percentage, when the result names a venue | "Yes is at 80.5%." | the same in a referendum poll |
 | American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
 | fractional or decimal odds, or a number of points, right next to a betting word | "5/1 to win", "favourites at 2.40", "3-point favorites" | "2/3 of the votes to win" |
 | a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5" | "GDP fell (-1.5)" |
@@ -92,7 +93,7 @@ consensus" costs the whole result today.
 Sports is why the odds rows matter: it was 56% of the eligible markets in the first 26
 scans of the second rehearsal.
 
-The rule is `src/pmbot/research/crowd_text.py`. It gives the wanted answer on all 43
+The rule is `src/pmbot/research/crowd_text.py`. It gives the wanted answer on all
 examples of its tests. Most were written by hand, so they prove little: §7 tries it on the
 real text.
 
@@ -253,7 +254,12 @@ phrases added:
   states a price. The wrong cuts of economic news that the review showed did not come up:
   this list had few such markets.
 
-After the build, the final rule is counted once more on the same results, before release.
+**The built rule, counted on 2026-12-28** on the same 266 results: 177 sentences cut (5%),
+11 results dropped whole (4%), no report left without a result. All 11 dropped are pages
+of odds or market prices by their titles. Of 30 cut sentences shown, none was plain news;
+one long line held recent results of a team together with its spreads. In what was left
+stood one more price, twice: "Yes is at 80.5%". The row for it was added after this count
+and has not been counted.
 
 ## 8. Decisions
 

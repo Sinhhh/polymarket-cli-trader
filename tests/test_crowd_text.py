@@ -74,6 +74,14 @@ def test_a_sentence_that_states_a_price_is_cut(text: str) -> None:
     assert states_price(text) and cut_prices(text).cut >= 1
 
 
+def test_the_price_of_yes_or_no_is_cut_when_the_page_names_a_market() -> None:
+    price = "Ceasefire continues through January 31, 2027: Yes is at 80.5%."
+    assert cut_prices(f"Polymarket's rules are long. {price}").cut == 1
+    assert cut_prices("Polymarket's rules are long. No trades at 19%.").cut == 1
+    # A referendum poll: evidence, no market anywhere on the page.
+    assert cut_prices("In the latest poll Yes is at 52%.").cut == 0
+
+
 @pytest.mark.parametrize("text", PLAIN)
 def test_a_sentence_that_states_none_stays(text: str) -> None:
     assert not states_price(text)

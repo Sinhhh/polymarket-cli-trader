@@ -45,6 +45,12 @@ _MAYBE = re.compile(
     _I,
 )
 _PAYS = re.compile(r"\b(?:pays|ask|bid)\b", _I)  # "$100 on Polymarket at the ask pays"
+# A market's side with its price. A referendum poll reads the same, so it counts only
+# on a page that names a venue.
+_SIDE = re.compile(
+    r"\b(?:yes|no)\s+(?:is |was |trades |trading |priced )?at\s+\d+(?:\.\d+)?\s*(?:%|percent|cents)",
+    _I,
+)
 _CHANCE = re.compile(
     r"\d(?:\.\d+)?\s*(?:%|percent)\s+(?:\w+\s+)?(?:chance|probability|likelihood|odds)"
     r"|(?:chance|probability|likelihood|odds)\s+(?:of|at|is|was)\s+(?:\w+\s+)?\d+(?:\.\d+)?\s*(?:%|percent)"
@@ -84,13 +90,13 @@ class CutText:
     drop: bool  # nothing left, or a page about prices: leave the result out
 
 
-def _priced(sentence: str, betting: bool, pair: bool) -> bool:
+def _priced(sentence: str, betting: bool, pair: bool, venue: bool) -> bool:
     t = _URL.sub(" ", sentence)
     if any(rx.search(t) for _, rx in _VENUES_RX) and (
         _PRICE_CUE.search(t) or _PAYS.search(t)
     ):
         return True
-    if _ODDS_WORDS.search(t):
+    if _ODDS_WORDS.search(t) or (venue and _SIDE.search(t)):
         return True
     odds = _FIGURE.search(t) or (_AMERICAN.search(t) and (betting or pair))
     if odds or (_MAYBE.search(t) and _CHANCE.search(t)):
@@ -101,11 +107,12 @@ def _priced(sentence: str, betting: bool, pair: bool) -> bool:
 
 
 def cut_prices(text: str) -> CutText:
-    """The text without the sentences that state a crowd price. Betting words and
-    pairs of American odds are looked for in the whole text, because tables and
+    """The text without the sentences that state a crowd price. Betting words, venues
+    and pairs of American odds are looked for in the whole text, because tables and
     "vs." split into sentences that look harmless one by one."""
     whole = _URL.sub(" ", text)
     betting = _BET.search(whole) is not None
+    venue = any(rx.search(whole) for _, rx in _VENUES_RX)
     pair = len(_AMERICAN.findall(whole)) >= 2
     kept: list[str] = []
     size = read = cut = 0
@@ -115,7 +122,7 @@ def cut_prices(text: str) -> CutText:
     for end in [*ends, len(text)]:
         piece, start = text[start:end], end  # with the break that ends it
         in_view = size < READ_CHARS
-        if piece.strip() and _priced(piece, betting, pair):
+        if piece.strip() and _priced(piece, betting, pair, venue):
             gone = True
             cut += in_view
             continue
