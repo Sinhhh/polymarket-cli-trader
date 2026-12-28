@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from types import FrameType
 
 from ..commands.analyze import AnalyzeData, handle_analyze
+from ..commands.approve import handle_approve
 from ..commands.arb_report import handle_arb_report
 from ..commands.arb_scan import handle_arb_scan
 from ..commands.discovery import (
@@ -53,7 +54,7 @@ from ..utils.fmt import c
 from .help import build_help
 from .json_out import error_code, to_json, wrap_error, wrap_success
 from .parse_args import ParsedArgs
-from .prompt import confirm
+from .prompt import ask, confirm
 
 
 @dataclass
@@ -136,6 +137,10 @@ def run_command(a: ParsedArgs, ctx: RunContext) -> CommandResult | None:
         return handle_arb_report(a, db)
     if cmd == "fee-check":
         return handle_fee_check(a)
+    if cmd == "approve":
+        # The chat sets `interactive` without looking at stdin.
+        terminal = ctx.interactive and sys.stdin.isatty()
+        return handle_approve(a, db, interactive=terminal, ask=ask)
     if cmd == "calibration":
         return handle_calibration(a, db)
     if cmd == "memory":

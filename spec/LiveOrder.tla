@@ -18,8 +18,8 @@ CONSTANTS
   Syncs,    \* processes that run `sync`
   Twin,     \* TRUE: someone placed an identical order by hand at the same time
   Slow,     \* what may take longer than the waiting times:
-            \* "signing" (up to storing the id, and approving an
-            \* allowance), "sending" (from there), "exchange", "sync"
+            \* "signing" (up to storing the id), "sending" (from there),
+            \* "exchange", "sync"
   Change    \* a deliberate change of the design ("none": the design as it is)
 
 VARIABLES
@@ -33,7 +33,6 @@ VARIABLES
   missed,   \* first reading that missed it: "none", "recent", "old" (MISS_GAP_SECONDS ago)
   wire,     \* the request: "none", "sent", "lost", "answered"
   exch,     \* the exchange: "none", "accepted", "refused"
-  asked,    \* the process has approved a missing allowance once
   visible,  \* the exchange's index shows the order
   sync,     \* what each sync has read and not yet written
   kill,     \* the KILL file exists
@@ -44,7 +43,7 @@ VARIABLES
   unseen    \* history: a buy passed its last look while the KILL file was there
 
 order  == <<kind, pc, status, stored, linked, grace, missed>>
-world  == <<wire, exch, visible, asked>>
+world  == <<wire, exch, visible>>
 switch == <<kill, killer, unseen>>
 vars   == <<order, lock, world, sync, switch, learned, blind, late>>
 
@@ -63,7 +62,6 @@ Init ==
   /\ wire = [o \in Orders |-> "none"]
   /\ exch = [o \in Orders |-> "none"]
   /\ visible = [o \in Orders |-> FALSE]
-  /\ asked = [o \in Orders |-> FALSE]
   /\ sync = [s \in Syncs |-> Idle]
   /\ kill = FALSE
   /\ killer = "off"
@@ -75,14 +73,14 @@ Init ==
 (* Storing the id refuses an order that a sync has given up, or soon may, in the same
    transaction. *)
 Refused(o) ==
-  /\ Change # (IF pc[o] = "approving" THEN "no_recheck_before_resend" ELSE "no_recheck_before_send")
+  /\ Change # "no_recheck_before_send"
   /\ status[o] = "rejected" \/ grace[o]
 
 \* [trading/orders.py:_commit_live] right after that, a buy looks at the KILL file again
 Killed(o) == Change # "no_kill_check_before_send" /\ kind[o] = "buy" /\ kill
 
 (* The order can still take effect, or already has. *)
-Alive(o) == (pc[o] \in {"recorded", "approving"} /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
+Alive(o) == (pc[o] = "recorded" /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
 
 Release(o) == lock' = IF lock = o THEN "free" ELSE lock
 Learn(o)   == learned' = [learned EXCEPT ![o] = TRUE]
@@ -121,10 +119,9 @@ Record(o) ==
   /\ UNCHANGED <<kind, stored, linked, grace, missed, world, sync, switch, learned, late>>
 
 \* [polymarket/trading.py:_sign_record_send] signs, then
-\* [trading/reconcile.py:expect_order] stores the id before the order leaves; the same
-\* again once an allowance is approved
+\* [trading/reconcile.py:expect_order] stores the id before the order leaves
 Sign(o) ==
-  /\ pc[o] \in {"recorded", "approving"}
+  /\ pc[o] = "recorded"
   /\ unseen' = (unseen \/ (kind[o] = "buy" /\ kill /\ ~Refused(o) /\ ~Killed(o)))
   /\ IF Refused(o) \/ Killed(o)
      THEN pc' = [pc EXCEPT ![o] = "done"] /\ Release(o) /\ UNCHANGED <<stored, missed>>
@@ -142,7 +139,7 @@ Send(o) ==
   /\ pc' = [pc EXCEPT ![o] = "waiting"]
   /\ wire' = [wire EXCEPT ![o] = "sent"]
   /\ late' = (late \/ (kind[o] = "buy" /\ killer = "confirmed"))
-  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, exch, visible, asked, sync, switch, learned, blind>>
+  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, exch, visible, sync, switch, learned, blind>>
 
 Answer(o) ==
   /\ pc[o] = "waiting"
@@ -158,19 +155,6 @@ Answer(o) ==
      ELSE /\ status' = [status EXCEPT ![o] = "rejected"]
           /\ UNCHANGED <<linked, missed>>
   /\ UNCHANGED <<kind, stored, grace, world, sync, switch, blind, late>>
-
-\* [polymarket/trading.py:_approved_after] refused for a missing allowance: the process
-\* approves it, which can take minutes, and then sends the same order again
-Approve(o) ==
-  /\ pc[o] = "waiting"
-  /\ wire[o] = "answered"
-  /\ exch[o] = "refused"
-  /\ ~asked[o]
-  /\ asked' = [asked EXCEPT ![o] = TRUE]
-  /\ pc' = [pc EXCEPT ![o] = "approving"]
-  /\ wire' = [wire EXCEPT ![o] = "none"]
-  /\ exch' = [exch EXCEPT ![o] = "none"]
-  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, visible, sync, switch, learned, blind, late>>
 
 \* [trading/orders.py:_definitely_not_placed] is false for a lost answer
 NoAnswer(o) ==
@@ -196,20 +180,20 @@ Arrive(o) ==
   /\ \/ wire' = [wire EXCEPT ![o] = "lost"] /\ UNCHANGED exch
      \/ /\ wire' = [wire EXCEPT ![o] = "answered"]
         /\ \E x \in {"accepted", "refused"} : exch' = [exch EXCEPT ![o] = x]
-  /\ UNCHANGED <<order, lock, visible, asked, sync, switch, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, visible, sync, switch, learned, blind, late>>
 
 Show(o) ==
   /\ exch[o] = "accepted"
   /\ ~visible[o]
   /\ visible' = [visible EXCEPT ![o] = TRUE]
-  /\ UNCHANGED <<order, lock, wire, exch, asked, sync, switch, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, wire, exch, sync, switch, learned, blind, late>>
 
 \* Assumed unless Slow says otherwise: within the grace time, the process has sent
 \* the order or died, and the request has reached the exchange or is lost.
 GraceOver(o) ==
   /\ status[o] # "none"
   /\ ~grace[o]
-  /\ "signing" \in Slow \/ pc[o] \notin {"recorded", "approving"}
+  /\ "signing" \in Slow \/ pc[o] # "recorded"
   /\ "sending" \in Slow \/ pc[o] # "signed"
   /\ "exchange" \in Slow \/ wire[o] # "sent"
   /\ grace' = [grace EXCEPT ![o] = TRUE]
@@ -288,7 +272,7 @@ Resume ==
 ----------------------------------------------------------------------------
 
 Place(o) == \/ Start(o) \/ CheckKill(o) \/ Record(o) \/ Sign(o) \/ Send(o)
-            \/ Answer(o) \/ Approve(o) \/ NoAnswer(o)
+            \/ Answer(o) \/ NoAnswer(o)
 
 Next ==
   \/ \E o \in Orders : Place(o) \/ Crash(o) \/ Arrive(o) \/ Show(o) \/ GraceOver(o) \/ GapOver(o)
@@ -308,8 +292,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK ==
   /\ kind \in [Orders -> {"buy", "sell"}]
-  /\ pc \in [Orders -> {"idle", "locked", "cleared", "recorded", "signed", "waiting", "approving", "done"}]
-  /\ asked \in [Orders -> BOOLEAN]
+  /\ pc \in [Orders -> {"idle", "locked", "cleared", "recorded", "signed", "waiting", "done"}]
   /\ lock \in Orders \cup {"free"}
   /\ status \in [Orders -> {"none", "submitting", "unknown", "rejected", "live"}]
   /\ stored \in [Orders -> BOOLEAN]
@@ -332,7 +315,7 @@ NoBlindRetry == ~blind
 \* Once `kill` reports that it is confirmed, no buy leaves.
 KillStopsBuys == ~late
 
-\* A buy whose signing or approval took long still sees a `kill` that came meanwhile.
+\* A buy whose signing took long still sees a `kill` that came meanwhile.
 KillIsSeen == ~unseen
 
 \* The ledger never takes someone else's order for its own.

@@ -136,6 +136,15 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "the SDK. Statuses: match, mismatch, unknown on Gamma, no condition id, CLOB unavailable.\n"
         "Net Kelly sizes only 'match' markets; it never falls back to the gross edge. --json lists every market.",
     ),
+    "approve": (
+        "approve [--amount DOLLARS | --revoke]",
+        "What the exchange's contracts may take from your wallet. Changes it only with --amount or --revoke.",
+        "Live orders need it: pUSD for buys, outcome tokens for sells. An order never grants it by itself.\n"
+        "--amount sets the pUSD allowance of each of the three contracts pmbot trades through, and allows\n"
+        "selling. It replaces the old amount; buys use it up. There is no unlimited amount.\n"
+        "--revoke takes everything away. Both are transactions, and ask you to type the amount (or\n"
+        "`revoke`) in a terminal; --yes and --json are refused. It never creates a wallet.",
+    ),
     "execution": (
         "execution [--paper|--live] [--days N] [--limit N]",
         "Execution quality: how orders filled against the book they were placed on (slippage vs mid, touch, the pre-trade estimate and the bound; fill rate; fees). Metrics only.",
@@ -266,7 +275,19 @@ GROUPS = [
         "Research & edge",
         ["analyze", "scan", "arb-scan", "arb-report", "edges", "watch", "alerts"],
     ),
-    ("Trade", ["buy", "sell", "cancel", "orders", "sync", "execution", "fee-check"]),
+    (
+        "Trade",
+        [
+            "buy",
+            "sell",
+            "cancel",
+            "orders",
+            "sync",
+            "execution",
+            "fee-check",
+            "approve",
+        ],
+    ),
     ("Account & risk", ["portfolio", "review", "trades", "mandate", "config"]),
     (
         "Learn",

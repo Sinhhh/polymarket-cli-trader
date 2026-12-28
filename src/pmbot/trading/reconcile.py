@@ -133,11 +133,10 @@ def _expected_key(ref: int) -> str:
 
 
 def expect_order(db: sqlite3.Connection, ref: int, oid: str | None) -> None:
-    """The last step each time an order leaves: store the id pmbot computed for it (None:
-    not known). Raises OrderNotSentError when signing, or approving an allowance after
-    a first refusal, took so long that a `sync` in another process gave the order up,
-    or soon may: sent now, it would be on the exchange while the ledger calls it
-    rejected."""
+    """The last step before an order leaves: store the id pmbot computed for it (None:
+    not known). Raises OrderNotSentError when signing took so long that a `sync` in
+    another process gave the order up, or soon may: sent now, it would be on the
+    exchange while the ledger calls it rejected."""
     from ..polymarket.trading import OrderNotSentError
 
     with atomic(db):

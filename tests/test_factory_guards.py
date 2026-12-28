@@ -48,6 +48,11 @@ def _load(path: Path) -> ModuleType:
         "! pmbot buy m yes 1",
         "poetry run pmbot buy m yes 1",
         "echo $(pmbot buy m yes 1)",
+        "pmbot approve --amount 200",
+        "pmbot approve --amount=200",
+        "pmbot approve --revoke",
+        "python -m pmbot.cli.main --revoke approve",
+        "bash -c 'pmbot approve --amount 5'",
     ],
 )
 def test_the_hook_asks_before(command: str) -> None:
@@ -59,6 +64,9 @@ def test_the_hook_asks_before(command: str) -> None:
     [
         "pmbot search election",
         "pmbot help buy",
+        "pmbot help approve",
+        "pmbot approve",
+        "pmbot approve --json",
         "pmbot buy m yes 10 --paper",
         "pmbot kill stop now",
         "python3 scripts/verify_pmbot.py cli --home /tmp/h -- buy will-it-rain 10 yes --paper --yes",

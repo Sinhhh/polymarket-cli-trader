@@ -61,6 +61,7 @@ For development:
 | `POLYMARKET_PRIVATE_KEY` | For live trading | Signer private key, `0x` + 64 hex characters |
 | `POLYMARKET_WALLET` | No | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `_SECRET` / `_PASSPHRASE` | No | Reuse existing CLOB API credentials instead of deriving them |
+| `POLYMARKET_RELAYER_API_KEY` / `POLYMARKET_RELAYER_API_KEY_ADDRESS` | No | Only for `pmbot approve --amount` / `--revoke`, unless the wallet is an EOA: Polymarket's relayer sends those transactions. Create the key at polymarket.com → Settings → API Keys → Relayer API Keys; the address is the one that owns it |
 | `PM_BOT_LIVE` | For live by default | `true` makes live trading the default (needs a valid private key); otherwise pass `--live` per command |
 | `PM_BOT_PAPER` | No | `true` forces the local paper ledger (no real money), even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | No | Data directory (default `~/.polymarket-bot`) |

@@ -89,6 +89,7 @@ Each research run counts against `research.daily_limit` (markets) and the daily 
 - Sell: `pmbot sell <ref> <shares> <price> <yes|no> --paper --yes --json`
 - Cancel (live only): `pmbot cancel <order_id> --json`, or every open order: `pmbot cancel --all --json`
 - Halt new exposure: `pmbot kill "<reason>"` (refuses buys; sells and cancels still work; with `--json`, `confirmed: false` means one BUY may still complete, so run it again), then `pmbot cancel --all --json` so resting buys cannot fill; resume: `pmbot resume`
+- Spending allowance (live wallet): `pmbot approve --json` shows it. **Never run `pmbot approve --amount` or `--revoke`**: only suggest the command, the user runs it in their own terminal
 
 Prices accept decimals or cents: `0.42` and `42` both mean $0.42 = 42% implied probability. Without a price the order is marketable, capped at the touch ± `--slippage` (default 2¢).
 

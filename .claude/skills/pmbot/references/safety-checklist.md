@@ -18,6 +18,7 @@ Never:
 - Treat Kelly sizing or a passing risk gate as authorization to trade
 - Run state-changing commands when the user asked only for a plan, review, analysis or example
 - Add `--yes` to a live order before the user confirmed that exact command
+- Run `pmbot approve --amount` or `--revoke`, or type its confirmation: suggest it, and let the user run it
 
 ## Paper or Live
 

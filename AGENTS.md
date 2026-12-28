@@ -427,10 +427,20 @@ around silently:
   A submission that fails without proof of rejection is 'unknown': it blocks
   orders on that token, counts at worst case in the exposure cap, and is
   resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it.
-  `reconcile.expect_order` is the last step before every send, also the second one
-  after an allowance was approved: it refuses an order that a `sync` has given up,
-  or that is past the grace time. Never call the SDK's
-  `post_order_with_allowance_recovery_sync`: it sends again without looking. sync takes an exchange order for it only when the order
+  `reconcile.expect_order` is the last step before the send: it refuses an order that
+  a `sync` has given up, or that is past the grace time.
+- An order never changes an allowance and is sent at most once (v0.14). Only
+  `commands/approve.py` calls `allowance.set_pusd` / `set_tokens`, after a person typed
+  the amount in a terminal; `tests/test_allowance.py` checks that no other module does.
+  Never call the SDK's `place_*_order` or `post_order_with_allowance_recovery_sync`
+  (they grant an unlimited allowance and send again), nor `setup_trading_approvals` (17
+  grants). `approve` is no agent tool and `run` never calls it. The typed confirmation
+  and the guard hook are not a security boundary: an agent's environment without a
+  private key is. `approve` has a client of its own (`existing_wallet_client`),
+  the only one with the relayer key: with that key, the SDK's `create` in
+  `secure_client` would deploy a wallet for any command, even for a read. After a refusal,
+  `allowance.why_refused` only chooses the words; it never changes the order.
+- `sync` takes an exchange order for an 'unknown' one only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
 - A live market BUY spends dollars (the SDK has no share-sized market BUY):
@@ -573,7 +583,8 @@ around silently:
 - Polymarket: `POLYMARKET_PRIVATE_KEY` (signer key, 0x + 64 hex; a malformed or
   placeholder key disables live trading), `POLYMARKET_WALLET` (proxy/safe
   funder address; empty = Deposit Wallet), optional `POLYMARKET_API_KEY`,
-  `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`.
+  `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`. `pmbot approve` also reads
+  `POLYMARKET_RELAYER_API_KEY` and `POLYMARKET_RELAYER_API_KEY_ADDRESS`.
 - Mode: paper is the default (`utils/env.default_paper_mode()`). Live is
   opt-in: `--live` per command, or `PM_BOT_LIVE=true` with a usable private
   key; `PM_BOT_PAPER=true` forces paper even then. A key alone never makes

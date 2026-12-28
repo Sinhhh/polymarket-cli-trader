@@ -95,6 +95,14 @@ class TestParseArgs:
         with pytest.raises(ArgError):
             parse_args(["fee-check", "--nope"])
 
+    def test_approve_command(self) -> None:
+        a = parse_args(["approve", "--amount", "200.5"])
+        assert a.command == "approve" and a.amount == 200.5 and not a.revoke
+        assert parse_args(["approve", "--revoke"]).revoke
+        assert parse_args(["approve"]).amount is None  # the plain view
+        with pytest.raises(ArgError):
+            parse_args(["approve", "--amount", "max"])
+
     def test_notify_command(self) -> None:
         a = parse_args(["notify", "--test", "--json"])
         assert a.command == "notify" and a.test and a.json
