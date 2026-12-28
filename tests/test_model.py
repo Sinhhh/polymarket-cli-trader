@@ -38,7 +38,7 @@ def test_every_property_is_broken_by_some_change() -> None:
 
 
 def test_every_change_in_the_spec_is_tried() -> None:
-    changes = set(re.findall(r'Change [=#] "(\w+)"', SPEC))
+    changes = set(re.findall(r'"((?:no|one|timeout|kill)_\w+)"', SPEC))
     assert changes == {c.change for c in check_model.CASES} - {"none"}
 
 
