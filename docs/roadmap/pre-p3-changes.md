@@ -63,7 +63,7 @@ consensus" costs the whole result today.
 | a venue's name and a price cue (as today), or "pays", "ask", "bid" | "Kalshi has it at 18%." | "The Polymarket CEO spoke." |
 | words that are always about a price: betting odds, moneyline, implied probability, market odds | "Betting odds favour Arsenal." | |
 | bookmaker, sportsbook, market consensus, market pricing: **only with odds, ¢, a percentage given as a chance, "market pricing … chance", or "market consensus now / over time"** | "Market pricing implies an 80% chance of a cut." | the three sentences above |
-| "Yes" or "No" at a percentage, when the result names a venue | "Yes is at 80.5%." | the same in a referendum poll |
+| "Yes" or "No" at a percentage, when the result names a venue or states another price | "Yes is at 80.5%." | the same beside "poll" or "survey", or on a page without any price |
 | American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
 | fractional or decimal odds, or a number of points, right next to a betting word | "5/1 to win", "favourites at 2.40", "3-point favorites" | "2/3 of the votes to win" |
 | "favored by" a number of points | "The Lakers are favored by 6.5 points." | the same beside "poll" or "survey" |
@@ -266,7 +266,12 @@ one long line held recent results of a team together with its spreads. In what w
 stood one more price, twice: "Yes is at 80.5%". The row for it was added after this count,
 and after a review the sports forms it had missed ("favored by 6.5 points", "Oddsmakers
 have the Lakers at -150", "Odds: Arsenal 2.40, Draw 3.30", "over/under is 221.5", "point
-total of 227.5"). These have not been counted yet.
+total of 227.5"). Counted again with these: 186 sentences cut (5%), 13 results
+dropped whole (5%), again all pages of odds or prices, and no report without a result. Of
+30 cut sentences shown, again none was plain news.
+
+That count also showed the row for "Yes is at 80.5%" did not work: the page names no venue.
+It now counts too on a page that states another price, as this one does.
 
 ## 8. Decisions
 

@@ -112,6 +112,17 @@ def test_no_part_of_a_betting_line_is_left() -> None:
     assert c.cut == 2 and c.text == news.strip()
 
 
+def test_the_price_of_yes_is_cut_on_a_page_that_states_another_price() -> None:
+    # Seen on the server: the page named no venue.
+    price = (
+        "Israel x Iran ceasefire continues through…: January 31, 2027 Yes is at 80.5%."
+    )
+    c = cut_prices(f"These prices are bets. {price}\n## Market consensus over time")
+    assert c.cut == 2 and "80.5" not in c.text
+    poll = "Betting odds favour Yes. In the latest poll Yes is at 52%."
+    assert cut_prices(poll).text == "In the latest poll Yes is at 52%."
+
+
 def test_only_the_sentence_goes_and_the_rest_is_as_it_came() -> None:
     c = cut_prices(
         "Smith is out.  Kalshi has it at 18%. The vote is\n\nTuesday; or so."

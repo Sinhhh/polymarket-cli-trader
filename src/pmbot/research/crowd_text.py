@@ -46,7 +46,7 @@ _MAYBE = re.compile(
 )
 _PAYS = re.compile(r"\b(?:pays|ask|bid)\b", _I)  # "$100 on Polymarket at the ask pays"
 # A market's side with its price. A referendum poll reads the same, so it counts only
-# on a page that names a venue.
+# on a page that names a venue or states another price, and not beside a poll.
 _SIDE = re.compile(
     r"\b(?:yes|no)\s+(?:is |was |trades |trading |priced )?at\s+\d+(?:\.\d+)?\s*(?:%|percent|cents)",
     _I,
@@ -102,13 +102,15 @@ class CutText:
     drop: bool  # nothing left, or a page about prices: leave the result out
 
 
-def _priced(sentence: str, betting: bool, pair: bool, venue: bool) -> bool:
+def _priced(sentence: str, betting: bool, pair: bool, market: bool) -> bool:
     t = _URL.sub(" ", sentence)
     if any(rx.search(t) for _, rx in _VENUES_RX) and (
         _PRICE_CUE.search(t) or _PAYS.search(t)
     ):
         return True
-    if _ODDS_WORDS.search(t) or (venue and _SIDE.search(t)):
+    if _ODDS_WORDS.search(t):
+        return True
+    if market and _SIDE.search(t) and not _POLL.search(t):
         return True
     odds = _FIGURE.search(t) or (_AMERICAN.search(t) and (betting or pair))
     if odds or (_MAYBE.search(t) and _CHANCE.search(t)):
@@ -128,8 +130,10 @@ def cut_prices(text: str) -> CutText:
     "vs." split into sentences that look harmless one by one."""
     whole = _URL.sub(" ", text)
     betting = _BET.search(whole) is not None
-    venue = any(rx.search(whole) for _, rx in _VENUES_RX)
     pair = len(_AMERICAN.findall(whole)) >= 2
+    market = any(rx.search(whole) for _, rx in _VENUES_RX) or any(
+        _priced(s, betting, pair, False) for s in _SENTENCE.split(text)
+    )
     kept: list[str] = []
     size = read = cut = 0
     gone = False
@@ -138,7 +142,7 @@ def cut_prices(text: str) -> CutText:
     for end in [*ends, len(text)]:
         piece, start = text[start:end], end  # with the break that ends it
         in_view = size < READ_CHARS
-        if piece.strip() and _priced(piece, betting, pair, venue):
+        if piece.strip() and _priced(piece, betting, pair, market):
             gone = True
             cut += in_view
             continue
