@@ -154,6 +154,8 @@ HELP: dict[str, tuple[str, str, str | None]] = {
         "Paper fills are the estimate by construction (vs est. ≈ 0). Fills booked at the order's limit\n"
         "with no trade record are left out of the price metrics. Default window 30 days; --limit sets\n"
         "how many recent orders are listed (default 10).\n"
+        "Paper fills checked on a later book: the runtime reads the book again 5s or more after each of\n"
+        "its paper fills; the share still fillable within the order's bound, and the price difference.\n"
         "Paper vs live (live orders): the paper estimate on the same book vs the fills booked within 30s\n"
         "of the order (shares, VWAP, fee per share) and the shares `sync` booked later. Orders with an\n"
         "unknown outcome or no estimate are counted, not compared. No paper trade is created.",

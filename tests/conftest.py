@@ -164,11 +164,13 @@ def _exchange_clock_agrees(monkeypatch: pytest.MonkeyPatch) -> None:
     """The runtime compares its clock with the exchange's: no test asks it."""
     import time
 
+    import pmbot.autonomy.fill_check as fill_check
     import pmbot.ops.clock as clock
     import pmbot.utils.network as network
 
     monkeypatch.setattr(clock, "exchange_time", time.time)
     monkeypatch.setattr(network, "sleep", lambda _: None)
+    monkeypatch.setattr(fill_check, "sleep", lambda _: None)
     for name in ("HEARTBEAT_URL", "TELEGRAM_TOKEN", "TELEGRAM_CHAT"):
         monkeypatch.delenv(f"PM_BOT_{name}", raising=False)
 

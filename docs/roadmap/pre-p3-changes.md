@@ -1,8 +1,8 @@
 # Changes before the evidence epoch (P3)
 
-Status: **fourth draft, 2026-12-28, not approved.** Changed after the user's review and
-after two counts on the real text (§7): the rule for the text (§3), research order
-(§5), the start date (§9). Nothing here is built. The decisions needed are in §8.
+Status: **approved on 2026-12-28** (fourth draft, decisions in §8 as proposed). §3, §4 and
+§6 are built. D2 (§5) waits for the count of 2027-01-02. The drafts changed after the
+user's review and after two counts on the real text (§7).
 
 Four changes were proposed: honest paper fills, research spread over the day, no crowd
 prices in the search text, and a record of what the model read. Reading the code changed
@@ -76,7 +76,8 @@ consensus" costs the whole result today.
 - **Pages about prices are dropped whole:** 5 or more sentences cut, or at least 3 that are a
   quarter or more of the text. What is left of an odds page or a price tracker says little
   about the event, and prices in forms no rule knows are still in it ("-1 pts 82%85%",
-  "Amazon0.5%"). A news report with one or two such sentences keeps the rest.
+  "Amazon0.5%"). A news report with one or two such sentences keeps the rest. Counted is
+  only the part the model would have read, as in §7.
 - **Two American odds are looked for in the whole result**, because the text is split into
   sentences at every line break and after "vs.". A table or a pair would otherwise fall
   into parts that look harmless.
@@ -85,13 +86,14 @@ consensus" costs the whole result today.
 - `search_hash` covers the new function and all its patterns. It must also cover
   `_SENTENCE` and `_URL`, which it leaves out today.
 - The number of sentences cut and of results dropped is stored with the report and in the
-  forecast event, so an over-eager rule shows.
+  forecast event, so an over-eager rule shows. With `research.mode roles` it covers the
+  researcher's search only.
 
 Sports is why the odds rows matter: it was 56% of the eligible markets in the first 26
 scans of the second rehearsal.
 
-The draft of this rule is `cut` in `pre_p3_counts.py`. It gives the wanted answer on all
-45 examples tried. Most were written by hand, so they prove little: §7 tries it on the
+The rule is `src/pmbot/research/crowd_text.py`. It gives the wanted answer on all 43
+examples of its tests. Most were written by hand, so they prove little: §7 tries it on the
 real text.
 
 **What stays.** Expert forecasts and polls ("a poll gives 62%") are evidence, not a crowd
@@ -216,13 +218,14 @@ The cut sentences themselves are not stored, only their number.
 `pre_p3_counts.py` opens the rehearsal's database read-only and changes nothing on the
 server. It prints no price paid, no return and no P&L:
 
-- for the draft rule of §3: sentences cut, by which row, results with nothing left, titles;
-- how many sentences today's title rule would have cut and the draft would not;
-- how many cuts a result has, and the sites with cuts;
+- for the rule of §3: sentences cut, results with nothing left, results dropped, titles,
+  reports left without any result, and the sites with cuts;
 - for each UTC day: runs, how many went to a new market, to a new event, to an event of an
   earlier day, and to one already entered, and how many new events were entered;
-- with `--show 30`: up to 30 of the cut sentences, of those only today's rule cuts, and of
-  what is left in results with several cuts that are not dropped.
+- with `--show 30`: up to 30 of the cut sentences, of what is left in results that lost
+  one, and of the titles of dropped results.
+
+The first two counts also compared a draft of the rule with today's title rule.
 
 A count cannot say whether a cut was **right**. The user reads the 30: if more than 3 of
 them are not about a price, the rule is changed and tried again. Also when more than 20% of
@@ -266,7 +269,7 @@ After the build, the final rule is counted once more on the same results, before
 ## 9. Order of work
 
 1. This is approved. The counts of §7 are read (done), and the rule of §3 is settled.
-2. §3, §4 and §6 are built and reviewed. **The server stays on 0.13.2.**
+2. §3, §4 and §6 are built (done) and reviewed. **The server stays on 0.13.2.**
 3. 2027-01-02: the count for D2.
 4. Around 2027-01-03 the second rehearsal has its 7 days and is reviewed: counts only.
    Then the server gets the new release. The new `search_hash` starts a new rehearsal

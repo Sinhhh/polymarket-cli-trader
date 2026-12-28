@@ -41,6 +41,7 @@ def render_execution(r: ExecutionReport, limit: int = 10) -> str:
     lines = [head]
     if r.groups:
         lines += _slippage(r, limit)
+    lines += _fill_checks(r)
     lines += _paper_vs_live(r)
     lines += [
         "",
@@ -135,6 +136,30 @@ def _slippage(r: ExecutionReport, limit: int) -> list[str]:
                 ],
             ),
         ]
+    return lines
+
+
+def _fill_checks(r: ExecutionReport) -> list[str]:
+    f = r.fill_checks
+    if f is None:
+        return []
+    lines = ["", c.bold("Paper fills checked on a later book")]
+    share = f.still_fillable_share
+    if share is None:
+        lines.append(f"{f.fills} fills, none could be checked")
+    else:
+        lines.append(
+            f"{f.fills} fills, {share * 100:.1f}% of the shares still fillable about "
+            f"{f.median_seconds:g} s later, price {cents(f.price_gap)} a share"
+        )
+        if f.failed:
+            lines.append(c.yellow(f"  ⚠ {f.failed} could not be checked, left out"))
+    lines.append(
+        c.dim(
+            "Within the order's own bound; the price covers the shares still fillable (+ = worse). It shows how far "
+            "the book moves, not the effect of pmbot's own order."
+        )
+    )
     return lines
 
 

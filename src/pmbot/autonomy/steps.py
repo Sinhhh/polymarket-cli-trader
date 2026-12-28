@@ -42,6 +42,7 @@ from ..trading.orders import (
 from ..utils.bot_config import bool_setting, num_setting
 from ..utils.network import NO_ANSWER, TRIES, read_patiently
 from .epochs import start_problem, sync_epoch
+from .fill_check import check_fills
 from .reconcile import ReconcileResult, find_anomalies, reconcile
 
 # Counted toward the entry quotas (§6.1); the rest never use quota.
@@ -575,6 +576,7 @@ def step_exits(db: sqlite3.Connection) -> dict[str, int]:
         )
         status = _sell(db, req, base)
         counts["exits" if status in ("filled", "partial") else "rejected"] += 1
+    check_fills(db, ctx.run_id, "exit")
     return counts
 
 
@@ -938,6 +940,7 @@ def step_entries(db: sqlite3.Connection) -> dict[str, int]:
             counts.setdefault("block_reason", why)
         else:
             counts["entries" if status in ("filled", "partial") else "rejected"] += 1
+    check_fills(db, ctx.run_id, "entry")
     result: dict[str, Any] = {k: v for k, v in counts.items() if k != "block_reason"}
     if block or "block_reason" in counts:
         result["warning"] = f"entries skipped: {block or counts['block_reason']}"

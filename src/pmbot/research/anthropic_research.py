@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 import anthropic
@@ -162,10 +163,11 @@ class AnthropicResearchProvider:
         search_queries are searched before the call instead."""
         self.patience.check()
         results: list[EvidenceItem] = []  # what the searches returned
+        cuts: dict[str, int] | None = None
         usage = Usage()
         if max_searches and uses_tavily():
             _need_tavily_key()
-            found, ran = gather((search_queries or [])[:max_searches], slugs)
+            found, ran, cuts = gather((search_queries or [])[:max_searches], slugs)
             results = as_evidence(found)
             usage = Usage(web_searches=ran)
             user += f"\n\n{evidence_block(found)}"
@@ -238,7 +240,7 @@ class AnthropicResearchProvider:
             results.extend(web_evidence(response.content))
             add_quotes(results, response.content)
             return JsonCall(
-                text, results, usage, _text(getattr(response, "model", None))
+                text, results, usage, _text(getattr(response, "model", None)), cuts
             )
         raise RuntimeError("Research did not finish after several continuations.")
 
@@ -248,12 +250,13 @@ class AnthropicResearchProvider:
         )
 
     def research(self, subject: ResearchSubject) -> ResearchOutput:
+        today = datetime.now(UTC)
         call = self.call_json(
             RESEARCH_SYSTEM_PROMPT,
-            research_user_prompt(subject),
+            research_user_prompt(subject, today),
             RESEARCH_JSON_SCHEMA,
             search_queries=research_queries(subject),
             slugs=subject.slugs,
             max_searches=(RESEARCH_QUERIES if uses_tavily() else RESEARCH_MAX_SEARCHES),
         )
-        return research_output(call)
+        return research_output(call, today)

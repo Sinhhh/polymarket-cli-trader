@@ -255,7 +255,7 @@ def test_pages_that_carry_the_crowds_price_are_left_out(
     url: str, title: str, kept: bool, key: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = capture(monkeypatch, hit(url, title))
-    results, ran = web_search.gather(["q"], ("will-it-rain-by-december-31", "rain"))
+    results, ran, _ = web_search.gather(["q"], ("will-it-rain-by-december-31", "rain"))
     assert (len(results), ran) == (int(kept), 1)
     assert "polymarket.com" in asked[0]["exclude_domains"]
 

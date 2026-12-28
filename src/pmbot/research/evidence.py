@@ -11,6 +11,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Iterable
+from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .parse import parse_research_json
@@ -69,9 +70,9 @@ def check_evidence(out: ResearchOutput, result_urls: Iterable[str]) -> ResearchO
     return out.model_copy(update=update)
 
 
-def research_output(call: JsonCall) -> ResearchOutput:
+def research_output(call: JsonCall, today: datetime) -> ResearchOutput:
     """The researcher's parsed answer, its evidence checked, with the search
-    results, the answer as it came and the model that gave it."""
+    results, the answer as it came, the model that gave it and the day it was asked."""
     out = check_evidence(parse_research_json(call.text), call.result_urls)
     return out.model_copy(
         update={
@@ -79,6 +80,8 @@ def research_output(call: JsonCall) -> ResearchOutput:
             "evidence": call.evidence,
             "raw_answer": call.text,
             "served_model": call.served_model,
+            "search_cuts": call.search_cuts,
+            "asked_on": today.date().isoformat(),
         }
     )
 
