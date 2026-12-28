@@ -282,7 +282,6 @@ def test_a_dearer_level_is_bought_only_for_its_own_edge(
     """The second level is worth its price before fees, by `band`. Independent random
     books almost never land where only the fee decides, so this one aims there."""
     second = round(q - min_edge - band, 3)
-    assume(second >= 0.11)
     first = round(second - 0.1, 3)
     k = kelly_on_books(
         model_prob=q, yes_asks=[BookLevel(first, 10), BookLevel(second, 1e6)], no_asks=[], bankroll=100_000, multiplier=1, max_position_pct=1,
@@ -294,11 +293,16 @@ def test_a_dearer_level_is_bought_only_for_its_own_edge(
 
 
 @money
-@given(q=probs, ask=prices, fee=fees, bankroll=st.integers(1, 100_000))
+@given(
+    part=st.integers(1, 1000).map(lambda n: n / 1000),
+    ask=prices,
+    fee=fees,
+    bankroll=st.integers(1, 100_000),
+)
 def test_nothing_is_bought_without_an_edge(
-    q: float, ask: float, fee: FeeParams, bankroll: int
+    part: float, ask: float, fee: FeeParams, bankroll: int
 ) -> None:
-    assume(q <= ask)
+    q = ask * part  # never above the ask
     k = kelly_on_books(
         model_prob=q, yes_asks=[BookLevel(ask, 1e6)], no_asks=[], bankroll=bankroll, multiplier=1, max_position_pct=1, min_edge=0, fee=fee
     )  # fmt: skip

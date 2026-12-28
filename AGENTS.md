@@ -220,6 +220,7 @@ with no check is kept only by review.
 | A change to money paths, prompts or guards is read closely | `scripts/protected_paths.py` (warns, never fails) |
 | Research providers never see the market price | review |
 | Lock order: `order.lock`, `config.lock`, database | review |
+| No second live order while the first one's outcome is unknown; `rejected` means gone; a confirmed `kill` stops buys | `spec/LiveOrder.tla`, checked by `scripts/check_model.py` in CI (the design only: when a function named there changes, read its step again) |
 | A signed order is never sent twice | review |
 
 ## Agent Tools

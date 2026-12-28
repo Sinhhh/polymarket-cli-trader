@@ -52,6 +52,22 @@ jobs:
       - name: Check (ruff, mypy, pytest, CLI smoke test)
         run: python scripts/check.py
 
+  model:
+    name: TLA+ model of the live order
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TLA_VERSION: v1.7.4
+      TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get TLC
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c
+      - name: Check the model
+        run: python3 scripts/check_model.py --jar "$RUNNER_TEMP/tla2tools.jar"
+
   protected-paths:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
