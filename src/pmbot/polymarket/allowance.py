@@ -2,8 +2,9 @@
 never changes an allowance: only `pmbot approve` (commands/approve.py) calls
 `set_pusd` and `set_tokens`, after a person typed the amount.
 
-Two sources. `read_chain` is what the contracts hold, for `pmbot approve`. An order is
-judged by the exchange's own numbers (`exchange_funds`): they are what it refuses by."""
+Two sources. `read_chain` is what the contracts hold: for `pmbot approve`, and for the
+right to sell a token before it is bought. `exchange_funds` are the exchange's own
+numbers, which it refuses an order by."""
 
 from __future__ import annotations
 
@@ -97,12 +98,27 @@ def set_tokens(client: Any, c: Contract, allowed: bool) -> Any:
     )
 
 
-def certainly_failed(error: Exception) -> bool:
-    """The transaction ended without effect. Of any other error the outcome is not
-    known: the transaction may still go through."""
-    from polymarket.errors import TransactionFailedError
+def certainly_failed(error: Exception, *, submitted: bool) -> bool:
+    """The change had no effect. Of any other error the outcome is not known. Once
+    `submitted`, only the end of the transaction itself proves it: a refused question
+    about its state does not."""
+    from polymarket import errors as pe
 
-    return isinstance(error, TransactionFailedError)
+    if isinstance(error, pe.TransactionFailedError):
+        return True
+    if submitted:
+        return False
+    if isinstance(error, pe.RequestRejectedError):
+        return 400 <= error.status < 500 and error.status != 408
+    return isinstance(
+        error,
+        (
+            pe.UserInputError,
+            pe.SigningError,
+            pe.CancelledSigningError,
+            pe.RateLimitError,
+        ),
+    )
 
 
 # ── What an order needs ───────────────────────────────────────────────────────
@@ -132,6 +148,7 @@ def exchange_funds(
         resolve_order_balance_allowance_target,
     )
     from polymarket._internal.wallet import signature_type_for
+    from polymarket.errors import RequestRejectedError
 
     client = secure_client()
     ctx = client._ctx
@@ -154,18 +171,25 @@ def exchange_funds(
         asset_id=token,
         signature_type=signature_type_for(ctx.wallet_type),
     )
-    ctx.secure_clob.get_bytes(path, params=params)
+    try:
+        ctx.secure_clob.get_bytes(path, params=params)
+    except RequestRejectedError as e:
+        if e.status != 404:  # as the SDK does: this host has no refresh, read anyway
+            raise
     return read()
 
 
-def buy_problem(
-    asset_id: str, neg_risk: bool, shares: float, dollars: float
-) -> str | None:
+def buy_problem(asset_id: str, neg_risk: bool, dollars: float) -> str | None:
     """Why the allowances do not carry this BUY, or None. A token that could not be
-    sold again is not bought. What cannot be read counts as missing."""
+    sold again is not bought. What cannot be read counts as missing.
+
+    The right to sell is read from the chain: what the exchange reports for a token
+    that the wallet never held is not known."""
     try:
         pusd = exchange_funds("buy", asset_id, neg_risk, dollars, balance=False)
-        tokens = exchange_funds("sell", asset_id, neg_risk, shares, balance=False)
+        client = secure_client()
+        c = contract_for(client._ctx.environment_config, asset_id, neg_risk)
+        may_sell = next(x.tokens for x in read_chain(client) if x.contract == c)
     except Exception as e:  # noqa: BLE001 — unknown is a refusal
         return (
             f"the allowances cannot be read ({type(e).__name__}). "
@@ -176,7 +200,7 @@ def buy_problem(
             f"the exchange may take ${pusd.allowance:.2f} of pUSD, this order needs up "
             f"to ${dollars:.2f}. Run `pmbot approve --amount <dollars>`"
         )
-    if tokens.short(shares)[1]:
+    if not may_sell:
         return (
             "the exchange may not take this market's tokens, so the position could not "
             "be sold. Run `pmbot approve --amount <dollars>`"

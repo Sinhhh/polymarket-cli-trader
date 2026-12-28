@@ -5,6 +5,8 @@ machine's address, not the person. What cannot be read counts as no."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from .trading import secure_client
@@ -13,10 +15,10 @@ GEOBLOCK_URL = "https://polymarket.com/api/geoblock"
 TIMEOUT = 5.0
 
 
-def trading_problem() -> str | None:
+def trading_problem(client: Any = None) -> str | None:
     """Why nothing may be bought live now, or None. Errors are named by kind."""
     try:
-        closed_only = secure_client().get_closed_only_mode()
+        closed_only = (client or secure_client()).get_closed_only_mode()
     except Exception as e:  # noqa: BLE001 — unknown is a refusal
         return f"the account's closed-only mode cannot be read ({type(e).__name__})"
     if closed_only is not False:

@@ -375,6 +375,7 @@ pmbot approve --revoke       # take everything away
 - pmbot trades through three contracts, so together they may take three times the amount. It shows the addresses and that sum, and asks you to type the amount. Each change is a transaction on Polygon.
 - Buys use the amount up, so it needs renewing. A new amount replaces the old one, also an unlimited one. Tokens have no amount: a contract may take all of them or none.
 - A live buy is refused before it is sent when the allowance is too small, or when the position could not be sold again. If the exchange refuses an order for "balance / allowance", pmbot reads both and says which one is missing.
+- To change them, a wallet that is not an EOA needs a [relayer key](#environment-variables) (`POLYMARKET_RELAYER_API_KEY` and its address). `approve` checks that before it asks you, and no other command uses the key. An EOA pays gas in POL instead.
 - `approve` never creates a wallet: if the key has none, it says so and stops.
 - The typed confirmation stops mistakes. It is no protection against a program with a shell on your machine: keep the private key out of an agent's environment.
 
@@ -889,6 +890,7 @@ chmod 600 ~/.polymarket-bot/.env
 | `POLYMARKET_PRIVATE_KEY` | Signer private key (0x + 64 hex) — only for live trading. A placeholder or malformed key disables live trading |
 | `POLYMARKET_WALLET` | Funder address (Poly Proxy / Safe from polymarket.com/settings); empty = the signer's Deposit Wallet |
 | `POLYMARKET_API_KEY` / `POLYMARKET_API_SECRET` / `POLYMARKET_API_PASSPHRASE` | Reuse existing CLOB API credentials instead of deriving them |
+| `POLYMARKET_RELAYER_API_KEY` / `POLYMARKET_RELAYER_API_KEY_ADDRESS` | Only for `pmbot approve --amount` / `--revoke`, unless the wallet is an EOA: Polymarket's relayer sends those transactions. Create the key at polymarket.com → Settings → API Keys → Relayer API Keys; the address is the one that owns it |
 | `PM_BOT_LIVE` | `true` makes live trading the default (needs a usable private key); otherwise live needs `--live` on each command |
 | `PM_BOT_PAPER` | `true` forces the paper ledger, even with `PM_BOT_LIVE=true` |
 | `PM_BOT_HOME` | Data directory (default `~/.polymarket-bot`) |

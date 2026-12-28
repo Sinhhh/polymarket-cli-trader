@@ -48,8 +48,21 @@ def handle_approve(
             "Changing an allowance needs a person at a terminal, without --yes and --json"
         )
 
-    client = existing_wallet_client()
-    if a.amount is not None and (why := access.trading_problem()):
+    client = existing_wallet_client(to_change=change)
+    try:
+        return _run(a, db, client, change, ask)
+    finally:
+        client.close()
+
+
+def _run(
+    a: ParsedArgs,
+    db: sqlite3.Connection,
+    client: Any,
+    change: bool,
+    ask: Callable[[str], str],
+) -> CommandResult:
+    if a.amount is not None and (why := access.trading_problem(client)):
         raise RuntimeError(f"No new allowances: {why}")
     now = allowance.read_chain(client)
     if not change:
@@ -134,18 +147,20 @@ def _apply(
             "from": str(x.pusd if what == "pusd" else int(x.tokens)),
             "to": str(value),
         }
+        submitted = False
         try:
             tx = (
                 allowance.set_pusd(client, x.contract, value)
                 if what == "pusd"
                 else allowance.set_tokens(client, x.contract, bool(value))
             )
+            submitted = True
             row["transaction"] = str(tx.transaction_hash or tx.transaction_id)
             _record(db, {**row, "state": "sent"})
             tx.wait()
             _record(db, {**row, "state": "done"})
         except Exception as e:  # noqa: BLE001 — each kind is told apart below
-            failed = allowance.certainly_failed(e)
+            failed = allowance.certainly_failed(e, submitted=submitted)
             _record(
                 db, {**row, "state": "failed" if failed else "unknown", "error": str(e)}
             )

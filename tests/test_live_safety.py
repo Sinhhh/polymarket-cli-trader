@@ -864,6 +864,10 @@ class TestAccess:
     def test_an_open_account_may_buy(self, site: Any) -> None:
         assert access.trading_problem() is None
 
+    def test_it_can_ask_with_a_given_client(self, site: Any) -> None:
+        closed = NS(get_closed_only_mode=lambda: True)
+        assert "closed-only" in str(access.trading_problem(closed))
+
     @pytest.mark.parametrize(
         ("field", "value", "why"),
         [
@@ -886,7 +890,7 @@ class TestAccess:
     def test_it_stops_live_buys_only(
         self, ex: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(access, "trading_problem", lambda: "closed-only mode")
+        monkeypatch.setattr(access, "trading_problem", lambda *_: "closed-only mode")
         monkeypatch.setattr(
             exposure_mod,
             "live_sources",

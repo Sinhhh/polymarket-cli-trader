@@ -70,8 +70,8 @@ def _client_args() -> dict[str, Any]:
 
 def secure_client() -> Any:
     """Created lazily and cached; a failed creation is not cached, so fixing config and
-    retrying works. The SDK deploys a Deposit Wallet here when the key has none:
-    `existing_wallet_client` does not."""
+    retrying works. Never give it the relayer key: with one, the SDK deploys a Deposit
+    Wallet here for a private key that has none, even for a read."""
     global _secure
     if _secure is None:
         args = _client_args()
@@ -81,21 +81,44 @@ def secure_client() -> Any:
     return _secure
 
 
-def existing_wallet_client() -> Any:
-    """The client `secure_client` returns from now on, if its wallet exists already.
-    Otherwise NoWalletError, and nothing was created."""
-    global _secure
-    if _secure is not None:
-        return _secure
+def _relayer_key() -> Any:
+    """The key that lets Polymarket's relayer send transactions, or None."""
+    key = (os.environ.get("POLYMARKET_RELAYER_API_KEY") or "").strip()
+    address = (os.environ.get("POLYMARKET_RELAYER_API_KEY_ADDRESS") or "").strip()
+    if not (key or address):
+        return None
+    from polymarket.auth import RelayerApiKey
+    from polymarket.errors import UserInputError
+
+    try:
+        if key and address:
+            return RelayerApiKey(key=key, address=address)
+    except UserInputError:
+        pass  # its message holds the value, which may be the key in the wrong place
+    raise TradingNotConfiguredError(
+        "Set both POLYMARKET_RELAYER_API_KEY and POLYMARKET_RELAYER_API_KEY_ADDRESS "
+        "(the 0x address that owns the key)"
+    )
+
+
+def existing_wallet_client(*, to_change: bool) -> Any:
+    """A client for `pmbot approve` alone, which closes it: NoWalletError when the
+    wallet does not exist, and nothing was created.
+
+    With `to_change` it holds the relayer key. It is never the client of
+    `secure_client`: with that key, the SDK deploys a wallet for any command."""
     args = _client_args()
+    key = _relayer_key() if to_change else None
     from polymarket import SecureClient
     from polymarket._internal.actions.relayer.deployed import fetch_deployed_sync
     from polymarket.clients.secure import _relayer_transaction_type_for_wallet
 
-    client = SecureClient._create(**args)
+    client = SecureClient._create(**args, api_key=key)
     try:
         ctx = client._ctx
-        if ctx.wallet_type != "EOA" and not fetch_deployed_sync(
+        if ctx.wallet_type == "EOA":
+            return client  # its own wallet, and it sends its own transactions
+        if not fetch_deployed_sync(
             ctx.relayer,
             address=str(ctx.wallet),
             type=_relayer_transaction_type_for_wallet(ctx.wallet_type),
@@ -104,7 +127,13 @@ def existing_wallet_client() -> Any:
                 f"No wallet exists at {ctx.wallet} for this key, and pmbot does not "
                 "create one here. Set POLYMARKET_WALLET if yours has another address."
             )
-    except NoWalletError:
+        if to_change and key is None:
+            raise TradingNotConfiguredError(
+                "Polymarket's relayer sends this wallet's transactions, and needs a key: "
+                "set POLYMARKET_RELAYER_API_KEY and POLYMARKET_RELAYER_API_KEY_ADDRESS "
+                "(polymarket.com → Settings → API Keys → Relayer API Keys)"
+            )
+    except (NoWalletError, TradingNotConfiguredError):
         client.close()
         raise
     except Exception as e:
@@ -112,7 +141,6 @@ def existing_wallet_client() -> Any:
         raise NoWalletError(
             f"Cannot read whether the wallet {client.wallet} exists ({type(e).__name__}: {e})"
         ) from e
-    _secure = client
     return client
 
 

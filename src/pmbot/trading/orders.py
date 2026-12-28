@@ -370,7 +370,7 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                 audit(db, "ORDER_BLOCKED", market.id, {"reason": why})
                 raise OrderRejectedError(f"No live buys: {why}")
             if why := allowance.buy_problem(
-                asset_id, market.neg_risk, req.shares, _funds_needed(req, bound)
+                asset_id, market.neg_risk, _funds_needed(req, bound)
             ):
                 audit(db, "ORDER_BLOCKED", market.id, {"reason": why})
                 raise OrderRejectedError(f"No live buys: {why}")

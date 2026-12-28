@@ -15,7 +15,13 @@ from polymarket import SecureClient
 from polymarket._internal.actions.orders import place as sdk_place
 from polymarket._internal.actions.orders.context import resolve_order_exchange_address
 from polymarket.environments import PRODUCTION as ENVIRONMENT
-from polymarket.errors import RequestRejectedError, TransactionFailedError
+from polymarket.errors import (
+    RequestRejectedError,
+    SigningError,
+    TransactionFailedError,
+    TransportError,
+    UserInputError,
+)
 from polymarket.errors import TimeoutError as SdkTimeoutError
 
 import pmbot.risk.exposure as exposure_mod
@@ -69,6 +75,7 @@ class Wallet:
             environment_config=CONFIG,
             rpc=NS(eth_call_batch=self._batch),
             relayer=NS(get_json=self._relayer),
+            api_key=None,
             secure_clob=NS(get_bytes=self._refresh),
         )
 
@@ -108,6 +115,8 @@ class Wallet:
     def _change(
         self, what: str, who: str, value: Any, apply: Callable[[], None]
     ) -> Any:
+        if self._ctx.wallet_type != "EOA" and self._ctx.api_key is None:
+            raise UserInputError("Gasless transactions require a Relayer API Key")
         self.changes.append((what, who.lower(), value))
         error = self.fails.get(len(self.changes))
 
@@ -138,6 +147,10 @@ class Wallet:
             lambda: self.tokens.__setitem__(key, approved),
         )
 
+    def open(self, *, api_key: Any = None, **_: Any) -> Wallet:
+        self._ctx.api_key = api_key
+        return self
+
     def close(self) -> None:
         self.closed = True
 
@@ -147,11 +160,13 @@ def wallet(monkeypatch: pytest.MonkeyPatch) -> Wallet:
     w = Wallet()
     monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "11" * 32)
     monkeypatch.setattr(pm, "_secure", None)
-    monkeypatch.setattr(SecureClient, "_create", lambda **_: w)
+    monkeypatch.setenv("POLYMARKET_RELAYER_API_KEY", "relayer-secret")
+    monkeypatch.setenv("POLYMARKET_RELAYER_API_KEY_ADDRESS", WALLET)
+    monkeypatch.setattr(SecureClient, "_create", w.open)
     monkeypatch.setattr(
         SecureClient, "create", lambda **_: pytest.fail("this can create a wallet")
     )
-    monkeypatch.setattr(access, "trading_problem", lambda: None)
+    monkeypatch.setattr(access, "trading_problem", lambda *_: None)
     return w
 
 
@@ -234,18 +249,78 @@ class TestNoWallet:
     ) -> None:
         eoa = Wallet("EOA")
         eoa.deployed = False
-        monkeypatch.setattr(SecureClient, "_create", lambda **_: eoa)
+        monkeypatch.setattr(SecureClient, "_create", eoa.open)
         assert approve().data["wallet_type"] == "EOA"
 
     def test_the_location_check_uses_the_same_client(
         self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen: list[Any] = []
-        monkeypatch.setattr(
-            access, "trading_problem", lambda: seen.append(pm.secure_client())
-        )
+        monkeypatch.setattr(access, "trading_problem", seen.append)
         approve("--amount", "5", typed="5")
         assert seen == [wallet]
+
+
+class TestRelayerKey:
+    """The relayer sends the transactions of every wallet but an EOA, for a key only."""
+
+    @pytest.fixture
+    def no_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("POLYMARKET_RELAYER_API_KEY")
+        monkeypatch.delenv("POLYMARKET_RELAYER_API_KEY_ADDRESS")
+
+    @pytest.mark.parametrize("flags", [("--amount", "5"), ("--revoke",)])
+    def test_without_one_it_stops_before_the_question(
+        self, wallet: Wallet, no_key: None, flags: tuple[str, ...]
+    ) -> None:
+        with pytest.raises(pm.TradingNotConfiguredError, match="RELAYER_API_KEY"):
+            approve(*flags)  # asking would fail the test
+        assert not wallet.changes and wallet.closed
+
+    def test_the_plain_view_needs_none_and_sends_none(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        approve()
+        assert wallet._ctx.api_key is None
+        monkeypatch.delenv("POLYMARKET_RELAYER_API_KEY")
+        approve()
+
+    def test_an_eoa_needs_none(
+        self, wallet: Wallet, no_key: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eoa = Wallet("EOA")
+        monkeypatch.setattr(SecureClient, "_create", eoa.open)
+        assert approve("--amount", "5", typed="5").exit_code == 0
+
+    @pytest.mark.parametrize("address", ["", "relayer-secret"])
+    def test_a_half_set_one_is_named_without_its_value(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch, address: str
+    ) -> None:
+        monkeypatch.setenv("POLYMARKET_RELAYER_API_KEY_ADDRESS", address)
+        with pytest.raises(pm.TradingNotConfiguredError, match="KEY_ADDRESS") as e:
+            approve("--amount", "5")
+        assert "relayer-secret" not in str(e.value)
+
+    def test_no_other_command_gets_it(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the key, the client of any command could deploy a wallet."""
+        approve("--amount", "5", typed="5")
+        assert pm._secure is None and wallet.closed
+        made: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            SecureClient, "create", lambda **kw: made.append(kw) or object()
+        )
+        pm.secure_client()
+        assert made and "api_key" not in made[0]
+
+    def test_a_client_of_the_chat_is_not_reused(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        old = Wallet()
+        monkeypatch.setattr(pm, "_secure", old)
+        assert approve("--amount", "5", typed="5").exit_code == 0
+        assert pm._secure is old and not old.changes and not old.closed
 
 
 class TestGrant:
@@ -340,7 +415,7 @@ class TestGrant:
         self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         wallet.grant_all()
-        monkeypatch.setattr(access, "trading_problem", lambda: "closed-only mode")
+        monkeypatch.setattr(access, "trading_problem", lambda *_: "closed-only mode")
         with pytest.raises(RuntimeError, match="closed-only"):
             approve("--amount", "5")
         assert not wallet.changes
@@ -363,6 +438,52 @@ class TestGrant:
         assert "failed" in res.human
         for r in res.data["contracts"]:
             assert r["tokens"] or not r["pusd"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            UserInputError("no key"),
+            SigningError("x"),
+            RequestRejectedError("bad key", status=401),
+        ],
+    )
+    def test_what_never_left_failed(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        def refuse(**_: Any) -> Any:
+            raise error
+
+        monkeypatch.setattr(wallet, "approve_erc1155_for_all", refuse)
+        res = approve("--amount", "5", typed="5")
+        assert res.exit_code == 1 and "failed" in res.human
+        assert "not known" not in res.human
+        assert any('"state": "failed"' in a for a in res.audits)
+
+    @pytest.mark.parametrize("stage", ["send", "wait"])
+    @pytest.mark.parametrize(
+        "error", [TransportError("lost"), RequestRejectedError("x", status=503)]
+    )
+    def test_what_may_have_left_is_not_known(
+        self,
+        wallet: Wallet,
+        monkeypatch: pytest.MonkeyPatch,
+        stage: str,
+        error: Exception,
+    ) -> None:
+        def lose(**_: Any) -> Any:
+            raise error
+
+        if stage == "send":
+            monkeypatch.setattr(wallet, "approve_erc1155_for_all", lose)
+        else:
+            wallet.fails = {1: error}
+        assert "not known" in approve("--amount", "5", typed="5").human
+
+    def test_a_refused_question_about_a_sent_one_is_not_known(
+        self, wallet: Wallet
+    ) -> None:
+        wallet.fails = {1: RequestRejectedError("not found", status=404)}
+        assert "not known" in approve("--amount", "5", typed="5").human
 
     def test_no_answer_is_not_known_and_never_done(self, wallet: Wallet) -> None:
         wallet.fails = {1: SdkTimeoutError("200s")}
@@ -433,7 +554,36 @@ class TestBeforeABuy:
         posted, error, _ = trade()
         assert len(posted) == 1 and not error
 
-    @pytest.mark.parametrize("missing", ["pusd", "tokens", "unreadable"])
+    def test_a_token_never_held_is_read_from_the_chain(
+        self, trade: Any, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What the exchange says of a token nobody held is not known."""
+        wallet.grant_all()
+        read = wallet.get_balance_allowance
+
+        def money_only(*, asset_type: str, asset_id: Any = None) -> Any:
+            assert asset_type == "COLLATERAL"
+            return read(asset_type=asset_type)
+
+        monkeypatch.setattr(wallet, "get_balance_allowance", money_only)
+        posted, error, _ = trade()
+        assert len(posted) == 1 and not error
+
+    def test_an_exchange_without_a_refresh_is_read_anyway(
+        self, wallet: Wallet, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(pm, "_secure", wallet)
+        status = [404]
+
+        def refresh(path: str, params: Any = None) -> bytes:
+            raise RequestRejectedError("x", status=status[0])
+
+        wallet._ctx.secure_clob.get_bytes = refresh
+        assert "$0.00" in str(REAL_CHECK(TOKEN, False, 10))
+        status[0] = 500
+        assert "cannot be read" in str(REAL_CHECK(TOKEN, False, 10))
+
+    @pytest.mark.parametrize("missing", ["pusd", "tokens", "unreadable", "no chain"])
     def test_a_missing_one_stops_it_before_any_row(
         self, trade: Any, wallet: Wallet, missing: str
     ) -> None:
@@ -442,6 +592,8 @@ class TestBeforeABuy:
             wallet.pusd = dict.fromkeys(wallet.pusd, 9_990_000)  # it needs $10
         elif missing == "tokens":
             wallet.tokens = {}
+        elif missing == "no chain":
+            wallet._ctx.rpc.eth_call_batch = lambda _: 1 / 0
         else:
             wallet.get_balance_allowance = lambda **_: 1 / 0  # type: ignore
         posted, error, db = trade()
@@ -451,6 +603,7 @@ class TestBeforeABuy:
             "pusd": "$9.99",
             "tokens": "could not be sold",
             "unreadable": "cannot be read",
+            "no chain": "cannot be read",
         }
         assert want[missing] in error and "pmbot approve" in error
 
@@ -458,7 +611,7 @@ class TestBeforeABuy:
         wallet.grant_all(55)
         pm._secure = wallet
         assert 0.55 * 100 > 55  # in floating point
-        assert REAL_CHECK(TOKEN, False, 100, 0.55 * 100) is None
+        assert REAL_CHECK(TOKEN, False, 0.55 * 100) is None
 
     def test_a_cached_shortage_is_read_again(self, trade: Any, wallet: Wallet) -> None:
         def refresh(path: str, params: Any = None) -> bytes:

@@ -436,8 +436,9 @@ around silently:
   (they grant an unlimited allowance and send again), nor `setup_trading_approvals` (17
   grants). `approve` is no agent tool and `run` never calls it. The typed confirmation
   and the guard hook are not a security boundary: an agent's environment without a
-  private key is. `approve` opens its client with `existing_wallet_client`, because
-  `secure_client` deploys a wallet for a key that has none. After a refusal,
+  private key is. `approve` has a client of its own (`existing_wallet_client`),
+  the only one with the relayer key: with that key, the SDK's `create` in
+  `secure_client` would deploy a wallet for any command, even for a read. After a refusal,
   `allowance.why_refused` only chooses the words; it never changes the order.
 - `sync` takes an exchange order for an 'unknown' one only when the order
   read back matches the intent (token, side, price, a limit order's size,
@@ -582,7 +583,8 @@ around silently:
 - Polymarket: `POLYMARKET_PRIVATE_KEY` (signer key, 0x + 64 hex; a malformed or
   placeholder key disables live trading), `POLYMARKET_WALLET` (proxy/safe
   funder address; empty = Deposit Wallet), optional `POLYMARKET_API_KEY`,
-  `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`.
+  `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`. `pmbot approve` also reads
+  `POLYMARKET_RELAYER_API_KEY` and `POLYMARKET_RELAYER_API_KEY_ADDRESS`.
 - Mode: paper is the default (`utils/env.default_paper_mode()`). Live is
   opt-in: `--live` per command, or `PM_BOT_LIVE=true` with a usable private
   key; `PM_BOT_PAPER=true` forces paper even then. A key alone never makes
