@@ -31,7 +31,8 @@ class TradingNotConfiguredError(Exception):
 
 
 class OrderNotSentError(Exception):
-    """Signing or recording an order failed: nothing was sent to the exchange."""
+    """The exchange has certainly not accepted the order: it never left, or it was
+    refused and did not leave again."""
 
 
 _secure: Any = None
@@ -203,29 +204,61 @@ def _known_id(client: Any, signed: Any) -> str | None:
 
 
 def _post(client: Any, signed: Any) -> Any:
-    """What the SDK's own place_*_order does after signing. It posts the same order
-    again only after the exchange refused it for a missing allowance."""
+    """Send a signed order once."""
+    from polymarket._internal.actions.orders.place import _post_order_sync
+
+    return _post_order_sync(client, signed)
+
+
+def _approved_after(refusal: Exception, client: Any, signed: Any) -> bool:
+    """True when the exchange refused the order for a missing allowance and the
+    allowance is there now. Can take minutes: it waits for a transaction."""
     from polymarket._internal.actions.orders.place import (
-        post_order_with_allowance_recovery_sync,
+        _approve_order_if_under_allowance_sync,
+        is_balance_or_allowance_rejection,
     )
 
-    return post_order_with_allowance_recovery_sync(client, signed)
+    if not is_balance_or_allowance_rejection(refusal):
+        return False
+    try:
+        return _approve_order_if_under_allowance_sync(client, signed)
+    except Exception as e:
+        raise OrderNotSentError(
+            f"the exchange refused the order ({refusal}), and approving the allowance failed: {type(e).__name__}: {e}"
+        ) from e
 
 
 def _sign_record_send(
     sign: Callable[[Any], Any], before_send: Callable[[str | None], None] | None
 ) -> PmOrderResult:
-    """`before_send` gets the order's id (None: not known) once it is signed and
-    before it leaves. Whatever fails up to there proves that nothing was sent."""
+    """What the SDK's own place_*_order does, with `before_send` right before each
+    time the order leaves. It gets the order's id (None: not known), and raises to
+    stop it. OrderNotSentError proves that the exchange has not accepted the order:
+    it never left, or it was refused and did not leave again."""
+
+    def ready() -> None:
+        if before_send is not None:
+            before_send(_known_id(client, signed))
+
     try:
         client = secure_client()
         signed = sign(client)
-        if before_send is not None:
-            before_send(_known_id(client, signed))
+        ready()
     except (TradingNotConfiguredError, OrderNotSentError):
         raise
     except Exception as e:
         raise OrderNotSentError(f"{type(e).__name__}: {e}") from e
+    try:
+        return to_result(_post(client, signed))
+    except Exception as refusal:
+        if not _approved_after(refusal, client, signed):
+            raise
+    try:
+        ready()  # not the SDK's own resend: that one does not look at the ledger again
+    except Exception as e:
+        raise OrderNotSentError(
+            f"the allowance is approved now, but the order was not sent again: {e}"
+        ) from e
     return to_result(_post(client, signed))
 
 

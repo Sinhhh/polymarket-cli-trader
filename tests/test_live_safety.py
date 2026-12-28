@@ -21,6 +21,7 @@ import httpx
 import pytest
 from eth_account import Account
 from polymarket._internal.actions.orders import orders as sdk_orders
+from polymarket._internal.actions.orders import place as sdk_place
 from polymarket._internal.actions.orders.typed_data import (
     build_order_signature,
     build_order_typed_data,
@@ -695,6 +696,95 @@ class TestStalledSender:
 
         assert len(place(db, one_sync)) == 1
         assert last_order(db)["status"] == "unknown"
+
+
+class TestAllowance:
+    """The exchange refuses an order for a missing allowance. The approval can take
+    minutes (the SDK polls for up to 200 s), and then the same order is sent again."""
+
+    @pytest.fixture
+    def place(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+        """place(db, approve) -> the orders posted; the second post gets no answer."""
+
+        def run(db: Any, approve: Any) -> list[Any]:
+            posted: list[Any] = []
+
+            def post(_: Any, signed: Any) -> Any:
+                posted.append(signed)
+                if len(posted) == 1:
+                    raise RequestRejectedError(
+                        "not enough balance / allowance: the allowance is not enough",
+                        status=400,
+                    )
+                raise TransportError("the answer is lost")
+
+            signed = sign()
+            client = NS(environment=ENVIRONMENT, create_limit_order=lambda **_: signed)
+            monkeypatch.setattr(pm, "secure_client", lambda: client)
+            monkeypatch.setattr(sdk_place, "_post_order_sync", post)
+            monkeypatch.setattr(
+                sdk_place,
+                "_approve_order_if_under_allowance_sync",
+                lambda *_: approve(),
+            )
+            with pytest.raises(OrderRejectedError):  # unknown is one of them
+                buy(db)
+            return posted
+
+        return run
+
+    def test_an_order_that_sync_gave_up_meanwhile_is_not_sent_again(
+        self, place: Any, clock: Any
+    ) -> None:
+        db = create_db(":memory:")
+
+        def approve() -> bool:
+            for wait in (130, 31):
+                clock(wait)
+                sync_live(db)
+            assert last_order(db)["status"] == "rejected"
+            return True
+
+        assert len(place(db, approve)) == 1
+        assert last_order(db)["status"] == "rejected"
+
+    def test_an_order_past_the_grace_time_is_not_sent_again(
+        self, place: Any, clock: Any
+    ) -> None:
+        db = create_db(":memory:")
+        assert len(place(db, lambda: clock(130) or True)) == 1
+        assert last_order(db)["status"] == "rejected"
+
+    def test_a_quick_approval_sends_the_same_order_again(
+        self, place: Any, clock: Any
+    ) -> None:
+        db = create_db(":memory:")
+
+        def approve() -> bool:
+            clock(20)
+            sync_live(db)  # finds nothing yet, which must not stop the order
+            return True
+
+        first, second = place(db, approve)
+        assert first is second
+        o = last_order(db)
+        assert o["status"] == "unknown"
+        assert o["exchange_order_id"] == pm.order_hash(first, PRODUCTION)
+
+    def test_a_failed_approval_is_a_rejection_not_an_unknown_order(
+        self, place: Any
+    ) -> None:
+        def approve() -> bool:
+            raise TransportError("the relayer does not answer")
+
+        db = create_db(":memory:")
+        assert len(place(db, approve)) == 1  # which the exchange refused
+        assert last_order(db)["status"] == "rejected"
+
+    def test_a_missing_balance_is_a_rejection(self, place: Any) -> None:
+        db = create_db(":memory:")
+        assert len(place(db, lambda: False)) == 1
+        assert last_order(db)["status"] == "rejected"
 
 
 def _audits(db: Any, kind: str) -> int:
