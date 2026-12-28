@@ -18,7 +18,8 @@ CONSTANTS
   Syncs,    \* processes that run `sync`
   Twin,     \* TRUE: someone placed an identical order by hand at the same time
   Slow,     \* what may take longer than the waiting times:
-            \* "signing" (up to storing the id), "sending" (from there), "exchange", "sync"
+            \* "signing" (up to storing the id, and approving an
+            \* allowance), "sending" (from there), "exchange", "sync"
   Change    \* a deliberate change of the design ("none": the design as it is)
 
 VARIABLES
@@ -32,6 +33,7 @@ VARIABLES
   missed,   \* first reading that missed it: "none", "recent", "old" (MISS_GAP_SECONDS ago)
   wire,     \* the request: "none", "sent", "lost", "answered"
   exch,     \* the exchange: "none", "accepted", "refused"
+  asked,    \* the process has approved a missing allowance once
   visible,  \* the exchange's index shows the order
   sync,     \* what each sync has read and not yet written
   kill,     \* the KILL file exists
@@ -41,7 +43,7 @@ VARIABLES
   late      \* history: a buy left after `kill` was confirmed
 
 order  == <<kind, pc, status, stored, linked, grace, missed>>
-world  == <<wire, exch, visible>>
+world  == <<wire, exch, visible, asked>>
 switch == <<kill, killer>>
 vars   == <<order, lock, world, sync, switch, learned, blind, late>>
 
@@ -60,6 +62,7 @@ Init ==
   /\ wire = [o \in Orders |-> "none"]
   /\ exch = [o \in Orders |-> "none"]
   /\ visible = [o \in Orders |-> FALSE]
+  /\ asked = [o \in Orders |-> FALSE]
   /\ sync = [s \in Syncs |-> Idle]
   /\ kill = FALSE
   /\ killer = "off"
@@ -69,10 +72,12 @@ Init ==
 
 (* Storing the id refuses an order that a sync has given up, or soon may, in the same
    transaction. *)
-Refused(o) == Change # "no_recheck_before_send" /\ (status[o] = "rejected" \/ grace[o])
+Refused(o) ==
+  /\ Change # (IF pc[o] = "approving" THEN "no_recheck_before_resend" ELSE "no_recheck_before_send")
+  /\ status[o] = "rejected" \/ grace[o]
 
 (* The order can still take effect, or already has. *)
-Alive(o) == (pc[o] = "recorded" /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
+Alive(o) == (pc[o] \in {"recorded", "approving"} /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
 
 Release(o) == lock' = IF lock = o THEN "free" ELSE lock
 Learn(o)   == learned' = [learned EXCEPT ![o] = TRUE]
@@ -111,9 +116,10 @@ Record(o) ==
   /\ UNCHANGED <<kind, stored, linked, grace, missed, world, sync, switch, learned, late>>
 
 \* [polymarket/trading.py:_sign_record_send] signs, then
-\* [trading/reconcile.py:expect_order] stores the id before the order leaves
+\* [trading/reconcile.py:expect_order] stores the id before the order leaves; the same
+\* again once an allowance is approved
 Sign(o) ==
-  /\ pc[o] = "recorded"
+  /\ pc[o] \in {"recorded", "approving"}
   /\ IF Refused(o)
      THEN pc' = [pc EXCEPT ![o] = "done"] /\ Release(o) /\ UNCHANGED <<stored, missed>>
      ELSE /\ pc' = [pc EXCEPT ![o] = "signed"]
@@ -130,7 +136,7 @@ Send(o) ==
   /\ pc' = [pc EXCEPT ![o] = "waiting"]
   /\ wire' = [wire EXCEPT ![o] = "sent"]
   /\ late' = (late \/ (kind[o] = "buy" /\ killer = "confirmed"))
-  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, exch, visible, sync, switch, learned, blind>>
+  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, exch, visible, asked, sync, switch, learned, blind>>
 
 Answer(o) ==
   /\ pc[o] = "waiting"
@@ -146,6 +152,19 @@ Answer(o) ==
      ELSE /\ status' = [status EXCEPT ![o] = "rejected"]
           /\ UNCHANGED <<linked, missed>>
   /\ UNCHANGED <<kind, stored, grace, world, sync, switch, blind, late>>
+
+\* [polymarket/trading.py:_approved_after] refused for a missing allowance: the process
+\* approves it, which can take minutes, and then sends the same order again
+Approve(o) ==
+  /\ pc[o] = "waiting"
+  /\ wire[o] = "answered"
+  /\ exch[o] = "refused"
+  /\ ~asked[o]
+  /\ asked' = [asked EXCEPT ![o] = TRUE]
+  /\ pc' = [pc EXCEPT ![o] = "approving"]
+  /\ wire' = [wire EXCEPT ![o] = "none"]
+  /\ exch' = [exch EXCEPT ![o] = "none"]
+  /\ UNCHANGED <<kind, status, stored, linked, grace, missed, lock, visible, sync, switch, learned, blind, late>>
 
 \* [trading/orders.py:_definitely_not_placed] is false for a lost answer
 NoAnswer(o) ==
@@ -171,20 +190,20 @@ Arrive(o) ==
   /\ \/ wire' = [wire EXCEPT ![o] = "lost"] /\ UNCHANGED exch
      \/ /\ wire' = [wire EXCEPT ![o] = "answered"]
         /\ \E x \in {"accepted", "refused"} : exch' = [exch EXCEPT ![o] = x]
-  /\ UNCHANGED <<order, lock, visible, sync, switch, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, visible, asked, sync, switch, learned, blind, late>>
 
 Show(o) ==
   /\ exch[o] = "accepted"
   /\ ~visible[o]
   /\ visible' = [visible EXCEPT ![o] = TRUE]
-  /\ UNCHANGED <<order, lock, wire, exch, sync, switch, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, wire, exch, asked, sync, switch, learned, blind, late>>
 
 \* Assumed unless Slow says otherwise: within the grace time, the process has sent
 \* the order or died, and the request has reached the exchange or is lost.
 GraceOver(o) ==
   /\ status[o] # "none"
   /\ ~grace[o]
-  /\ "signing" \in Slow \/ pc[o] # "recorded"
+  /\ "signing" \in Slow \/ pc[o] \notin {"recorded", "approving"}
   /\ "sending" \in Slow \/ pc[o] # "signed"
   /\ "exchange" \in Slow \/ wire[o] # "sent"
   /\ grace' = [grace EXCEPT ![o] = TRUE]
@@ -263,7 +282,7 @@ Resume ==
 ----------------------------------------------------------------------------
 
 Place(o) == \/ Start(o) \/ CheckKill(o) \/ Record(o) \/ Sign(o) \/ Send(o)
-            \/ Answer(o) \/ NoAnswer(o)
+            \/ Answer(o) \/ Approve(o) \/ NoAnswer(o)
 
 Next ==
   \/ \E o \in Orders : Place(o) \/ Crash(o) \/ Arrive(o) \/ Show(o) \/ GraceOver(o) \/ GapOver(o)
@@ -283,7 +302,8 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK ==
   /\ kind \in [Orders -> {"buy", "sell"}]
-  /\ pc \in [Orders -> {"idle", "locked", "cleared", "recorded", "signed", "waiting", "done"}]
+  /\ pc \in [Orders -> {"idle", "locked", "cleared", "recorded", "signed", "waiting", "approving", "done"}]
+  /\ asked \in [Orders -> BOOLEAN]
   /\ lock \in Orders \cup {"free"}
   /\ status \in [Orders -> {"none", "submitting", "unknown", "rejected", "live"}]
   /\ stored \in [Orders -> BOOLEAN]

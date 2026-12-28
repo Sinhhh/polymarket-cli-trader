@@ -44,6 +44,7 @@ CASES = [
     Case("no check for an unresolved order", "NoBlindRetry", "no_unresolved_check"),
     Case("kill does not wait for order.lock", "KillStopsBuys", "kill_takes_no_lock"),
     Case("no second look at the ledger before the send", "RejectedIsGone", "no_recheck_before_send", slow=("signing",)),
+    Case("no second look before sending again after an approval", "RejectedIsGone", "no_recheck_before_resend", slow=("signing",)),
     # Known limits: the design relies on these not happening.
     Case("limit: the process stalls between storing the id and sending", "RejectedIsGone", slow=("sending",)),
     Case("limit: the exchange answers after the grace time", "RejectedIsGone", slow=("exchange",)),

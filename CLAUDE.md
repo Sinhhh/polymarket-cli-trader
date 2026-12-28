@@ -2,7 +2,8 @@
 
 ## Workflow
 
-- Always commit and push after each change.
+- Commit and push after each change, on a branch of its own. Ask before you open a PR,
+  push to `master`, tag or publish.
 - Before opening a PR, ask whether it should bump the `pyproject.toml` version (patch, minor or
   major). There is no release workflow in this repo yet — the version only shows up in
   `pmbot --version` and in the installed package metadata.

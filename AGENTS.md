@@ -426,8 +426,10 @@ around silently:
   A submission that fails without proof of rejection is 'unknown': it blocks
   orders on that token, counts at worst case in the exposure cap, and is
   resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it.
-  `reconcile.expect_order` is the last step before the send: it refuses an order
-  that a `sync` has given up, or that is past the grace time. sync takes an exchange order for it only when the order
+  `reconcile.expect_order` is the last step before every send, also the second one
+  after an allowance was approved: it refuses an order that a `sync` has given up,
+  or that is past the grace time. Never call the SDK's
+  `post_order_with_allowance_recovery_sync`: it sends again without looking. sync takes an exchange order for it only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
 - A live market BUY spends dollars (the SDK has no share-sized market BUY):
@@ -597,4 +599,5 @@ around silently:
 - SemVer, version in `pyproject.toml` (`[project] version`). There is no
   release script yet; install from a clone with `pip install -e .` or
   `pipx install .`.
-- Do not push, tag, or publish without explicit confirmation.
+- Pushing a branch of its own needs no confirmation. Opening a pull request,
+  pushing to `master`, tagging and publishing do: ask first, each time.
