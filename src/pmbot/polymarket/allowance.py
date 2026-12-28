@@ -103,11 +103,19 @@ def certainly_failed(error: Exception, *, submitted: bool) -> bool:
     `submitted`, only the end of the transaction itself proves it: a refused question
     about its state does not."""
     from polymarket import errors as pe
+    from polymarket._internal.eoa.rpc import JsonRpcCallError
 
     if isinstance(error, pe.TransactionFailedError):
         return True
     if submitted:
         return False
+    if isinstance(error, JsonRpcCallError):
+        # A wallet that pays its own gas talks to a node. Only the last call sends, and
+        # some of its refusals ("already known") mean that the transaction is there.
+        return (
+            error.method != "eth_sendRawTransaction"
+            or "insufficient funds" in error.message.lower()
+        )
     if isinstance(error, pe.RequestRejectedError):
         return 400 <= error.status < 500 and error.status != 408
     return isinstance(

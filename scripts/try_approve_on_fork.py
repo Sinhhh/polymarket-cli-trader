@@ -178,7 +178,8 @@ def try_it(chain: Chain, check: Checks) -> None:
     )
 
     res = approve("--amount", "5", typed="5")
-    check(res.exit_code == 1 and "POL" in res.human, "without POL it says so")
+    check(res.exit_code == 1 and "needs POL" in res.human, "without POL it says so")
+    check("not known" not in res.human, "and that the grant failed")
     check(not any(allowed(c.address) for c in known), "and nothing was granted")
 
     chain.rpc("anvil_setBalance", owner, hex(10**19))
