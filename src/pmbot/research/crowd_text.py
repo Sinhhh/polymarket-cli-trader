@@ -25,8 +25,8 @@ PAGE_SHARE = 0.25
 
 _I = re.IGNORECASE
 _BET = re.compile(
-    r"\b(?:odds|favou?rites?|underdogs?|money ?lines?|sports ?books?|bookmakers?|bookies?"
-    r"|betting|point spread|over/under)\b",
+    r"\b(?:odds|oddsmakers?|favou?rites?|favou?red|underdogs?|money ?lines?|sports ?books?"
+    r"|bookmakers?|bookies?|betting|point spread|over/under)\b",
     _I,
 )
 # Always about a price.
@@ -40,7 +40,7 @@ _ODDS_WORDS = re.compile(
 )
 # About a price only with a figure of one: also said of forecasts, companies and rates.
 _MAYBE = re.compile(
-    r"\b(?:bookmakers?|bookies?|sports ?books?|betting markets?"
+    r"\b(?:bookmakers?|bookies?|oddsmakers?|sports ?books?|betting markets?"
     r"|market (?:consensus|pricing|implies|implied))\b",
     _I,
 )
@@ -67,12 +67,24 @@ _AMERICAN = re.compile(
 _FIGURE = re.compile(
     r"\b\d{1,2}(?:\.5)?[- ]points? (?:favou?rites?|underdogs?)"
     r"|\b\d{1,3}/\d{1,2}\s+(?:to win|favou?rites?|underdogs?|odds)"
-    r"|\b(?:odds|favou?rites?|underdogs?|priced)\s+(?:(?:of|at|are|is)\s+)*"
+    r"|\b(?:odds|favou?rites?|favou?red|underdogs?|priced)\s+(?:(?:of|at|are|is)\s+)*"
     r"(?:\d{1,3}/\d{1,2}|\d{1,2}\.\d{2})\b(?!\s*%)",
     _I,
 )
 _SPREAD = re.compile(
-    rf"(?<![\w.]){_SIGN}\d{{1,2}}\.5(?![\w%])|\b(?:over/under|o/u)\s+(?:of\s+)?\d", _I
+    rf"(?<![\w.]){_SIGN}\d{{1,2}}\.5(?![\w%])"
+    r"|\b(?:over/under|o/u|point total)\b[\s:(]*(?:(?:is|was|of|at|now|set)\s+)*\d",
+    _I,
+)
+# "favored by 6.5 points", but not a lead in the polls, which is evidence.
+_FAVORED_BY = re.compile(r"\bfavou?red by (?:about )?\d{1,2}(?:\.5)? points?\b", _I)
+_POLL = re.compile(r"\b(?:polls?|polling|survey|surveys)\b", _I)
+# "Odds: Arsenal 2.40, Draw 3.30": the word and at least two prices, not "against the
+# odds", "at odds", an amount of money or a percentage.
+_ODDS = re.compile(r"(?<!against the )(?<!against all )(?<!\bat )\bodds\b", _I)
+_PRICE = re.compile(
+    r"(?<![\w.,/$\u20ac\u00a3])(?:\d{1,3}/\d{1,2}|\d{1,2}\.\d{2})(?![\w/]|[.,]\d)"
+    r"(?!\s*(?:%|percent|million|billion))"
 )
 # A cell of an odds table: a line that holds nothing but a figure. No percentages:
 # a bare "30%" was part of a market's own rules.
@@ -102,6 +114,10 @@ def _priced(sentence: str, betting: bool, pair: bool, venue: bool) -> bool:
     if odds or (_MAYBE.search(t) and _CHANCE.search(t)):
         return True
     if betting and _SPREAD.search(t):
+        return True
+    if _FAVORED_BY.search(t) and not _POLL.search(t):
+        return True
+    if _ODDS.search(t) and len(_PRICE.findall(t)) >= 2:
         return True
     return (betting or pair) and _CELL.fullmatch(t) is not None
 

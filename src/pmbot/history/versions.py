@@ -67,7 +67,7 @@ def search_hash() -> str:
             for f in (
                 ws.tavily_search,
                 ws.research_queries,
-                ws.carries_crowd_price,
+                ws.is_market_page,
                 ws.gather,
                 crowd_text,
             )

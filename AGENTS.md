@@ -550,7 +550,7 @@ around silently:
   never written again. The one exception: a new setting whose
   default changes nothing adds its own line to `guarded_defaults`, by hand.
 - Research search results never include pages that carry a market or bookmaker price
-  (`web_search.carries_crowd_price`): the forecast must stay independent of the crowd.
+  (`web_search.is_market_page`, `crowd_text.py`): the forecast must stay independent of the crowd.
 - A V1 market trades its CTF token ID even when Gamma also lists position IDs for it
   (`normalize._outcome`); only a V2 market trades the position ID.
 - Text pmbot did not write (market fields, search results, another model's answer,

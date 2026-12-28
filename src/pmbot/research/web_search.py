@@ -23,7 +23,7 @@ MAX_RESULTS = 10
 RESEARCH_QUERIES = 2
 LATEST = " latest news"  # a query ending in this looks back a week, others a month
 # Prediction markets, bookmakers and sites that republish their prices. Not the
-# whole list of them: copies elsewhere are recognised by carries_crowd_price.
+# whole list of them: copies elsewhere are recognised by is_market_page.
 CROWD_SITES = (
     "polymarket.com",
     "polymarketanalytics.com",
@@ -109,10 +109,10 @@ def research_queries(subject: ResearchSubject) -> list[str]:
     return [subject.question, f"{subject.event_title or subject.question}{LATEST}"]
 
 
-def carries_crowd_price(r: WebResult, slugs: tuple[str, ...]) -> bool:
+def is_market_page(r: WebResult, slugs: tuple[str, ...]) -> bool:
     """Whether a result is a market or bookmaker page, or a copy of one: by its
-    site, by the market's own slug in its address, or by a title that states a
-    price. A forecast that reads one is no longer independent of the market."""
+    site or by the market's own slug in its address. A forecast that reads one is
+    no longer independent of the market."""
     try:
         host = (urlsplit(r.url).hostname or "").lower()
     except ValueError:
@@ -120,9 +120,7 @@ def carries_crowd_price(r: WebResult, slugs: tuple[str, ...]) -> bool:
     if any(host == d or host.endswith("." + d) for d in CROWD_SITES):
         return True
     url = r.url.lower()
-    if any(len(s) >= MIN_SLUG and s.lower() in url for s in slugs):
-        return True
-    return states_price(r.title)
+    return any(len(s) >= MIN_SLUG and s.lower() in url for s in slugs)
 
 
 def gather(
@@ -130,12 +128,14 @@ def gather(
 ) -> tuple[list[WebResult], int, dict[str, int]]:
     """Tavily results for the queries (deduplicated, without the crowd's price;
     `slugs` are the market's own), how many queries ran, and what was left out for
-    a price: sentences cut from the results given, and whole results.
+    a price: sentences cut from the results given, pages dropped by what they say
+    (crowd_text.py) and sites dropped by their address, so that a rule for text
+    that cuts too much can be seen.
     One failed query is left out. When all fail there is no evidence to forecast
     on, so the run fails; a refused account stops research (ResearchBlocked)."""
     found: list[WebResult] = []
     seen: set[str] = set()
-    cuts = {"sentences": 0, "results": 0}
+    cuts = {"sentences": 0, "pages": 0, "sites": 0}
     failed: list[Exception] = []
     for q in queries:
         try:
@@ -154,9 +154,12 @@ def gather(
             if r.url in seen:
                 continue
             seen.add(r.url)
+            if is_market_page(r, slugs):
+                cuts["sites"] += 1
+                continue
             text = cut_prices(r.content)
-            if text.drop or carries_crowd_price(r, slugs):
-                cuts["results"] += 1
+            if text.drop or states_price(r.title):
+                cuts["pages"] += 1
                 continue
             cuts["sentences"] += text.cut
             r.content, r.query, r.retrieved_at = text.text, q, now_sec()

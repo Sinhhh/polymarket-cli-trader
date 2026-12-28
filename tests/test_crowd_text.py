@@ -44,6 +44,15 @@ PRICED = [
     "Arsenal are favourites at 2.40.",
     "The San Francisco 49ers are 3-point favorites over the Kansas City Chiefs.",
     "Lakers (-6.5) host Celtics, over/under 221.5",
+    "The Lakers are favored by 6.5 points",
+    "Arsenal are favoured at 1.65.",
+    "Oddsmakers have the Lakers at -150.",
+    "Odds: Arsenal 2.40, Draw 3.30, Chelsea 2.90.",
+    "Best odds: Arsenal 6/5, draw 5/2, Chelsea 21/10.",
+    "The over/under is 221.5",
+    "Over/under: 221.5",
+    "The over/under was set at 44.5.",
+    "The favorites play a game with a point total of 227.5.",
 ]
 PLAIN = [
     "GDP growth of 2.1% beat the market consensus of 1.8%.",
@@ -65,6 +74,14 @@ PLAIN = [
     "GDP fell (-1.5) then (-0.5).",
     "The vote is on 12/28.",
     "A poll gives Smith 62%.",
+    "Smith is favored to win the seat.",
+    "A poll has Smith favored by 5 points.",
+    "Smith is favored by 5 points in the latest polls.",
+    "Oddsmakers in Nevada pay 6.75% tax.",
+    "Against the odds, the share rose from 2.40 to 3.10.",
+    "The two sides are at odds over fees of 2.40 and 3.10.",
+    "The odds fell as petrol went from $2.40 to $3.10.",
+    "Odds improved as rates went from 2.40% to 3.10%.",
     "Our favourite: the market resolves to the lowest bracket (<\n30%).",
 ]
 
@@ -87,6 +104,12 @@ def test_a_sentence_that_states_none_stays(text: str) -> None:
     assert not states_price(text)
     c = cut_prices(text)
     assert (c.text, c.cut, c.drop) == (text, 0, False)
+
+
+def test_no_part_of_a_betting_line_is_left() -> None:
+    news = "Smith is out of the match. " * 9
+    c = cut_prices(news + "Celtics -6.5; over/under is 221.5")
+    assert c.cut == 2 and c.text == news.strip()
 
 
 def test_only_the_sentence_goes_and_the_rest_is_as_it_came() -> None:
@@ -141,6 +164,7 @@ def test_the_cut_comes_before_the_1200_characters_and_is_what_is_stored(
         hit(2, "Kalshi has it at 18%."),
         hit(3, "text", "Lakers -150 favorites over Celtics"),
         hit(4, "Fine.", "US CPI tops market consensus"),
+        {"url": "https://kalshi.com/x", "title": "Kalshi 18%", "content": "Odds."},
     )
     set_bot_setting("research.search", "tavily")
     p, sent = claude(answer())
@@ -149,7 +173,7 @@ def test_the_cut_comes_before_the_1200_characters_and_is_what_is_stored(
     assert "x" * 1199 + "Z\n" in prompt and "Kalshi" not in prompt
     assert "example/2" not in prompt and "example/3" not in prompt
     assert "US CPI tops market consensus" in prompt
-    assert out.search_cuts == {"sentences": 1, "results": 2}
+    assert out.search_cuts == {"sentences": 1, "pages": 2, "sites": 1}
 
     db = create_db(":memory:")
     from conftest import make_market
@@ -159,7 +183,7 @@ def test_the_cut_comes_before_the_1200_characters_and_is_what_is_stored(
     assert [r["url"][-1] for r in stored] == ["1", "4"]
     assert stored[0]["snippet"][:1200] in prompt
     raw = db.execute("SELECT raw_json FROM research_reports").fetchone()[0]
-    assert json.loads(raw)["search_cuts"] == {"sentences": 1, "results": 2}
+    assert json.loads(raw)["search_cuts"] == {"sentences": 1, "pages": 2, "sites": 1}
     (event,) = store.events(db, store.FORECAST)
     assert event["payload"]["evidence"]["search_cuts"] == out.search_cuts
 
@@ -178,7 +202,7 @@ def test_with_every_result_dropped_research_goes_on_without_any(
 def test_the_model_cannot_set_the_cuts(
     key: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    p, _ = claude(answer(search_cuts={"sentences": 9, "results": 9}))
+    p, _ = claude(answer(search_cuts={"sentences": 9}))
     assert p.research(SUBJECT).search_cuts is None  # Claude's own search: not read
 
 

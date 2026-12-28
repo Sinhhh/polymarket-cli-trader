@@ -66,7 +66,9 @@ consensus" costs the whole result today.
 | "Yes" or "No" at a percentage, when the result names a venue | "Yes is at 80.5%." | the same in a referendum poll |
 | American odds, when the result has two of them or a betting word | "Lakers -150 vs. Celtics +130" | "Payrolls rose +250 jobs." |
 | fractional or decimal odds, or a number of points, right next to a betting word | "5/1 to win", "favourites at 2.40", "3-point favorites" | "2/3 of the votes to win" |
-| a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5" | "GDP fell (-1.5)" |
+| "favored by" a number of points | "The Lakers are favored by 6.5 points." | the same beside "poll" or "survey" |
+| "odds" and at least two decimal or fractional prices | "Odds: Arsenal 2.40, Draw 3.30." | "Against the odds, the share rose from 2.40 to 3.10." |
+| a point spread or total, when the result has a betting word | "Lakers (-6.5) … over/under 221.5", "over/under is 221.5", "point total of 227.5" | "GDP fell (-1.5)" |
 | nothing but odds, a spread or ¢ (a cell of an odds table), when the result has two American odds or a betting word | the lines "-150" and "+130" | "Lakers"; a bare percentage |
 
 - **Title:** a result whose title matches is dropped whole, as today, but by this rule. So
@@ -86,7 +88,8 @@ consensus" costs the whole result today.
   So the two are separate functions.
 - `search_hash` covers the new function and all its patterns. It must also cover
   `_SENTENCE` and `_URL`, which it leaves out today.
-- The number of sentences cut and of results dropped is stored with the report and in the
+- The number of sentences cut, of results dropped by this rule and, apart from them, of
+  results dropped by their address is stored with the report and in the
   forecast event, so an over-eager rule shows. With `research.mode roles` it covers the
   researcher's search only.
 
@@ -99,13 +102,15 @@ real text.
 
 **What stays.** Expert forecasts and polls ("a poll gives 62%") are evidence, not a crowd
 price. Known gaps, not cut: "Traders see a 62% chance of a cut" and CME FedWatch (a market
-price without a venue's name), a price in words ("heavy favourites"), and
-bare percentages in a table. The filter lowers the leak; it does not end it. It
+price without a venue's name), a price in words ("heavy favourites"), 
+bare percentages in a table, and decimal odds one to a line ("Arsenal 2.40") or without
+the word "odds". A venue in one sentence and its price in the next is not cut either. The filter lowers the leak; it does not end it. It
 does not touch Claude's own web search, whose page text pmbot cannot read. The epoch uses
 Tavily.
 
 **Risk.** A sentence with a real fact and a price is lost, and a wrong match costs
-evidence.
+evidence. News of the betting companies themselves is cut when it has a figure
+("DraftKings shares fell 5%"), which matters only to markets about them.
 
 ## 4. How optimistic a paper fill is
 
@@ -258,8 +263,10 @@ phrases added:
 11 results dropped whole (4%), no report left without a result. All 11 dropped are pages
 of odds or market prices by their titles. Of 30 cut sentences shown, none was plain news;
 one long line held recent results of a team together with its spreads. In what was left
-stood one more price, twice: "Yes is at 80.5%". The row for it was added after this count
-and has not been counted.
+stood one more price, twice: "Yes is at 80.5%". The row for it was added after this count,
+and after a review the sports forms it had missed ("favored by 6.5 points", "Oddsmakers
+have the Lakers at -150", "Odds: Arsenal 2.40, Draw 3.30", "over/under is 221.5", "point
+total of 227.5"). These have not been counted yet.
 
 ## 8. Decisions
 
