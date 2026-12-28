@@ -38,7 +38,11 @@ from pmbot.db import create_db, now_sec
 from pmbot.db.repo import get_open_positions
 from pmbot.polymarket import access
 from pmbot.polymarket import trading as pm
-from pmbot.risk.mandate import kill_switch_on, release_kill_switch
+from pmbot.risk.mandate import (
+    engage_kill_switch,
+    kill_switch_on,
+    release_kill_switch,
+)
 from pmbot.trading import orders
 from pmbot.trading.ledger import create_order, fills_for, get_order_row, update_order
 from pmbot.trading.orders import (
@@ -638,7 +642,7 @@ class TestStalledSender:
     def place(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
         """place(db, during_signing) -> what was sent."""
 
-        def run(db: Any, during_signing: Any) -> list[Any]:
+        def run(db: Any, during_signing: Any, action: str = "buy") -> list[Any]:
             sent: list[Any] = []
 
             def create(**_: Any) -> Any:
@@ -653,7 +657,7 @@ class TestStalledSender:
             monkeypatch.setattr(pm, "secure_client", lambda: client)
             monkeypatch.setattr(pm, "_post", post)
             with pytest.raises(OrderRejectedError):  # unknown is one of them
-                buy(db)
+                buy(db, action=action)
             return sent
 
         return run
@@ -696,6 +700,26 @@ class TestStalledSender:
 
         assert len(place(db, one_sync)) == 1
         assert last_order(db)["status"] == "unknown"
+
+    @pytest.mark.parametrize("known_id", [True, False])
+    def test_a_kill_during_the_signing_stops_a_buy(
+        self, place: Any, monkeypatch: pytest.MonkeyPatch, known_id: bool
+    ) -> None:
+        if not known_id:
+            monkeypatch.setattr(pm, "_known_id", lambda *_: None)
+        db = create_db(":memory:")
+        assert place(db, lambda: engage_kill_switch(wait=0)) == []
+        o = last_order(db)
+        assert o["status"] == "rejected" and "Kill switch is ON" in o["note"]
+
+    def test_a_kill_during_the_signing_does_not_stop_a_sell(
+        self, place: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        held = held_position("yes-asset", 20.0)
+        monkeypatch.setattr(exposure_mod, "live_sources", lambda: ([held], []))
+        db = create_db(":memory:")
+        sent = place(db, lambda: engage_kill_switch(wait=0), action="sell")
+        assert len(sent) == 1 and last_order(db)["status"] == "unknown"
 
 
 class TestAllowance:
@@ -770,6 +794,12 @@ class TestAllowance:
         o = last_order(db)
         assert o["status"] == "unknown"
         assert o["exchange_order_id"] == pm.order_hash(first, PRODUCTION)
+
+    def test_a_kill_during_the_approval_stops_the_second_send(self, place: Any) -> None:
+        db = create_db(":memory:")
+        assert len(place(db, lambda: engage_kill_switch(wait=0) or True)) == 1
+        o = last_order(db)
+        assert o["status"] == "rejected" and "Kill switch is ON" in o["note"]
 
     def test_a_failed_approval_is_a_rejection_not_an_unknown_order(
         self, place: Any
