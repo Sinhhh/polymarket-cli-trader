@@ -597,4 +597,5 @@ around silently:
 - SemVer, version in `pyproject.toml` (`[project] version`). There is no
   release script yet; install from a clone with `pip install -e .` or
   `pipx install .`.
-- Do not push, tag, or publish without explicit confirmation.
+- Pushing a branch of its own needs no confirmation. Opening a pull request,
+  pushing to `master`, tagging and publishing do: ask first, each time.
