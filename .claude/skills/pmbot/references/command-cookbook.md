@@ -80,6 +80,7 @@ Without `--yes`, pmbot refuses to place an order when it is not running in an in
 ```bash
 pmbot kill "reason"                                  # refuse all new orders
 pmbot resume
+pmbot approve [--json]                               # 🟢 live allowances; --amount / --revoke: the user only, never you
 pmbot config                                         # list settings
 pmbot config <key>                                   # read one
 pmbot config <key> <value>                           # change one — only on explicit request

@@ -175,6 +175,7 @@ Prices are an order-book snapshot; `review` also shows a Net column, the sale pr
 | `orders` | Open (resting) orders on the exchange |
 | `notify` | Which alert channels of the runtime are set up. `--test` sends one message on each (see [Unattended operation](#unattended-operation)) |
 | `fee-check` | Read-only: for the top N tradable markets by 24h volume (`--limit`, default 50, max 200), whether the Gamma fee schedule pmbot sizes with matches the exchange's own (CLOB) fee parameters — the same check that runs before every AI buy. Only matching markets can be bought by `analyze` or the agent. See [Net Kelly](#net-kelly) |
+| `approve` | What the exchange's contracts may take from your live wallet. Changes nothing without `--amount` or `--revoke`. See [Spending allowance](#spending-allowance) |
 | `execution` | Execution quality: how orders filled against the book they were placed on — slippage vs mid, touch, the pre-trade estimate and the bound, fill rate, fees — per mode and order source, and for live orders the paper estimate vs the real immediate and later fills. Metrics only. `--days N` (default 30), `--limit N` recent orders listed |
 | `sync` | Reconcile live orders, fills and wallet positions with the exchange: books fills of resting and partially filled orders, resolves orders whose submission timed out, imports wallet positions opened outside pmbot (`--paper`: nothing to do) |
 | `portfolio` | Balance, positions, P&L, drawdown, circuit breaker, mandate (`--paper` for the paper account; aliases `status`, `positions`) |
@@ -204,6 +205,7 @@ pmbot memory --category Sports --as-of 2026-06-01  # the same, as it was known t
 pmbot execution --live --days 7          # slippage and fill rate of the last week's live orders
 pmbot notify --test                       # one message on each alert channel
 pmbot fee-check --limit 100              # how many top markets net Kelly can size (Gamma fee = CLOB fee)
+pmbot approve                            # what the exchange may take from your live wallet
 pmbot backtest --days 30 --min-edge 5    # score edges recorded in the last 30 days
 pmbot backtest --export results.csv      # per-market detail
 pmbot backtest --mode forecast --days 180  # forecast quality of every research report
@@ -241,10 +243,12 @@ pmbot review --shadow --record           # the same for every gate-passing analy
 | `--status` | Show the paper runtime's heartbeat; start nothing (run) |
 | `--test` | `notify`: send one message on each channel |
 | `--read` | Make the one read of the evidence plan, or show it again (evidence) |
+| `--revoke` | Take every allowance away (approve) |
 | `--closing-within <d>` | Only markets ending within D days (search without a query, scan) |
 | `--interval <n>` | Seconds between ticks (watch, default 10), minutes between scans (watch --scan), or seconds between scans (arb-scan, at least 30), or minutes between cycles (run --paper, at least 15) |
 | `--category <cat>` | Filter by category or tag (search, scan, backtest, memory) |
 | `--as-of <time>` | memory: an ISO date/date-time (UTC when no zone) or epoch seconds; default now |
+| `--amount <usd>` | Dollars of pUSD each of the three exchange contracts may take; replaces the old amount (approve) |
 | `--tag <slug>` | Filter events by tag (events) |
 | `--side yes\|no` | Outcome side (book, buy, sell) |
 | `--price <c>` | Limit price, as an alternative to the positional price (buy, sell) |
@@ -352,6 +356,27 @@ The adaptive Kelly size is a **hard cap** for AI-originated buys (`analyze`, the
 **Live orders and crashes.** pmbot signs a live order, stores its exchange id, and only then sends it. If the process dies or the answer is lost, `sync` asks the exchange for exactly that id and books what happened once; the order is never sent again. Right before the send, the exposure cap, the free cash and, for AI orders, the position limits are checked again, counting orders placed since.
 
 A live buy is also refused while Polymarket has the account in closed-only mode, or its location check says trading is blocked or cannot be read. That check sees the address of the machine; whether *you* may trade is yours to know.
+
+<a id="spending-allowance"></a>
+**Spending allowance.** An exchange contract can only take pUSD (buys) or outcome tokens (sells) that your wallet allows. pmbot never grants that during an order; you do, once and in a terminal:
+
+```bash
+pmbot approve                # the wallet, its balance and the allowances; changes nothing
+```
+
+```bash
+pmbot approve --amount 200   # up to $200 for each of the three contracts, and selling
+```
+
+```bash
+pmbot approve --revoke       # take everything away
+```
+
+- pmbot trades through three contracts, so together they may take three times the amount. It shows the addresses and that sum, and asks you to type the amount. Each change is a transaction on Polygon.
+- Buys use the amount up, so it needs renewing. A new amount replaces the old one, also an unlimited one. Tokens have no amount: a contract may take all of them or none.
+- A live buy is refused before it is sent when the allowance is too small, or when the position could not be sold again. If the exchange refuses an order for "balance / allowance", pmbot reads both and says which one is missing.
+- `approve` never creates a wallet: if the key has none, it says so and stops.
+- The typed confirmation stops mistakes. It is no protection against a program with a shell on your machine: keep the private key out of an agent's environment.
 
 **Automatic kill switch.** `sync` turns it on when an order's outcome stays unknown, or the ledger and the wallet disagree on a token, in every sync over 10 minutes, and for what `live.dedicated_wallet` and `live.max_total_loss` describe. It runs before a live buy or by hand: nothing watches the account in between. Only `pmbot resume` turns the switch off, and a problem that is still there turns it on again.
 

@@ -30,6 +30,7 @@ COMMANDS = (
     "sync",
     "execution",
     "fee-check",
+    "approve",
     "portfolio",
     "review",
     "trades",
@@ -74,6 +75,7 @@ VALUE_FLAGS = {
     "--export",
     "--mode",
     "--as-of",
+    "--amount",
 }
 BOOL_FLAGS = {
     "--json",
@@ -91,6 +93,7 @@ BOOL_FLAGS = {
     "--status",
     "--read",
     "--test",
+    "--revoke",
 }
 
 
@@ -119,6 +122,8 @@ class ParsedArgs:
     test: bool = False  # notify: send one message on each channel
     status: bool = False  # run: show the runtime's heartbeat, start nothing
     read: bool = False  # evidence: the one read of the plan
+    revoke: bool = False  # approve: take every allowance away
+    amount: float | None = None  # approve: dollars per contract
     limit: int | None = None
     min_edge: float | None = None  # 0–1 (flag takes percentage points)
     min_liquidity: float | None = None
@@ -224,6 +229,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.read = True
             elif flag == "--test":
                 out.test = True
+            elif flag == "--revoke":
+                out.revoke = True
             i += 1
             continue
         if flag in VALUE_FLAGS:
@@ -244,6 +251,8 @@ def parse_args(argv: list[str]) -> ParsedArgs:
                 out.min_price = _to_number(flag, v) / 100
             elif flag == "--max-price":
                 out.max_price = _to_number(flag, v) / 100
+            elif flag == "--amount":
+                out.amount = _to_number(flag, v)
             elif flag == "--days":
                 out.days = _to_number(flag, v)
             elif flag == "--closing-within":

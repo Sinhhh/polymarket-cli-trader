@@ -16,7 +16,7 @@
 - Live orders, `sync`, `cancel` and `orders` on the exchange. No key is ever used
   here; `tests/test_live_safety.py` and `tests/test_reconcile.py` cover the code.
 - `analyze`, `scan`, `chat` and `run`: they need an LLM.
-- `init` (the setup wizard), `watch`, `notify`, `arb-scan`, `fee-check`, `history`.
+- `init` (the setup wizard), `watch`, `notify`, `arb-scan`, `fee-check`, `approve`, `history`.
 - The real shape of Polymarket's answers. The offline exchange is written by hand, so
   a change of the SDK or the API passes here and fails for a user.
 

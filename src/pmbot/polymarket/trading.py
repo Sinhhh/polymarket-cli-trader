@@ -2,7 +2,7 @@
 
 The SDK handles everything protocol-specific: L1 (EIP-712) auth to derive CLOB
 API keys, L2 HMAC headers, order signing for V1 (CTF token) and V2 (position ID)
-markets, tick-size/neg-risk/fee metadata, pUSD allowances, and wallet types
+markets, tick-size/neg-risk/fee metadata, and wallet types
 (Deposit Wallet by default, or an explicit EOA / Poly Proxy / Poly Safe).
 
 Nothing here enforces risk limits — callers must go through
@@ -31,8 +31,11 @@ class TradingNotConfiguredError(Exception):
 
 
 class OrderNotSentError(Exception):
-    """The exchange has certainly not accepted the order: it never left, or it was
-    refused and did not leave again."""
+    """Signing or recording an order failed: nothing was sent to the exchange."""
+
+
+class NoWalletError(Exception):
+    """The key has no wallet yet, or that cannot be read."""
 
 
 _secure: Any = None
@@ -51,25 +54,66 @@ def _env_creds() -> Any:
     )
 
 
+def _client_args() -> dict[str, Any]:
+    pk = (os.environ.get("POLYMARKET_PRIVATE_KEY") or "").strip()
+    if not pk:
+        raise TradingNotConfiguredError()
+    problem = private_key_problem()
+    if problem:
+        raise TradingNotConfiguredError(problem)
+    return {
+        "private_key": pk if pk.startswith("0x") else f"0x{pk}",
+        "wallet": (os.environ.get("POLYMARKET_WALLET") or "").strip() or None,
+        "credentials": _env_creds(),
+    }
+
+
 def secure_client() -> Any:
-    """Created lazily and cached; a failed creation is not cached, so fixing config and retrying works."""
+    """Created lazily and cached; a failed creation is not cached, so fixing config and
+    retrying works. The SDK deploys a Deposit Wallet here when the key has none:
+    `existing_wallet_client` does not."""
     global _secure
     if _secure is None:
-        pk = (os.environ.get("POLYMARKET_PRIVATE_KEY") or "").strip()
-        if not pk:
-            raise TradingNotConfiguredError()
-        problem = private_key_problem()
-        if problem:
-            raise TradingNotConfiguredError(problem)
+        args = _client_args()
         from polymarket import SecureClient
 
-        wallet = (os.environ.get("POLYMARKET_WALLET") or "").strip() or None
-        _secure = SecureClient.create(
-            private_key=pk if pk.startswith("0x") else f"0x{pk}",
-            wallet=wallet,
-            credentials=_env_creds(),
-        )
+        _secure = SecureClient.create(**args)
     return _secure
+
+
+def existing_wallet_client() -> Any:
+    """The client `secure_client` returns from now on, if its wallet exists already.
+    Otherwise NoWalletError, and nothing was created."""
+    global _secure
+    if _secure is not None:
+        return _secure
+    args = _client_args()
+    from polymarket import SecureClient
+    from polymarket._internal.actions.relayer.deployed import fetch_deployed_sync
+    from polymarket.clients.secure import _relayer_transaction_type_for_wallet
+
+    client = SecureClient._create(**args)
+    try:
+        ctx = client._ctx
+        if ctx.wallet_type != "EOA" and not fetch_deployed_sync(
+            ctx.relayer,
+            address=str(ctx.wallet),
+            type=_relayer_transaction_type_for_wallet(ctx.wallet_type),
+        ):
+            raise NoWalletError(
+                f"No wallet exists at {ctx.wallet} for this key, and pmbot does not "
+                "create one here. Set POLYMARKET_WALLET if yours has another address."
+            )
+    except NoWalletError:
+        client.close()
+        raise
+    except Exception as e:
+        client.close()
+        raise NoWalletError(
+            f"Cannot read whether the wallet {client.wallet} exists ({type(e).__name__}: {e})"
+        ) from e
+    _secure = client
+    return client
 
 
 def account_wallet() -> str:
@@ -210,55 +254,23 @@ def _post(client: Any, signed: Any) -> Any:
     return _post_order_sync(client, signed)
 
 
-def _approved_after(refusal: Exception, client: Any, signed: Any) -> bool:
-    """True when the exchange refused the order for a missing allowance and the
-    allowance is there now. Can take minutes: it waits for a transaction."""
-    from polymarket._internal.actions.orders.place import (
-        _approve_order_if_under_allowance_sync,
-        is_balance_or_allowance_rejection,
-    )
-
-    if not is_balance_or_allowance_rejection(refusal):
-        return False
-    try:
-        return _approve_order_if_under_allowance_sync(client, signed)
-    except Exception as e:
-        raise OrderNotSentError(
-            f"the exchange refused the order ({refusal}), and approving the allowance failed: {type(e).__name__}: {e}"
-        ) from e
-
-
 def _sign_record_send(
     sign: Callable[[Any], Any], before_send: Callable[[str | None], None] | None
 ) -> PmOrderResult:
-    """What the SDK's own place_*_order does, with `before_send` right before each
-    time the order leaves. It gets the order's id (None: not known), and raises to
-    stop it. OrderNotSentError proves that the exchange has not accepted the order:
-    it never left, or it was refused and did not leave again."""
+    """Sign, `before_send`, send: once. `before_send` gets the order's id (None: not
+    known) and raises to stop it. OrderNotSentError proves that nothing was sent.
 
-    def ready() -> None:
-        if before_send is not None:
-            before_send(_known_id(client, signed))
-
+    Unlike the SDK's own place_*_order, a refusal for a missing allowance is the end:
+    that one grants an unlimited allowance and sends again (roadmap v0.14)."""
     try:
         client = secure_client()
         signed = sign(client)
-        ready()
+        if before_send is not None:
+            before_send(_known_id(client, signed))
     except (TradingNotConfiguredError, OrderNotSentError):
         raise
     except Exception as e:
         raise OrderNotSentError(f"{type(e).__name__}: {e}") from e
-    try:
-        return to_result(_post(client, signed))
-    except Exception as refusal:
-        if not _approved_after(refusal, client, signed):
-            raise
-    try:
-        ready()  # not the SDK's own resend: that one does not look at the ledger again
-    except Exception as e:
-        raise OrderNotSentError(
-            f"the allowance is approved now, but the order was not sent again: {e}"
-        ) from e
     return to_result(_post(client, signed))
 
 

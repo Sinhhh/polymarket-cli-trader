@@ -100,6 +100,10 @@ def _pmbot_reason(args: list[str], piped: bool) -> str | None:
         return f"pmbot {first} without --paper can use real money"
     if ("--yes" in args or "-y" in args) and not paper:
         return "pmbot --yes accepts a trade without asking"
+    if first == "approve" and any(
+        a.split("=")[0] in ("--amount", "--revoke") for a in args
+    ):
+        return "pmbot approve changes what contracts may take from the wallet"
     if first == "resume":
         return "pmbot resume releases the kill switch"
     if first == "init" or (first == "config" and len(positional) > 2):

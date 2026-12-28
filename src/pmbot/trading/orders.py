@@ -29,7 +29,7 @@ from ..db.repo import (
     get_open_positions,
     snapshot_mode,
 )
-from ..polymarket import access
+from ..polymarket import access, allowance
 from ..polymarket.categories import OTHER, no_entry_reason
 from ..polymarket.fresh import fresh_market
 from ..polymarket.normalize import is_tradable, market_probability, num, round_to
@@ -367,6 +367,11 @@ def prepare_order(db: sqlite3.Connection, req: OrderRequest) -> PreparedOrder:
                     f"Live account not reconciled: {unhealthy}; new exposure is blocked"
                 )
             if why := access.trading_problem():
+                audit(db, "ORDER_BLOCKED", market.id, {"reason": why})
+                raise OrderRejectedError(f"No live buys: {why}")
+            if why := allowance.buy_problem(
+                asset_id, market.neg_risk, req.shares, _funds_needed(req, bound)
+            ):
                 audit(db, "ORDER_BLOCKED", market.id, {"reason": why})
                 raise OrderRejectedError(f"No live buys: {why}")
         cb = check_circuit_breaker(db, mode, require_fresh=True)
@@ -836,6 +841,24 @@ def live_limits_problem(db: sqlite3.Connection, p: PreparedOrder) -> str | None:
     return None
 
 
+def _funds_needed(req: OrderRequest, bound: float) -> float:
+    """What the order can take from the wallet: dollars with the fee, or shares."""
+    if req.action == "sell":
+        return req.shares
+    fee = fill_fee(req.market.fee, [(req.shares, bound, "taker")]).fee
+    return req.shares * bound + (fee or 0.0)
+
+
+def _refusal(req: OrderRequest, asset_id: str, bound: float, message: str) -> str:
+    """The exchange's words, and for a missing balance or allowance which one it is."""
+    if not allowance.refused_for_funds(message):
+        return message
+    why = allowance.why_refused(
+        req.action, asset_id, req.market.neg_risk, _funds_needed(req, bound)
+    )
+    return f"{message} — {why}"
+
+
 def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
     req, market, est = p.req, p.req.market, p.est
     asset_id, side, action, bound = p.asset_id, req.side, req.action, p.bound
@@ -853,10 +876,10 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
         raise CommitRefusedError("db_busy", str(e)) from e
 
     def before_send(oid: str | None) -> None:
-        """Runs each time the order is about to leave. Its id is on disk first:
-        whatever happens next, `sync` asks the exchange for exactly this one. Then
-        a BUY looks at the kill switch again: signing, or approving an allowance,
-        may have taken minutes since `_check_before_buy`."""
+        """Runs right before the order leaves. Its id is on disk first: whatever
+        happens next, `sync` asks the exchange for exactly this one. Then a BUY looks
+        at the kill switch again: signing may have taken minutes since
+        `_check_before_buy`."""
         reconcile.expect_order(db, ref, oid)
         # None: the SDK signs in a way order_hash does not know, `sync` must search.
         if not oid:
@@ -903,7 +926,9 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     if isinstance(e, OrderNotSentError)
                     else "Exchange rejected the order"
                 )
-                raise OrderRejectedError(f"{who} — {e}") from e
+                raise OrderRejectedError(
+                    f"{who} — {_refusal(req, asset_id, bound, str(e))}"
+                ) from e
             # Timeout / transport failure: the exchange may have accepted it.
             update_order(db, ref, status="unknown", note=str(e)[:300])
             audit(
@@ -930,7 +955,10 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     "shares": req.shares,
                 },
             )
-            raise OrderRejectedError(f"Exchange rejected the order — {result.error}")
+            raise OrderRejectedError(
+                "Exchange rejected the order — "
+                + _refusal(req, asset_id, bound, result.error)
+            )
         order_id = result.order_id or None
         status = result.status
         if order_id:
