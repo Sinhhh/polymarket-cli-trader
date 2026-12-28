@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SPEC = Path(__file__).resolve().parents[1] / "spec" / "LiveOrder.tla"
-SAFETY = ("TypeOK", "RejectedIsGone", "NoBlindRetry", "KillStopsBuys")
+SAFETY = ("TypeOK", "RejectedIsGone", "NoBlindRetry", "KillStopsBuys", "KillIsSeen")
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,7 @@ CASES = [
     Case("a lost answer counts as a rejection", "RejectedIsGone", "timeout_is_rejected"),
     Case("no check for an unresolved order", "NoBlindRetry", "no_unresolved_check"),
     Case("kill does not wait for order.lock", "KillStopsBuys", "kill_takes_no_lock"),
+    Case("no second look at the kill switch before the send", "KillIsSeen", "no_kill_check_before_send"),
     Case("no second look at the ledger before the send", "RejectedIsGone", "no_recheck_before_send", slow=("signing",)),
     Case("no second look before sending again after an approval", "RejectedIsGone", "no_recheck_before_resend", slow=("signing",)),
     # Known limits: the design relies on these not happening.
