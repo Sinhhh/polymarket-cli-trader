@@ -66,9 +66,13 @@ class Chain:
         # With a gas limit there is no estimate, so a revert is mined and seen.
         tx = {"from": sender, "to": to, "data": data, "gas": hex(1_000_000)}
         try:
-            receipt = self.rpc(
-                "eth_getTransactionReceipt", self.rpc("eth_sendTransaction", tx)
-            )
+            sent = self.rpc("eth_sendTransaction", tx)
+            for _ in range(60):  # the copy may still fetch state for it
+                if receipt := self.rpc("eth_getTransactionReceipt", sent):
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError("a transaction was not mined within 60 s")
         finally:
             self.rpc("anvil_stopImpersonatingAccount", sender)
         return int(receipt["status"], 16) == 1
@@ -185,6 +189,8 @@ def try_it(chain: Chain, check: Checks) -> None:
         check(may_sell(c.token, c.address), f"{c.name}: may take tokens")
 
     chain.rpc("anvil_dealERC20", owner, pusd, hex(20 * DOLLAR))
+    held = chain.read(pusd, "balanceOf(address)", [owner], "uint256")
+    check(held == 20 * DOLLAR, "the wallet holds $20 of pUSD (on the copy only)")
     print("\n# The exchange takes pUSD, as it does for a buy")
     for c in known:
         check(take(c.address, 2 * DOLLAR), f"{c.name}: can take $2")
