@@ -222,7 +222,7 @@ def _sign_record_send(
         signed = sign(client)
         if before_send is not None:
             before_send(_known_id(client, signed))
-    except TradingNotConfiguredError:
+    except (TradingNotConfiguredError, OrderNotSentError):
         raise
     except Exception as e:
         raise OrderNotSentError(f"{type(e).__name__}: {e}") from e
