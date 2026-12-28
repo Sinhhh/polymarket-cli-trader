@@ -1,0 +1,30 @@
+name: Approve on a copy of Polygon
+
+# Run by hand (Actions → this workflow → Run workflow). It needs a public RPC server, so
+# it is no part of CI. It uses no key and no real money.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.9.0
+      - run: pip install -e .
+      - name: Try pmbot approve
+        env:
+          # Optional repository secret, for when the public servers refuse.
+          POLYGON_RPC_URL: ${{ secrets.POLYGON_RPC_URL }}
+        run: python scripts/try_approve_on_fork.py

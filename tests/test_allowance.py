@@ -14,6 +14,7 @@ from eth_abi.abi import decode
 from polymarket import SecureClient
 from polymarket._internal.actions.orders import place as sdk_place
 from polymarket._internal.actions.orders.context import resolve_order_exchange_address
+from polymarket._internal.eoa.rpc import JsonRpcCallError
 from polymarket.environments import PRODUCTION as ENVIRONMENT
 from polymarket.errors import (
     RequestRejectedError,
@@ -458,6 +459,32 @@ class TestGrant:
         assert res.exit_code == 1 and "failed" in res.human
         assert "not known" not in res.human
         assert any('"state": "failed"' in a for a in res.audits)
+
+    @pytest.mark.parametrize(
+        ("method", "message", "says"),
+        [
+            # An EOA without POL: the node refuses the transaction.
+            ("eth_sendRawTransaction", "Insufficient funds for gas * price", "failed"),
+            ("eth_estimateGas", "execution reverted", "failed"),  # before the send
+            ("eth_sendRawTransaction", "already known", "not known"),  # it is there
+        ],
+    )
+    def test_a_refusal_of_the_node(
+        self,
+        wallet: Wallet,
+        monkeypatch: pytest.MonkeyPatch,
+        method: str,
+        message: str,
+        says: str,
+    ) -> None:
+        def refuse(**_: Any) -> Any:
+            raise JsonRpcCallError(method, -32000, message, None)
+
+        monkeypatch.setattr(wallet, "approve_erc1155_for_all", refuse)
+        res = approve("--amount", "5", typed="5")
+        assert res.exit_code == 1 and f"tokens: {says} (" in res.human.replace(
+            "outcome ", ""
+        )
 
     @pytest.mark.parametrize("stage", ["send", "wait"])
     @pytest.mark.parametrize(
