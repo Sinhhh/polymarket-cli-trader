@@ -4,6 +4,7 @@ name: Approve on a copy of Polygon
 # it is no part of CI. It uses no key and no real money.
 on:
   workflow_dispatch:
+  push:
 
 permissions:
   contents: read
