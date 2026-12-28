@@ -51,7 +51,7 @@ A sentence is cut when one of these holds:
 | Rule | Example that is cut |
 |---|---|
 | Today's rule for titles: a market or bookmaker with a price, or words such as "betting odds" | "Kalshi has it at 18%." |
-| New: American odds, a signed number of three or more digits next to a name or in a pair | "Lakers -150, Celtics +130" |
+| New: American odds, signed numbers of three or more digits, as a pair or with a betting word | "Lakers -150, Celtics +130" |
 | New: fractional or decimal odds with a betting word (odds, favourite, underdog, to win) | "Arsenal are 5/1 to win", "favourites at 2.40" |
 | New: a point spread or total with a betting word or in brackets | "Lakers (-6.5) host Celtics, over/under 221.5" |
 
