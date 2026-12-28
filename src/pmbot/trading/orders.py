@@ -852,9 +852,9 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
     def record_id(oid: str | None) -> None:
         """The order's id is on disk before the order leaves: whatever happens
         next, `sync` asks the exchange for exactly this one."""
-        if oid:
-            reconcile.expect_order(db, ref, oid)
-        else:  # the SDK signs in a way order_hash does not know: `sync` must search
+        reconcile.expect_order(db, ref, oid)
+        # None: the SDK signs in a way order_hash does not know, `sync` must search.
+        if not oid:
             audit(db, "ORDER_ID_UNKNOWN", market.id, {"order_ref": ref})
 
     realized_pnl: float | None = None

@@ -85,13 +85,15 @@ def test_live_buy_without_a_wallet_fails_closed(stub_book: Any) -> None:
 def test_v1_database_gains_a_mode_column_defaulting_to_live() -> None:
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
-    db.executescript("""CREATE TABLE risk_snapshots (
+    db.executescript(
+        """CREATE TABLE risk_snapshots (
           id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL,
           cash_balance REAL, portfolio_value REAL, open_exposure REAL,
           available_bankroll REAL, daily_pnl REAL, drawdown_current REAL,
           drawdown_max REAL, positions_count INTEGER,
           circuit_breaker_on INTEGER NOT NULL DEFAULT 0);
-        INSERT INTO risk_snapshots (timestamp, drawdown_current) VALUES (1, 0.5);""")
+        INSERT INTO risk_snapshots (timestamp, drawdown_current) VALUES (1, 0.5);"""
+    )
     migrate(db)
     migrate(db)  # idempotent
     row = db.execute("SELECT mode FROM risk_snapshots").fetchone()

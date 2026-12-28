@@ -33,6 +33,7 @@ is enforced in Python.
 | [TradingAgents](tradingagents.md) | `1d94c9c3a815` | Apache-2.0 | Role idea from the paper; the code is TypeScript for equities | 0.9 (planned: `docs/roadmap/v0.9-research-roles.md`) |
 | [Alphapoly](alphapoly.md) | `47189cec22ee` | Apache-2.0 | The relation is an LLM's word; the simplest kind showed no pair below $1 | none before P3 is read |
 | [Survey of Polymarket repositories](polymarket-repos-2026-12.md) | per repository | mixed | Four more read, none taken over | none |
+| [Software factory repositories](software-factory.md) | per repository | mixed | Methods only; no code or text copied | factory stages 0 to 5 |
 
 The first five were audited on 2026-12-21, the last two on 2026-12-27, from a shallow
 clone of the default branch. Re-audit before relying on a later commit.

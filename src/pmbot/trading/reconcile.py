@@ -132,10 +132,24 @@ def _expected_key(ref: int) -> str:
     return f"live_expected:{ref}"
 
 
-def expect_order(db: sqlite3.Connection, ref: int, oid: str) -> None:
-    """Store the id pmbot computed for an order it is about to send."""
+def expect_order(db: sqlite3.Connection, ref: int, oid: str | None) -> None:
+    """The last step before an order leaves: store the id pmbot computed for it (None:
+    not known). Raises OrderNotSentError when signing took so long that a `sync` in
+    another process gave the order up, or soon may: sent now, it would be on the
+    exchange while the ledger calls it rejected."""
+    from ..polymarket.trading import OrderNotSentError
+
     with atomic(db):
-        update_order(db, ref, exchange_order_id=oid)
+        o = get_order_row(db, ref)
+        age = now_sec() - int(o["created_at"])
+        if o["status"] == "rejected" or age > max(
+            num_setting("orders.unknown_grace_seconds"), MISS_GAP_SECONDS
+        ):
+            raise OrderNotSentError(
+                f"order #{ref} was {age}s old before it could be sent: not sent"
+            )
+        if oid:
+            update_order(db, ref, exchange_order_id=oid)
         _set_missed(db, ref, None)
 
 

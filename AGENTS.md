@@ -82,9 +82,9 @@ backtesting, and a conversational agent. Python 3.11+.
 - There are no integration tests; smoke-test against the live public API by
   hand (`pmbot search`, `pmbot market <slug>`, `pmbot book <slug>`). Read
   commands need no keys.
-- Run `pytest`, `ruff check` and `mypy` before pushing. CI
-  (`.github/workflows/ci.yml`) runs the same checks on Python 3.11 and 3.12,
-  and the tests again on SQLite 3.37 (keep SQL valid there), for every push to `master` and every pull request.
+- Run `.venv/bin/python scripts/check.py` before pushing. CI
+  (`.github/workflows/ci.yml`) runs that same command on Python 3.11 with
+  SQLite 3.37 (the oldest supported Python; keep SQL valid on that SQLite), for every push to `master` and every pull request.
 
 ## Coding Style & Conventions
 
@@ -195,6 +195,34 @@ Update every one of these together, or the CLI, REPL, agent and docs drift apart
 `src/pmbot/agent/tools.py` (if the agent exposes it), `README.md`,
 `tests/test_parsing.py`.
 
+## Rules and What Enforces Them
+
+When a mistake happens twice, fix it at the highest level that works:
+architecture, then types, then a check whose error names the fix, then a test,
+and prose only for judgment calls. Add the row here in the same change. A rule
+with no check is kept only by review.
+
+| Rule | Enforced by |
+|---|---|
+| Orders are placed only through `execute_order()` | `tests/test_factory_rules.py` (`order_path`) |
+| The Polymarket SDK is imported only under `polymarket/` | `tests/test_factory_rules.py` (`sdk_boundary`) |
+| Archived CLOB clients are never used | `tests/test_factory_rules.py` (`old_clients`) |
+| pmbot never reads `.claude/` | `tests/test_factory_rules.py` (`claude_folder`) |
+| `arb/` never touches the order path | `tests/test_arb.py` |
+| The paper runtime module imports no order path | `tests/test_paper_runtime.py` |
+| Every numeric setting has a range | `tests/test_setting_ranges.py` |
+| CI covers the oldest Python and runs `scripts/check.py` | `tests/test_factory_repo.py` |
+| The advertised gate count is the real one | `tests/test_factory_repo.py` |
+| SQL stays valid on SQLite 3.37 | CI job with SQLite 3.37 |
+| Ask before a command or file that can reach real money or keys | `.claude/hooks/guard.py` (Claude Code only; not a security boundary) |
+| Fees, book walks, Kelly sizes and paper cash hold for every input, not only for examples | `tests/test_money_properties.py`; `tests/test_money_bugs.py` proves that each one can fail |
+| The CLI works as a user meets it (trade, refuse, kill, settle, confirm) | `scripts/verify_pmbot.py`, run by `tests/test_verify_pmbot.py` |
+| A change to money paths, prompts or guards is read closely | `scripts/protected_paths.py` (warns, never fails) |
+| Research providers never see the market price | review |
+| Lock order: `order.lock`, `config.lock`, database | review |
+| No second live order while the first one's outcome is unknown; `rejected` means gone; a confirmed `kill` stops buys | `spec/LiveOrder.tla`, checked by `scripts/check_model.py` in CI (the design only: when a function named there changes, read its step again) |
+| A signed order is never sent twice | review |
+
 ## Agent Tools
 
 Defined in `src/pmbot/agent/tools.py` (`AGENT_TOOLS`): `search_markets`,
@@ -223,6 +251,8 @@ connection is not covered: an egress firewall is the remedy where it matters.
   shipped with the package.
 - **`.claude/skills/pmbot/` explains how to operate pmbot**: commands, the
   safety checklist, how to read results. It is not developer documentation.
+- **`.claude/skills/verify-pmbot/` explains how to prove a change works** by
+  driving the real CLI offline, before a pull request.
 - **`AGENTS.md` and `docs/architecture/` explain how to develop pmbot**:
   structure, invariants, conventions, exchange facts verified against the SDK.
 - **`docs/references/` records audits of external repositories**, and
@@ -395,7 +425,9 @@ around silently:
   transaction. Never book a requested size or an estimated price as a fill.
   A submission that fails without proof of rejection is 'unknown': it blocks
   orders on that token, counts at worst case in the exposure cap, and is
-  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it. sync takes an exchange order for it only when the order
+  resolved only by `pmbot sync` (`trading/reconcile.py`). Never resubmit it.
+  `reconcile.expect_order` is the last step before the send: it refuses an order
+  that a `sync` has given up, or that is past the grace time. sync takes an exchange order for it only when the order
   read back matches the intent (token, side, price, a limit order's size,
   created within 60s); maker legs are recognised by the wallet address.
 - A live market BUY spends dollars (the SDK has no share-sized market BUY):

@@ -629,6 +629,74 @@ class TestIdMismatch:
         assert get_order_row(db, o.order_ref)["status"] != "rejected"
 
 
+class TestStalledSender:
+    """`sync` in another process may give an order up while the one that places it is
+    still signing (spec/LiveOrder.tla). Such an order must not leave any more."""
+
+    @pytest.fixture
+    def place(self, ex: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+        """place(db, during_signing) -> what was sent."""
+
+        def run(db: Any, during_signing: Any) -> list[Any]:
+            sent: list[Any] = []
+
+            def create(**_: Any) -> Any:
+                during_signing()
+                return sign()
+
+            def post(_: Any, signed: Any) -> Any:
+                sent.append(signed)
+                raise TransportError("the answer is lost")
+
+            client = NS(environment=ENVIRONMENT, create_limit_order=create)
+            monkeypatch.setattr(pm, "secure_client", lambda: client)
+            monkeypatch.setattr(pm, "_post", post)
+            with pytest.raises(OrderRejectedError):  # unknown is one of them
+                buy(db)
+            return sent
+
+        return run
+
+    @pytest.mark.parametrize("known_id", [True, False])
+    def test_an_order_that_sync_gave_up_is_not_sent(
+        self, place: Any, clock: Any, monkeypatch: pytest.MonkeyPatch, known_id: bool
+    ) -> None:
+        if not known_id:
+            monkeypatch.setattr(pm, "_known_id", lambda *_: None)
+        db = create_db(":memory:")
+
+        def two_syncs() -> None:
+            for wait in (130, 31):
+                clock(wait)
+                sync_live(db)
+            assert last_order(db)["status"] == "rejected"
+
+        assert place(db, two_syncs) == []
+        assert last_order(db)["status"] == "rejected"
+
+    def test_an_order_older_than_the_grace_time_is_not_sent(
+        self, place: Any, clock: Any
+    ) -> None:
+        db = create_db(":memory:")
+        assert place(db, lambda: clock(130)) == []
+        assert last_order(db)["status"] == "rejected"
+
+    @pytest.mark.parametrize("grace", [0, 120])
+    def test_a_sync_during_a_normal_signing_stops_nothing(
+        self, place: Any, clock: Any, grace: int
+    ) -> None:
+        set_bot_setting("orders.unknown_grace_seconds", grace)
+        db = create_db(":memory:")
+
+        def one_sync() -> None:
+            clock(20)
+            sync_live(db)
+            assert last_order(db)["status"] == "unknown"
+
+        assert len(place(db, one_sync)) == 1
+        assert last_order(db)["status"] == "unknown"
+
+
 def _audits(db: Any, kind: str) -> int:
     sql = "SELECT COUNT(*) FROM audit_log WHERE type = ?"
     return int(db.execute(sql, (kind,)).fetchone()[0])

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "polymarket-trading-bot-cli"
-version = "0.13.2"
-description = "AI-powered Polymarket trading CLI: research, edge, half-Kelly sizing, 5-gate risk engine"
+version = "0.13.3"
+description = "AI-powered Polymarket trading CLI: research, edge, half-Kelly sizing, 6-gate risk engine"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9", "ruff>=0.17", "mypy>=2.5"]
+dev = ["hypothesis>=6.100", "pytest>=9", "ruff>=0.17", "mypy>=2.5"]
 
 [project.scripts]
 pmbot = "pmbot.cli.main:main"

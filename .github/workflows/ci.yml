@@ -22,10 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - python-version: "3.12"
-            os: ubuntu-latest
-          # An older SQLite refuses SQL that the newest one accepts.
-          - python-version: "3.12"
+          # The oldest Python that requires-python allows. An older SQLite refuses
+          # SQL that the newest one accepts.
+          - python-version: "3.11"
             os: ubuntu-22.04
             sqlite: "3.37"
     env:
@@ -50,14 +49,31 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e '.[dev]'
 
-      - name: Lint (ruff)
-        run: ruff check src tests
+      - name: Check (ruff, mypy, pytest, CLI smoke test)
+        run: python scripts/check.py
 
-      - name: Type-check (mypy)
-        run: mypy src
+  model:
+    name: TLA+ model of the live order
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TLA_VERSION: v1.7.4
+      TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get TLC
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c
+      - name: Check the model
+        run: python3 scripts/check_model.py --jar "$RUNNER_TEMP/tla2tools.jar"
 
-      - name: Test (pytest)
-        run: pytest -q
-
-      - name: CLI smoke test
-        run: pmbot --version
+  protected-paths:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Warn about protected paths
+        run: python3 scripts/protected_paths.py "origin/${{ github.base_ref }}"

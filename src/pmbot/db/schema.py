@@ -351,7 +351,8 @@ def _migrate_v9(db: sqlite3.Connection) -> None:
     """v9: recorded A/B reads (roadmap v0.9 §9.7, no peeking). `backtest --mode
     ab --record` keeps one row per fixed read: what the comparison showed then,
     under which hashes. Only these reads count toward the §9 decision."""
-    db.execute("""CREATE TABLE IF NOT EXISTS ab_reads (
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS ab_reads (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              created_at INTEGER NOT NULL,
              window_days REAL NOT NULL,
@@ -364,14 +365,16 @@ def _migrate_v9(db: sqlite3.Connection) -> None:
              log_loss_ci_low REAL,
              log_loss_ci_high REAL,
              summary_json TEXT NOT NULL
-           )""")
+           )"""
+    )
 
 
 def _migrate_v10(db: sqlite3.Connection) -> None:
     """v10: the paper runtime's heartbeat (roadmap v0.10). One row per cycle of
     `pmbot run --paper`, written at its start (running) and updated at its end.
     A running row nobody holds the lock for is a cycle whose process died."""
-    db.execute("""CREATE TABLE IF NOT EXISTS runs (
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS runs (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              started_at INTEGER NOT NULL,
              finished_at INTEGER,
@@ -380,7 +383,8 @@ def _migrate_v10(db: sqlite3.Connection) -> None:
              version TEXT,
              steps_json TEXT NOT NULL DEFAULT '[]',
              note TEXT
-           )""")
+           )"""
+    )
     db.execute("CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at)")
 
 

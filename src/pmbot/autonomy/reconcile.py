@@ -186,14 +186,16 @@ def _pnl_anomalies(db: sqlite3.Connection) -> list[Anomaly]:
     settlement. Positions whose fills are not all linked (from before v13) cannot
     be checked and are skipped."""
     out = []
-    for p in db.execute("""SELECT p.id, p.realized_pnl, p.side, s.shares, s.payout_yes,
+    for p in db.execute(
+        """SELECT p.id, p.realized_pnl, p.side, s.shares, s.payout_yes,
                   SUM(CASE o.action WHEN 'buy' THEN f.shares ELSE -f.shares END) AS net,
                   SUM(CASE o.action WHEN 'buy' THEN -1 ELSE 1 END * f.shares * f.price) AS cash
            FROM positions p
            JOIN fills f ON f.position_id = p.id JOIN orders o ON o.id = f.order_ref
            LEFT JOIN settlements s ON s.position_id = p.id
            WHERE p.paper = 1 AND (p.status = 'closed' OR (p.status = 'settled' AND s.id IS NOT NULL))
-           GROUP BY p.id"""):
+           GROUP BY p.id"""
+    ):
         left = float(p["shares"] or 0)
         if abs(p["net"] - left) > 10 * EPS:
             continue
