@@ -26,9 +26,5 @@ jobs:
       - name: Try pmbot approve
         env:
           # Optional repository secret, for when the public servers refuse.
-          OWN_RPC: ${{ secrets.POLYGON_RPC_URL }}
-        run: |
-          python scripts/try_approve_on_fork.py --fork-url "$OWN_RPC" \
-            --fork-url https://polygon.drpc.org \
-            --fork-url https://polygon-bor-rpc.publicnode.com \
-            --fork-url https://polygon-rpc.com
+          POLYGON_RPC_URL: ${{ secrets.POLYGON_RPC_URL }}
+        run: python scripts/try_approve_on_fork.py

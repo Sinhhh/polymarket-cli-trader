@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Try `pmbot approve` on a copy of Polygon: the real contracts, and no real money.
 
-    python scripts/try_approve_on_fork.py --fork-url https://polygon.drpc.org
+    python scripts/try_approve_on_fork.py
+
+It copies from public RPC servers. For your own, set POLYGON_RPC_URL: a key in it is
+never printed, and unlike --fork-url it does not end up in the shell's history.
 
 Needs `anvil` (Foundry) on the PATH. The wallet is a new random EOA that exists on the
 copy only. Nothing is sent to Polymarket or to the real chain: the exchange's HTTP
@@ -22,9 +25,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
+from urllib.parse import unquote, urlsplit
 
 # Before pmbot is imported: no key, wallet or data folder of the caller gets in.
 for _name in [n for n in os.environ if n.startswith(("POLYMARKET_", "PM_BOT_"))]:
@@ -38,7 +43,36 @@ from polymarket.environments import PRODUCTION  # noqa: E402
 
 CONFIG = PRODUCTION._config
 DOLLAR = 1_000_000
+PUBLIC = [
+    "https://polygon.drpc.org",
+    "https://polygon-bor-rpc.publicnode.com",
+    "https://polygon-rpc.com",
+]
 RealClient = httpx.Client  # `route_the_sdk` replaces the name
+
+
+class Hiding:
+    """An output stream that never shows a key held in one of these URLs. Everything
+    goes through it, because a server's error can repeat its URL anywhere."""
+
+    def __init__(self, stream: TextIO, urls: list[str]) -> None:
+        self.stream = stream
+        found = set(urls)
+        for url in urls:
+            u = urlsplit(url)
+            parts = [u.username or "", u.password or "", *u.path.split("/")]
+            parts += [x.split("=", 1)[-1] for x in u.query.split("&")]
+            # Short parts ("v2", "rpc") are no keys, and would garble the text.
+            found |= {p for x in parts for p in (x, unquote(x)) if len(p) >= 6}
+        self.hidden = sorted(found - {""}, key=len, reverse=True)
+
+    def write(self, text: str) -> int:
+        for secret in self.hidden:
+            text = text.replace(secret, "<hidden>")
+        return self.stream.write(text)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.stream, name)
 
 
 class Chain:
@@ -246,21 +280,33 @@ def start(fork_url: str) -> tuple[subprocess.Popen[bytes], Chain]:
 
 
 def main(argv: list[str]) -> int:
+    own = (os.environ.get("POLYGON_RPC_URL") or "").strip()
+    given = [x.removeprefix("--fork-url=") for x in argv if "://" in x]
+    urls = [u for u in (own, *given) if u]
+    sys.stdout = Hiding(sys.stdout, urls)  # type: ignore[assignment]
+    sys.stderr = Hiding(sys.stderr, urls)  # type: ignore[assignment]
+    try:
+        return run(argv, own)
+    except Exception:  # noqa: BLE001 — in one piece, so that nothing is split
+        print(traceback.format_exc(), file=sys.stderr)
+        return 1
+
+
+def run(argv: list[str], own: str) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument(
         "--fork-url",
         action="append",
-        required=True,
-        help="a Polygon RPC server; given more than once, the first that works is used",
+        help="a Polygon RPC server, tried in the order given (default: POLYGON_RPC_URL if set, then public ones)",
     )
     a = parser.parse_args(argv)
     if not shutil.which("anvil"):
         parser.error("anvil (Foundry) is not on the PATH")
-    for n, url in enumerate([u for u in a.fork_url if u], 1):
+    for n, url in enumerate(a.fork_url or [*filter(None, [own]), *PUBLIC], 1):
         try:
             p, chain = start(url)
         except (RuntimeError, httpx.HTTPError, json.JSONDecodeError) as e:
-            print(f"server {n}: {type(e).__name__}: {e}".replace(url, "<url>"))
+            print(f"server {n}: {type(e).__name__}: {e}")
             continue
         print(f"server {n}: block {int(chain.rpc('eth_blockNumber'), 16)}")
         check = Checks()

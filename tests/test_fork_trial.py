@@ -53,6 +53,7 @@ def test_the_key_is_never_printed(
     anvil.write_text(ANVIL.format(python=sys.executable, fails=fails), "utf-8")
     anvil.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    # The stand-in for anvil never connects, so the public servers are not reached either.
     env["POLYGON_RPC_URL"] = url if given == "environment" else ""
     flags = ["--fork-url", url] if given == "flag" else []
     p = subprocess.run(
