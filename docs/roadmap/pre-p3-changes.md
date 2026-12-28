@@ -104,13 +104,20 @@ real text.
 price. Known gaps, not cut: "Traders see a 62% chance of a cut" and CME FedWatch (a market
 price without a venue's name), a price in words ("heavy favourites"), 
 bare percentages in a table, and decimal odds one to a line ("Arsenal 2.40") or without
-the word "odds". A venue in one sentence and its price in the next is not cut either. The filter lowers the leak; it does not end it. It
+the word "odds". Nor are "favored by 6.5" without "points", "6.5-point home favorites" and
+"odds of 2.5". A venue in one sentence and its price in the next is not cut either. The filter lowers the leak; it does not end it. It
 does not touch Claude's own web search, whose page text pmbot cannot read. The epoch uses
 Tavily.
 
 **Risk.** A sentence with a real fact and a price is lost, and a wrong match costs
 evidence. News of the betting companies themselves is cut when it has a figure
-("DraftKings shares fell 5%"), which matters only to markets about them.
+("DraftKings shares fell 5%"), which matters only to markets about them. A betting word
+makes figures in the whole text suspect, so "Investors are betting on a cut. GDP fell
+(-1.5)" loses the second sentence, and so does a text with "favorite" in another sense.
+"Favored" is too common in news and counts only for its own sentence; "against the odds"
+and "at odds" do not count. Two signed numbers of three digits or more read as American
+odds ("exports changed -1200, imports +300"). A lead in a poll is cut when the sentence
+does not say "poll" or "survey" ("favored by 3 points, a Marist study says").
 
 ## 4. How optimistic a paper fill is
 
@@ -271,7 +278,11 @@ dropped whole (5%), again all pages of odds or prices, and no report without a r
 30 cut sentences shown, again none was plain news.
 
 That count also showed the row for "Yes is at 80.5%" did not work: the page names no venue.
-It now counts too on a page that states another price, as this one does.
+It now counts too on a page that states another price, as this one does. Counted a third time, all six such lines are cut.
+
+A second review then found that "favored" anywhere in a text cost it plain economic
+figures. The word now counts only within its sentence. The server's results hold few such
+texts, so the counts could not show it.
 
 ## 8. Decisions
 

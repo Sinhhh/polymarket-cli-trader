@@ -24,11 +24,18 @@ PAGE_SOME = 3
 PAGE_SHARE = 0.25
 
 _I = re.IGNORECASE
+# "odds" of a bet, not "against the odds" or "at odds with".
+_ODDS_WORD = r"(?:(?<!against the )(?<!against all )(?<!\bat )\bodds\b|\bat odds of\b)"
+_ODDS = re.compile(_ODDS_WORD, _I)
+# Makes a figure anywhere in the text suspect.
 _BET = re.compile(
-    r"\b(?:odds|oddsmakers?|favou?rites?|favou?red|underdogs?|money ?lines?|sports ?books?"
+    rf"{_ODDS_WORD}|"
+    r"\b(?:oddsmakers?|favou?rites?|underdogs?|money ?lines?|sports ?books?"
     r"|bookmakers?|bookies?|betting|point spread|over/under)\b",
     _I,
 )
+# Common in news ("economists favored a cut"), so it counts only for its own sentence.
+_FAVORED = re.compile(r"\bfavou?red\b", _I)
 # Always about a price.
 _ODDS_WORDS = re.compile(
     r"\b(?:betting[- ]odds|money ?lines?|market odds|oddschecker"
@@ -79,9 +86,8 @@ _SPREAD = re.compile(
 # "favored by 6.5 points", but not a lead in the polls, which is evidence.
 _FAVORED_BY = re.compile(r"\bfavou?red by (?:about )?\d{1,2}(?:\.5)? points?\b", _I)
 _POLL = re.compile(r"\b(?:polls?|polling|survey|surveys)\b", _I)
-# "Odds: Arsenal 2.40, Draw 3.30": the word and at least two prices, not "against the
-# odds", "at odds", an amount of money or a percentage.
-_ODDS = re.compile(r"(?<!against the )(?<!against all )(?<!\bat )\bodds\b", _I)
+# "Odds: Arsenal 2.40, Draw 3.30": the word and at least two of these, not an amount of
+# money or a percentage.
 _PRICE = re.compile(
     r"(?<![\w.,/$\u20ac\u00a3])(?:\d{1,3}/\d{1,2}|\d{1,2}\.\d{2})(?![\w/]|[.,]\d)"
     r"(?!\s*(?:%|percent|million|billion))"
@@ -104,6 +110,7 @@ class CutText:
 
 def _priced(sentence: str, betting: bool, pair: bool, market: bool) -> bool:
     t = _URL.sub(" ", sentence)
+    betting = betting or _FAVORED.search(t) is not None
     if any(rx.search(t) for _, rx in _VENUES_RX) and (
         _PRICE_CUE.search(t) or _PAYS.search(t)
     ):
