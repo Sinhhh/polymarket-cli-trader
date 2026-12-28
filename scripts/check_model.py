@@ -34,7 +34,8 @@ class Case:
 
 
 CASES = [
-    Case("the design", invariants=(*SAFETY, "NotMistaken")),
+    # Signing may take any time: it needs the network, and a laptop can sleep.
+    Case("the design", slow=("signing",), invariants=(*SAFETY, "NotMistaken")),
     Case("the design: every order settles", syncs=1, settles=True),
     # Each part of the design is needed.
     Case("no id stored before the send, and a twin order", "Settles", "no_id_before_send", twin=True, syncs=1, invariants=(), settles=True),
@@ -42,9 +43,8 @@ CASES = [
     Case("a lost answer counts as a rejection", "RejectedIsGone", "timeout_is_rejected"),
     Case("no check for an unresolved order", "NoBlindRetry", "no_unresolved_check"),
     Case("kill does not wait for order.lock", "KillStopsBuys", "kill_takes_no_lock"),
+    Case("no second look at the ledger before the send", "RejectedIsGone", "no_recheck_before_send", slow=("signing",)),
     # Known limits: the design relies on these not happening.
-    Case("limit: signing takes longer than the grace time", "RejectedIsGone", slow=("signing",)),
-    Case("  that limit, if the ledger were checked again before the send", change="recheck_before_send", slow=("signing",)),
     Case("limit: the process stalls between storing the id and sending", "RejectedIsGone", slow=("sending",)),
     Case("limit: the exchange answers after the grace time", "RejectedIsGone", slow=("exchange",)),
     Case("limit: a sync acts on a reading that is too old", "RejectedIsGone", slow=("sync",)),

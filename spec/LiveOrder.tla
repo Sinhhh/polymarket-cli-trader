@@ -67,9 +67,9 @@ Init ==
   /\ blind = FALSE
   /\ late = FALSE
 
-(* A possible improvement, not in the code: storing the id also refuses an order that
-   is rejected or whose grace time is over, in the same transaction. *)
-Refused(o) == Change = "recheck_before_send" /\ (status[o] = "rejected" \/ grace[o])
+(* Storing the id refuses an order that a sync has given up, or soon may, in the same
+   transaction. *)
+Refused(o) == Change # "no_recheck_before_send" /\ (status[o] = "rejected" \/ grace[o])
 
 (* The order can still take effect, or already has. *)
 Alive(o) == (pc[o] = "recorded" /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
@@ -119,8 +119,9 @@ Sign(o) ==
      ELSE /\ pc' = [pc EXCEPT ![o] = "signed"]
           /\ UNCHANGED lock
           /\ IF Change = "no_id_before_send"
-             THEN UNCHANGED <<stored, missed>>
-             ELSE stored' = [stored EXCEPT ![o] = TRUE] /\ missed' = [missed EXCEPT ![o] = "none"]
+             THEN UNCHANGED stored
+             ELSE stored' = [stored EXCEPT ![o] = TRUE]
+          /\ missed' = [missed EXCEPT ![o] = "none"]
   /\ UNCHANGED <<kind, status, linked, grace, world, sync, switch, learned, blind, late>>
 
 \* [polymarket/trading.py:_post]
