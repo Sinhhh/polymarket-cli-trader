@@ -34,7 +34,11 @@ from ..polymarket.categories import OTHER, no_entry_reason
 from ..polymarket.fresh import fresh_market
 from ..polymarket.normalize import is_tradable, market_probability, num, round_to
 from ..polymarket.public import fetch_order_book
-from ..polymarket.trading import place_limit_order, place_market_order
+from ..polymarket.trading import (
+    OrderNotSentError,
+    place_limit_order,
+    place_market_order,
+)
 from ..polymarket.types import PmMarket, PmOrderBook, Side
 from ..research.eligibility import market_timing
 from ..risk.circuit_breaker import check_circuit_breaker
@@ -74,6 +78,7 @@ from .ledger import (
 from .reconcile import reconcile_order
 
 BUY_LOCK_WAIT = 5.0  # seconds
+KILLED = "Kill switch is ON — new exposure is refused"
 
 
 @dataclass
@@ -624,9 +629,7 @@ def commit_prepared(
 
 def _check_before_buy(db: sqlite3.Connection, p: PreparedOrder) -> None:
     if kill_switch_on():
-        raise CommitRefusedError(
-            "kill_switch", "Kill switch is ON — new exposure is refused"
-        )
+        raise CommitRefusedError("kill_switch", KILLED)
     problem = config_problem()
     if problem:
         raise CommitRefusedError("settings_changed", problem)
@@ -849,13 +852,17 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
     except DatabaseBusyError as e:
         raise CommitRefusedError("db_busy", str(e)) from e
 
-    def record_id(oid: str | None) -> None:
-        """The order's id is on disk before the order leaves: whatever happens
-        next, `sync` asks the exchange for exactly this one."""
+    def before_send(oid: str | None) -> None:
+        """Runs each time the order is about to leave. Its id is on disk first:
+        whatever happens next, `sync` asks the exchange for exactly this one. Then
+        a BUY looks at the kill switch again: signing, or approving an allowance,
+        may have taken minutes since `_check_before_buy`."""
         reconcile.expect_order(db, ref, oid)
         # None: the SDK signs in a way order_hash does not know, `sync` must search.
         if not oid:
             audit(db, "ORDER_ID_UNKNOWN", market.id, {"order_ref": ref})
+        if action == "buy" and kill_switch_on():
+            raise OrderNotSentError(KILLED)
 
     realized_pnl: float | None = None
     note = ""
@@ -867,7 +874,7 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     side=action,
                     price=req.limit_price,
                     shares=req.shares,
-                    before_send=record_id,
+                    before_send=before_send,
                 )
             else:
                 amount = (
@@ -880,7 +887,7 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     side=action,
                     amount=amount,
                     price_limit=bound,
-                    before_send=record_id,
+                    before_send=before_send,
                 )
         except Exception as e:
             if _definitely_not_placed(e):
@@ -891,7 +898,12 @@ def _commit_live(db: sqlite3.Connection, p: PreparedOrder) -> OrderOutcome:
                     market.id,
                     {"error": str(e), "order_ref": ref, "side": side, "action": action},
                 )
-                raise OrderRejectedError(f"Exchange rejected the order — {e}") from e
+                who = (
+                    "The order was not placed"
+                    if isinstance(e, OrderNotSentError)
+                    else "Exchange rejected the order"
+                )
+                raise OrderRejectedError(f"{who} — {e}") from e
             # Timeout / transport failure: the exchange may have accepted it.
             update_order(db, ref, status="unknown", note=str(e)[:300])
             audit(
@@ -1053,7 +1065,7 @@ def _definitely_not_placed(e: Exception) -> bool:
     a 4xx rejection (not a timeout) or a failure before anything was sent."""
     from polymarket import errors as pe
 
-    from ..polymarket.trading import OrderNotSentError, TradingNotConfiguredError
+    from ..polymarket.trading import TradingNotConfiguredError
 
     if isinstance(e, pe.RequestRejectedError):
         return 400 <= e.status < 500 and e.status != 408

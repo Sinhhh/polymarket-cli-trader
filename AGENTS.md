@@ -172,7 +172,8 @@ backtesting, and a conversational agent. Python 3.11+.
   that failed concludes nothing there; in `polymarket/access.py` it refuses the BUY.
 - The kill switch is the `KILL` file (`risk/mandate.py`), read with
   `kill_switch_on()`; anything that cannot be read counts as on. The older
-  `mandate.kill_switch` setting still turns it on.
+  `mandate.kill_switch` setting still turns it on. A live BUY reads it under
+  `order.lock` and again right before every send (`_commit_live`); a sell never does.
 - **Lock order: `order.lock`, `config.lock`, database** (`utils/locks.py`). A lock
   may be skipped, never taken out of order. `commit_prepared` holds `order.lock`
   for every BUY and uses one copy of the settings, read from disk inside it. No

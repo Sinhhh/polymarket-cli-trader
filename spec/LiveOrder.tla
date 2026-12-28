@@ -40,11 +40,12 @@ VARIABLES
   killer,   \* the `kill` command: "off", "waiting", "confirmed"
   learned,  \* history: the ledger once held the true outcome
   blind,    \* history: an order was recorded while another's outcome was not known
-  late      \* history: a buy left after `kill` was confirmed
+  late,     \* history: a buy left after `kill` was confirmed
+  unseen    \* history: a buy passed its last look while the KILL file was there
 
 order  == <<kind, pc, status, stored, linked, grace, missed>>
 world  == <<wire, exch, visible, asked>>
-switch == <<kill, killer>>
+switch == <<kill, killer, unseen>>
 vars   == <<order, lock, world, sync, switch, learned, blind, late>>
 
 Idle       == [order |-> "none", saw |-> "nothing"]
@@ -69,12 +70,16 @@ Init ==
   /\ learned = [o \in Orders |-> FALSE]
   /\ blind = FALSE
   /\ late = FALSE
+  /\ unseen = FALSE
 
 (* Storing the id refuses an order that a sync has given up, or soon may, in the same
    transaction. *)
 Refused(o) ==
   /\ Change # (IF pc[o] = "approving" THEN "no_recheck_before_resend" ELSE "no_recheck_before_send")
   /\ status[o] = "rejected" \/ grace[o]
+
+\* [trading/orders.py:_commit_live] right after that, a buy looks at the KILL file again
+Killed(o) == Change # "no_kill_check_before_send" /\ kind[o] = "buy" /\ kill
 
 (* The order can still take effect, or already has. *)
 Alive(o) == (pc[o] \in {"recorded", "approving"} /\ ~Refused(o)) \/ pc[o] = "signed" \/ wire[o] = "sent" \/ exch[o] = "accepted"
@@ -120,7 +125,8 @@ Record(o) ==
 \* again once an allowance is approved
 Sign(o) ==
   /\ pc[o] \in {"recorded", "approving"}
-  /\ IF Refused(o)
+  /\ unseen' = (unseen \/ (kind[o] = "buy" /\ kill /\ ~Refused(o) /\ ~Killed(o)))
+  /\ IF Refused(o) \/ Killed(o)
      THEN pc' = [pc EXCEPT ![o] = "done"] /\ Release(o) /\ UNCHANGED <<stored, missed>>
      ELSE /\ pc' = [pc EXCEPT ![o] = "signed"]
           /\ UNCHANGED lock
@@ -128,7 +134,7 @@ Sign(o) ==
              THEN UNCHANGED stored
              ELSE stored' = [stored EXCEPT ![o] = TRUE]
           /\ missed' = [missed EXCEPT ![o] = "none"]
-  /\ UNCHANGED <<kind, status, linked, grace, world, sync, switch, learned, blind, late>>
+  /\ UNCHANGED <<kind, status, linked, grace, world, sync, kill, killer, learned, blind, late>>
 
 \* [polymarket/trading.py:_post]
 Send(o) ==
@@ -263,13 +269,13 @@ Kill ==
   /\ killer = "off"
   /\ kill' = TRUE
   /\ killer' = "waiting"
-  /\ UNCHANGED <<order, lock, world, sync, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, world, sync, unseen, learned, blind, late>>
 
 KillConfirmed ==
   /\ killer = "waiting"
   /\ lock = "free" \/ Change = "kill_takes_no_lock"
   /\ killer' = "confirmed"
-  /\ UNCHANGED <<order, lock, world, sync, kill, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, world, sync, kill, unseen, learned, blind, late>>
 
 \* [risk/mandate.py:release_kill_switch]
 Resume ==
@@ -277,7 +283,7 @@ Resume ==
   /\ lock = "free"
   /\ kill' = FALSE
   /\ killer' = "off"
-  /\ UNCHANGED <<order, lock, world, sync, learned, blind, late>>
+  /\ UNCHANGED <<order, lock, world, sync, unseen, learned, blind, late>>
 
 ----------------------------------------------------------------------------
 
@@ -325,6 +331,9 @@ NoBlindRetry == ~blind
 
 \* Once `kill` reports that it is confirmed, no buy leaves.
 KillStopsBuys == ~late
+
+\* A buy whose signing or approval took long still sees a `kill` that came meanwhile.
+KillIsSeen == ~unseen
 
 \* The ledger never takes someone else's order for its own.
 NotMistaken == \A o \in Orders : linked[o] # "twin"
